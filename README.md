@@ -88,6 +88,20 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 - 토큰이 누락되면 403, 만료·삭제·무효 토큰은 401이다. 401이면 기존 토큰을 버리고 새 샌드박스를 발급받는다.
 - `POST /api/sandboxes/current/reset`은 현재 샌드박스의 이력을 삭제하고 새 토큰과 초기 상태를 반환한다. 성공 후 Swagger의 Authorize에도 새 값을 입력한다.
 
+## 운영 조회 예시
+
+아래 요청에는 생성 시 받은 토큰을 `X-Sandbox-Token`으로 보낸다. 날짜는 기본 시드의 서울 가상 시각 기준이다.
+
+| 확인할 내용 | GET 경로 |
+|---|---|
+| 오늘의 입퇴실, 청소, 미해결 경보 | `/api/operations/summary` |
+| 가상 고객의 오늘 입실 예정 | `/api/operations/reservations?actorType=VIRTUAL_GUEST&view=ARRIVAL` |
+| 3층 디럭스 객실 | `/api/operations/rooms?floor=3&grade=DLX` |
+| 유효한 호실 배정 | `/api/operations/calendar?from=2026-06-18&to=2026-06-20` |
+| 직원별 작업과 가용 시각 | `/api/operations/staff` |
+| 일별 점유율·순매출·취소율 | `/api/operations/daily?from=2026-06-15&to=2026-06-18` |
+| 가상 직원의 업무 이력 | `/api/operations/events?actorType=VIRTUAL_STAFF&after=0` |
+
 ## 문서 찾기
 
 | 작업 | 읽을 문서 |

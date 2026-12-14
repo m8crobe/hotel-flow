@@ -1,14 +1,21 @@
 # 인수인계
 
-**2026-12-14 · Phase 1 백엔드 구현 및 검증 완료.** 다음 작업은 통합 워크스페이스에서 고객 체험과 운영 조회 API를 연결하는 것이다. 시작 전에 이 문서와 [요구사항](REQUIREMENTS.md), [업무 규칙](BUSINESS_RULES.md), [아키텍처](ARCHITECTURE.md)를 읽는다.
+**2026-12-14 · Phase 1 백엔드 Step 1-A·1-B 구현 및 검증 완료.** 다음 작업은 통합 워크스페이스에서 고객 체험과 운영 조회 API를 연결하는 것이다. 시작 전에 이 문서와 [요구사항](REQUIREMENTS.md), [업무 규칙](BUSINESS_RULES.md), [아키텍처](ARCHITECTURE.md)를 읽는다.
 
 ## 현재 상태
 
 - Flyway V1~V5, MyBatis, 공유 상품 7종·객실 25실, 샌드박스 세션과 TTL, 결정적 초기 이력, 사전 예약·Walk-in·입퇴실·노쇼·지연·객실 변경·청소·시설·모의 원장·통계·추적을 구현했다. 기존 Phase 2~3 계획 중 도메인·조회·시드 부분을 이번 범위로 앞당겼다.
 - [README](../README.md)의 Swagger UI 순서를 따른다. `POST /api/sandboxes`의 token을 `X-Sandbox-Token`으로 전달한다. 마지막 활동 기준 14일, 기본 상한 100개이며 초기화 시 새 토큰으로 교체한다. 모든 업무 명령은 사용자·가상 고객에 동일한 검증을 적용한다. 호실 생략 시 내부에서 임시 확보 후 입실 때 확정한다.
 - 가상 시간은 기본 2026-06-18 15:00 서울 시각이다. `POST /api/simulation/advance`로 전진할 때 노쇼·무단 지연·청소 사건을 처리한다. 인증 만료는 실제 서버 시각 기준이다. 시드와 초기 설정은 [배포 가이드](DEPLOYMENT.md)에 있다.
-- JUnit 40건 및 두 빌드 통과. [검수 결과](TEST_REPORT.md)와 [기술 선택](DEVELOPMENT_LOG.md)을 참고한다. 테스트 시 Docker 소켓, PostgreSQL 이미지, Testcontainers 정리용 이미지가 필요하다.
+- JUnit 49건 및 두 빌드 통과. Swagger UI 30개 경로, HTTP 작업 33개 확인. [검수 결과](TEST_REPORT.md)와 [기술 선택](DEVELOPMENT_LOG.md)을 참고한다. 테스트 시 Docker 소켓, PostgreSQL 이미지, Testcontainers 정리용 이미지가 필요하다.
 - React는 기존 연결 확인 화면이다. 고객·운영 탭, 연속 자동 운영과 SSE, 외부 AI·관리자 API 및 외부 배포는 아직 없다.
+
+## Step 1-A·1-B 인수 사항
+
+- Step 1-A의 필수 시나리오 10개 모두 통과했다. 호실을 지정하면 해당 호실만 검증한다. 미지정 시 `roomProvisional`이 참인 동안 호실 번호는 내부 확보용이며 입실 때 같은 상품 내 최종 배정한다.
+- Step 1-B의 [API 목록](ARCHITECTURE.md#http-계약-개요)에 운영 현황, 미해결 경보, 가상 직원, 예약·투숙 필터, 일별 통계와 주체별 이벤트를 추가했다. 검색은 `GET /api/rooms/availability`를 사용한다. 가상 고객명과 메모는 선택 입력이다.
+- 복귀 시 기존 토큰으로 `GET /api/sandboxes/current`를 먼저 호출한다. 토큰 누락은 403, 무효·만료·정리된 토큰은 401이다. 새 세션에서 과거 명령을 자동 재시도하지 않는다. 14일 내에도 LRU 정리가 가능하다. `POST /api/sandboxes/current/reset`은 현재 체험만 삭제하고 새 토큰을 반환한다.
+- 기존 환경은 V4와 V5를 순차 적용한다. 유효한 이전 세션의 만료 시각만 연장하고 기존 호실 배정은 확정 상태로 유지한다. `HOTEL_MAX_ACTIVE_SANDBOXES` 기본값은 100이다. 과거 `HOTEL_TTL_MINUTES` 설정은 적용하지 않는다.
 
 ## Phase 체크리스트
 

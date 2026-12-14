@@ -118,8 +118,24 @@ erDiagram
 | POST /reservations/{reservationNo}/preview | 본문 생략 시 취소, 조건 입력 시 변경 정산 미리보기 |
 | POST /reservations/{reservationNo}/{cancel,check-in,check-out,late-checkout,extend,move,recover} | 취소, 입실(early=true 가능), 퇴실, 레이트, 연장, 이동, 노쇼 복구 |
 | GET /reservations/{reservationNo}/trace | 프로세스 추적 |
-| GET /operations/{rooms,calendar,cleaning,ledger,metrics,events} | 객실·활성 배정·청소 대기와 진행·원장·통계·이벤트 조회. events의 after는 마지막 확인 순번 |
+| GET /operations/summary | 같은 시점의 가상 시각, 지표, 오늘의 입퇴실, 청소 작업량, 누적 노쇼·현재 지연·판매 중지와 미해결 경보 |
+| GET /operations/rooms | 4축 상태와 확보 여부. floor와 grade로 필터링 |
+| GET /operations/calendar | 임시 확보를 포함한 활성 배정. from과 to를 함께 지정하면 해당 날짜 구간과 겹치는 배정만 반환 |
+| GET /operations/reservations | 예약·투숙 목록. actorType(USER·VIRTUAL_GUEST), status, view, date, limit(기본 100, 최대 200), offset |
+| GET /operations/cleaning, GET /operations/staff | 청소 대기·진행, 가상 직원의 상태·담당 호실·작업·예상 가용 시각 |
+| GET /operations/ledger, GET /operations/metrics | 결제·환불 원장과 현재 점유율·누적 순매출·취소율 |
+| GET /operations/daily | 일별 점유율·순매출·취소율. from과 to 생략 시 가상 오늘 |
+| GET /operations/events | after 순번 이후 최대 200건. actorType으로 네 실행 주체 중 하나를 선택 |
 | POST /operations/rooms/{roomNo}/facility | broken=true로 고장 주입, false로 복구 |
 | POST /simulation/advance | 1~525600분 전진. 만료·지연·청소 처리 |
+
+오류 응답에는 안정적인 `code`와 사용자에게 보여 줄 한국어 `message`를 함께 담는다. 예를 들어 `ROOM_NOT_READY`이면 도착 기록을 보존하고 입실을 대기한다. `SANDBOX_INVALID_OR_EXPIRED`이면 새 세션을 발급받는다. 서버는 만료된 토큰으로 들어온 업무 요청을 새 체험에 자동 재실행하지 않는다.
+
+### 운영 조회 기준
+
+- 요약은 읽기 전용 REPEATABLE READ 트랜잭션으로 조회한다. `workload`에서 오늘 입퇴실 예정은 각각 미입실 확정 예약과 퇴실 예정 재실 건수다. 실제 입퇴실 건수는 별도다. 평균 청소 대기 시간은 작업을 시작한 건의 등록부터 시작까지 걸린 분이다.
+- `alerts`는 시설 고장, 대체 호실 검토, 무단 지연, 다음 입실 준비 지연, 청소 시작 지연을 현재 데이터로 판정한다. 해소된 경보는 목록에서 사라지고 원래 사건은 이력에 남는다.
+- 운영 예약 목록은 이름·메모를 제외한다. `view`는 ALL, ARRIVAL, DEPARTURE, IN_HOUSE, NO_SHOW, OVERDUE 중 하나다. `date`는 입퇴실 예정 조회에서만 받으며 기본값은 가상 오늘이다. OVERDUE는 실제 퇴실 전까지만 표시한다.
+- 날짜 구간은 서울 기준 양 끝 날짜를 포함하며 최대 366일이다. 일별 통계는 미래를 허용하지 않는다. 과거 점유율은 다음 날 00시 직전의 재실 수를 전체 객실 수로 나눈다. 오늘은 현재 가상 시각을 사용한다. 순매출은 거래 발생일에 결제·추가 결제를 더하고 환불을 뺀다. 취소율은 해당 날짜 생성 예약 중 현재 CANCELLED인 비율이다. 다음 날 취소하면 전날 취소율이 바뀌고 환불은 다음 날 매출에 반영된다.
 
 업무 상태를 바꾸는 예약·입퇴실·시설·시계 명령에는 `Idempotency-Key`가 필요하다. 점유율은 점유 객실 수 / 전체 물리 객실 수, 취소율은 CANCELLED 건수 / 전체 예약 건수다. 분모가 0이면 0이다. 향후 SSE는 현재 샌드박스별 이벤트 순번을 커서로 사용한다. AI와 관리자 API는 [AI 설계](AI_DESIGN.md)를 따른다.
