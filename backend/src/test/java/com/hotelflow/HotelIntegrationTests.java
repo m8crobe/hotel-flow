@@ -1153,4 +1153,54 @@ class HotelIntegrationTests {
                     .andExpect(jsonPath("$.message").isNotEmpty());
         }
     }
+
+    @Test
+    void swaggerSpecDocumentsSandboxHeaderRequestsOperationsAndErrors() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$.components.securitySchemes.sandbox.name")
+                                .value("X-Sandbox-Token"))
+                .andExpect(jsonPath("$.components.securitySchemes.sandbox.in").value("header"))
+                .andExpect(
+                        jsonPath("$.components.schemas.Request.properties.guestName.maxLength")
+                                .value(40))
+                .andExpect(
+                        jsonPath("$.paths['/api/sandboxes/current/reset'].post.responses['401']")
+                                .exists())
+                .andExpect(jsonPath("$.paths['/api/reservations'].post.responses['409']").exists())
+                .andExpect(jsonPath("$.paths['/api/rooms/availability'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/operations/summary'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/operations/daily'].get").exists());
+    }
+
+    @Test
+    void storedSessionHasOnlyHashAndScheduledPruningRespectsReducedLimit() {
+        assertThat(Base64.getUrlDecoder().decode(session.token())).hasSize(32);
+        assertThat(
+                        sql.queryForObject(
+                                """
+                                SELECT token_hash=? AND expires_at-last_active_at=interval '336 hours'
+                                FROM hotel.sandbox WHERE sandbox_id=?
+                                """,
+                                Boolean.class,
+                                History.hash(session.token()),
+                                s))
+                .isTrue();
+        sessions.create(new CreateSandbox(null, 22L));
+        var newest = sessions.create(new CreateSandbox(null, 23L));
+        var reduced =
+                new SandboxService(
+                        boxes,
+                        new SeedDataGenerator(service, bookings, clock, boxes, 0),
+                        new SandboxPolicy(Duration.ofDays(14), 1),
+                        2,
+                        "2026-06-18T15:00:00");
+        var tx =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(t -> reduced.purge());
+        assertThat(boxes.count()).isOne();
+        assertThat(sessions.authenticate(newest.token())).isEqualTo(newest.sandbox().sandboxId());
+        assertThat(sessions.authenticate(session.token())).isNull();
+    }
 }
