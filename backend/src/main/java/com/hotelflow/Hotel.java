@@ -167,7 +167,9 @@ public final class Hotel {
             String facilityStatus,
             String saleStatus,
             boolean reserved,
-            boolean delayed) {
+            boolean delayed,
+            int floor,
+            String grade) {
         boolean vacant() {
             return occupancyStatus.equals("VACANT");
         }
@@ -190,7 +192,8 @@ public final class Hotel {
             int roomNo,
             LocalDateTime startsAt,
             LocalDateTime endsAt,
-            boolean active) {}
+            boolean active,
+            boolean roomProvisional) {}
 
     public record Task(
             long taskId,

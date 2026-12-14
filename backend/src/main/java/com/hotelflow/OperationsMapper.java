@@ -64,7 +64,7 @@ interface OperationsMapper {
 
     @Update(
             "UPDATE hotel.virtual_staff SET status=#{status} WHERE sandbox_id=#{s} AND"
-                + " staff_id=#{id}")
+                    + " staff_id=#{id}")
     void staff(String s, int id, String status);
 
     @Update(
@@ -76,7 +76,7 @@ interface OperationsMapper {
 
     @Update(
             "UPDATE hotel.cleaning_task SET status='DONE' WHERE sandbox_id=#{s} AND"
-                + " task_id=#{task}")
+                    + " task_id=#{task}")
     void finish(String s, long task);
 
     @Select(
@@ -102,7 +102,7 @@ interface OperationsMapper {
 
     @Insert(
             "INSERT INTO hotel.process_trace(sandbox_id,reservation_no,seq)"
-                + " VALUES(#{s},#{no},#{seq})")
+                    + " VALUES(#{s},#{no},#{seq})")
     void step(String s, String no, long seq);
 
     String EVENT =
@@ -119,12 +119,19 @@ interface OperationsMapper {
                     """)
     List<Trace> trace(String s, String no);
 
-    @Select(EVENT + " WHERE e.sandbox_id=#{s} AND e.seq>#{after} ORDER BY e.seq LIMIT 200")
-    List<Trace> events(String s, long after);
+    @Select(
+            EVENT
+                    + " WHERE e.sandbox_id=#{s} AND e.seq>#{after} AND (CAST(#{actor} AS text) IS"
+                    + " NULL OR e.actor_type=#{actor}) ORDER BY e.seq LIMIT 200")
+    List<Trace> eventsByActor(String s, long after, Actor actor);
+
+    default List<Trace> events(String s, long after) {
+        return eventsByActor(s, after, null);
+    }
 
     @Select(
             "SELECT fingerprint,response::text FROM hotel.command_receipt WHERE sandbox_id=#{s} AND"
-                + " request_key=#{key}")
+                    + " request_key=#{key}")
     Receipt receipt(String s, String key);
 
     @Insert(

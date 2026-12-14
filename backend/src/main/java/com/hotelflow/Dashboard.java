@@ -1,0 +1,70 @@
+package com.hotelflow;
+
+import static com.hotelflow.Hotel.*;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** Read-only views. Keep names, notes and payment keys out of operations responses. */
+final class Dashboard {
+    private Dashboard() {}
+
+    enum View {
+        ALL,
+        ARRIVAL,
+        DEPARTURE,
+        IN_HOUSE,
+        NO_SHOW,
+        OVERDUE
+    }
+
+    record Summary(
+            LocalDateTime virtualNow, Metrics metrics, Workload workload, List<Alert> alerts) {}
+
+    record Workload(
+            long arrivalsToday,
+            long departuresToday,
+            long checkedInToday,
+            long checkedOutToday,
+            long noShows,
+            long overdue,
+            long waiting,
+            long inProgress,
+            long stopped,
+            double averageCleaningWaitMinutes) {}
+
+    record Alert(String code, int roomNo, String reservationNo) {}
+
+    record Stay(
+            String reservationNo,
+            Actor actorType,
+            Status status,
+            String product,
+            int roomNo,
+            boolean roomProvisional,
+            int guestCount,
+            LocalDate arrivalDate,
+            LocalDateTime dueAt,
+            LocalDateTime enteredAt,
+            LocalDateTime exitedAt,
+            boolean overdue,
+            boolean readyDelayed) {}
+
+    record Staff(
+            int staffId,
+            String role,
+            String status,
+            Integer roomNo,
+            Long taskId,
+            LocalDateTime availableAt) {}
+
+    record Daily(
+            LocalDate date,
+            long occupied,
+            double occupancyRate,
+            long revenue,
+            long reservations,
+            long cancelled,
+            double cancellationRate) {}
+}

@@ -1,19 +1,26 @@
 package com.hotelflow;
 
+import static com.hotelflow.Dashboard.*;
 import static com.hotelflow.Hotel.*;
+import static com.hotelflow.Problem.*;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api")
 @SecurityRequirement(name = "sandbox")
 class OperationsController {
+    private final DashboardMapper dashboard;
     private final OperationsMapper ops;
     private final BookingMapper bookings;
     private final InventoryMapper rooms;
@@ -22,12 +29,14 @@ class OperationsController {
     private final CommandBus bus;
 
     OperationsController(
+            DashboardMapper dashboard,
             OperationsMapper ops,
             BookingMapper bookings,
             InventoryMapper rooms,
             SandboxMapper boxes,
             HotelClock clock,
             CommandBus bus) {
+        this.dashboard = dashboard;
         this.ops = ops;
         this.bookings = bookings;
         this.rooms = rooms;
@@ -36,17 +45,107 @@ class OperationsController {
         this.bus = bus;
     }
 
+    @GetMapping("/operations/summary")
+    @Operation(
+            summary = "현재 호텔 지표, 오늘 입퇴실과 작업량, 미해결 경보",
+            description = "예정 건수는 미처리 예약 기준이고 노쇼는 누적, 무단 지연은 현재 재실 기준입니다.")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    Summary summary(Principal p) {
+        String s = p.getName();
+        var now = found(boxes.get(s)).virtualNow();
+        return new Summary(
+                now,
+                bookings.metrics(s),
+                dashboard.workload(s, now.toLocalDate()),
+                dashboard.alerts(s));
+    }
+
     @GetMapping("/operations/rooms")
-    @Operation(summary = "객실별 점유·청소·시설·판매와 현재 확보 상태")
-    List<Room> rooms(Principal p) {
-        var now = boxes.get(p.getName()).virtualNow();
-        return rooms.rooms(p.getName(), "", now, now.plusSeconds(1), "");
+    @Operation(
+            summary = "층·등급별 객실 점유·청소·시설·판매와 확보 상태",
+            description = "층은 1부터, 등급은 STD, DLX, FAM, STE, PRE 중 선택합니다.")
+    List<Room> rooms(
+            Principal p,
+            @RequestParam(required = false) Integer floor,
+            @RequestParam(required = false) String grade) {
+        require(floor == null || floor > 0, "INVALID_FILTER");
+        var now = found(boxes.get(p.getName())).virtualNow();
+        return rooms.rooms(p.getName(), "", now, now.plusSeconds(1), "").stream()
+                .filter(r -> floor == null || r.floor() == floor)
+                .filter(r -> grade == null || r.grade().equals(grade))
+                .toList();
+    }
+
+    private void checkPeriod(LocalDate from, LocalDate to) {
+        require(
+                from != null
+                        && to != null
+                        && !to.isBefore(from)
+                        && ChronoUnit.DAYS.between(from, to) < 366
+                        && from.getYear() >= 1
+                        && to.getYear() <= 9999,
+                "INVALID_RANGE");
     }
 
     @GetMapping("/operations/calendar")
-    @Operation(summary = "현재 유효한 배정 캘린더 (청소 여유 포함)")
-    List<Assignment> calendar(Principal p) {
-        return rooms.calendar(p.getName());
+    @Operation(
+            summary = "유효한 배정 캘린더 (임시 확보 및 청소 여유 포함)",
+            description = "from과 to는 양끝 포함, 최대 366일입니다. 둘 다 생략하면 전체 활성 배정입니다.")
+    List<Assignment> calendar(
+            Principal p,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to) {
+        if (from == null && to == null) return rooms.calendar(p.getName());
+        checkPeriod(from, to);
+        return rooms.assignments(p.getName(), from.atStartOfDay(), to.plusDays(1).atStartOfDay());
+    }
+
+    @GetMapping("/operations/reservations")
+    @Operation(
+            summary = "예약·투숙 현황 조회",
+            description =
+                    "actorType은 USER 또는 VIRTUAL_GUEST입니다. ARRIVAL·DEPARTURE의 date 기본값은 가상 오늘입니다."
+                        + " limit은 1~200입니다.")
+    List<Stay> reservations(
+            Principal p,
+            @RequestParam(required = false) Actor actorType,
+            @RequestParam(required = false) Status status,
+            @RequestParam(defaultValue = "ALL") View view,
+            @RequestParam(required = false) LocalDate date,
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(defaultValue = "0") int offset) {
+        require(
+                actorType == null || actorType == Actor.USER || actorType == Actor.VIRTUAL_GUEST,
+                "INVALID_FILTER");
+        require(limit > 0 && limit <= 200 && offset >= 0, "INVALID_FILTER");
+        require(date == null || view == View.ARRIVAL || view == View.DEPARTURE, "INVALID_FILTER");
+        if (date == null) date = found(boxes.get(p.getName())).virtualNow().toLocalDate();
+        checkPeriod(date, date);
+        return dashboard.stays(p.getName(), actorType, status, view, date, limit, offset);
+    }
+
+    @GetMapping("/operations/staff")
+    @Operation(summary = "가상 프런트·청소 직원의 담당 작업과 예상 가용 시각")
+    List<Staff> staff(Principal p) {
+        return dashboard.staff(p.getName());
+    }
+
+    @GetMapping("/operations/daily")
+    @Operation(
+            summary = "가상 일자별 점유율·순매출·취소율",
+            description =
+                    "서울 기준 양끝 포함 최대 366일, 기본 오늘. 과거 점유율은 자정 직전, 오늘은 현재 시점입니다. 매출은 거래일, 취소율은 예약 생성일"
+                        + " 기준입니다.")
+    List<Daily> daily(
+            Principal p,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to) {
+        var today = found(boxes.get(p.getName())).virtualNow().toLocalDate();
+        if (to == null) to = today;
+        if (from == null) from = to;
+        checkPeriod(from, to);
+        require(!to.isAfter(today), "INVALID_RANGE");
+        return dashboard.daily(p.getName(), from, to);
     }
 
     @GetMapping("/operations/cleaning")
@@ -69,8 +168,12 @@ class OperationsController {
 
     @GetMapping("/operations/events")
     @Operation(summary = "순번 이후 최신 업무 이벤트 최대 200건")
-    List<Trace> events(Principal p, @RequestParam(defaultValue = "0") long after) {
-        return ops.events(p.getName(), after);
+    List<Trace> events(
+            Principal p,
+            @RequestParam(defaultValue = "0") long after,
+            @RequestParam(required = false) Actor actorType) {
+        require(after >= 0, "INVALID_FILTER");
+        return ops.eventsByActor(p.getName(), after, actorType);
     }
 
     @PostMapping("/simulation/advance")

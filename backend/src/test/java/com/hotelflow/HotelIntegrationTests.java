@@ -717,10 +717,10 @@ class HotelIntegrationTests {
         String token = session.token();
         sql.update(
                 """
-                                                UPDATE hotel.sandbox
-                                                SET last_active_at = now() - interval '335 hours',
-                                                    expires_at = now() + interval '1 hour'
-                                                WHERE sandbox_id = ?
+                UPDATE hotel.sandbox
+                SET last_active_at = now() - interval '335 hours',
+                    expires_at = now() + interval '1 hour'
+                WHERE sandbox_id = ?
                 """,
                 s);
         mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", token))
@@ -730,9 +730,9 @@ class HotelIntegrationTests {
         assertThat(
                         sql.queryForObject(
                                 """
-                                                                SELECT expires_at - last_active_at = interval '336 hours'
-                                                                    AND last_active_at >= now() - interval '1 minute'
-                                                                FROM hotel.sandbox WHERE sandbox_id = ?
+                                SELECT expires_at - last_active_at = interval '336 hours'
+                                    AND last_active_at >= now() - interval '1 minute'
+                                FROM hotel.sandbox WHERE sandbox_id = ?
                                 """,
                                 Boolean.class,
                                 s))
@@ -747,8 +747,8 @@ class HotelIntegrationTests {
     void invalidAndExpiredTokensDoNotReviveExpiredData() throws Exception {
         sql.update(
                 """
-                                UPDATE hotel.sandbox SET last_active_at = now() - interval '336 hours',
-                                    expires_at = now() WHERE sandbox_id = ?
+                UPDATE hotel.sandbox SET last_active_at = now() - interval '336 hours',
+                    expires_at = now() WHERE sandbox_id = ?
                 """,
                 s);
         for (String token : List.of("not-an-issued-token", session.token())) {
@@ -981,5 +981,176 @@ class HotelIntegrationTests {
         mvc.perform(get("/api/sandboxes/current"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("SANDBOX_TOKEN_REQUIRED"));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions observe(String path)
+            throws Exception {
+        return mvc.perform(
+                get("/api/operations/" + path).header("X-Sandbox-Token", session.token()));
+    }
+
+    @Test
+    void dashboardTracksOpenAlertsAndResolvesThem() throws Exception {
+        var current = enter(book("stay", request("STD-D", 101, 0, 1, 1)));
+        book("arrive", request("STE-F", 701, 0, 2, 2));
+        bus.execute(
+                s,
+                SYSTEM,
+                "fail",
+                "FACILITY",
+                null,
+                701,
+                Room.class,
+                c -> clock.facility(c, 701, true));
+        observe("summary")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.metrics.occupancyRate").value(0.04))
+                .andExpect(jsonPath("$.workload.arrivalsToday").value(1))
+                .andExpect(jsonPath("$.workload.checkedInToday").value(1))
+                .andExpect(jsonPath("$.workload.stopped").value(1))
+                .andExpect(
+                        jsonPath("$.alerts[*].code")
+                                .value(
+                                        org.hamcrest.Matchers.containsInAnyOrder(
+                                                "ALTERNATIVE_ROOM_REVIEW", "OUT_OF_ORDER")));
+        bus.execute(
+                s,
+                SYSTEM,
+                "repair",
+                "FACILITY",
+                null,
+                701,
+                Room.class,
+                c -> clock.facility(c, 701, false));
+        advance(20 * 60);
+        observe("summary")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workload.noShows").value(1))
+                .andExpect(jsonPath("$.workload.overdue").value(1))
+                .andExpect(jsonPath("$.workload.departuresToday").value(1))
+                .andExpect(jsonPath("$.alerts.length()").value(1))
+                .andExpect(jsonPath("$.alerts[0].code").value("OVERDUE"));
+        observe("reservations?view=NO_SHOW")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].roomNo").value(701));
+        observe("reservations?view=OVERDUE")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].roomNo").value(101));
+        apply(current, "exit", service::checkout);
+        observe("summary")
+                .andExpect(jsonPath("$.alerts").isEmpty())
+                .andExpect(jsonPath("$.workload.waiting").value(1))
+                .andExpect(jsonPath("$.workload.checkedOutToday").value(1));
+    }
+
+    @Test
+    void filterGuestsEventsRoomsAndCalendar() throws Exception {
+        reserve(VIRTUAL_GUEST, "virtual", request("DLX-D", 301, 0, 1, 1), false);
+        reserve(USER, "walk", request("STD-D", 101, 0, 1, 1), true);
+        observe("reservations?actorType=VIRTUAL_GUEST&view=ARRIVAL&status=CONFIRMED")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].roomNo").value(301))
+                .andExpect(jsonPath("$[0].guestName").doesNotExist())
+                .andExpect(jsonPath("$[0].specialRequest").doesNotExist());
+        observe("reservations?view=DEPARTURE&date=2026-06-19&actorType=USER")
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].status").value("CHECKED_IN"));
+        observe("reservations?view=IN_HOUSE").andExpect(jsonPath("$.length()").value(1));
+        observe("events?actorType=VIRTUAL_GUEST&after=1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].seq").value(2));
+        observe("rooms?floor=3&grade=DLX")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[0].floor").value(3))
+                .andExpect(jsonPath("$[0].grade").value("DLX"));
+        observe("rooms?floor=3&grade=STD").andExpect(jsonPath("$").isEmpty());
+        observe("calendar?from=2026-06-19&to=2026-06-19")
+                .andExpect(jsonPath("$.length()").value(2));
+        observe("calendar?from=2026-06-20&to=2026-06-20").andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void staffAndCleaningBacklogFollowTheClock() throws Exception {
+        for (int room = 101; room <= 103; room++) {
+            var r = reserve(USER, "walk" + room, request("STD-D", room, 0, 1, 1), true);
+            apply(r, "exit" + room, service::checkout);
+        }
+        advance(1);
+        observe("staff")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].role").value("FRONT"))
+                .andExpect(jsonPath("$[1].status").value("BUSY"))
+                .andExpect(jsonPath("$[1].availableAt").value("2026-06-18T15:26:00"))
+                .andExpect(jsonPath("$[2].roomNo").value(102));
+        observe("summary")
+                .andExpect(jsonPath("$.workload.inProgress").value(2))
+                .andExpect(jsonPath("$.workload.waiting").value(1))
+                .andExpect(jsonPath("$.alerts[0].code").value("CLEANING_DELAYED"));
+        observe("events?actorType=VIRTUAL_STAFF").andExpect(jsonPath("$.length()").value(2));
+        observe("events?actorType=SYSTEM").andExpect(jsonPath("$.length()").value(3));
+        advance(50);
+        observe("summary")
+                .andExpect(jsonPath("$.alerts").isEmpty())
+                .andExpect(jsonPath("$.workload.inProgress").value(0));
+        observe("staff")
+                .andExpect(jsonPath("$[1].status").value("IDLE"))
+                .andExpect(jsonPath("$[1].roomNo").isEmpty());
+    }
+
+    @Test
+    void dailyUsesActualOccupancyTransactionDatesAndBookingCohorts() throws Exception {
+        var stay = reserve(USER, "walk", request("STD-D", 101, 0, 1, 1), true);
+        var future = book("future", request("STD-D", 101, 4, 1, 1));
+        advance(9 * 60);
+        apply(stay, "midnightExit", service::checkout);
+        cancel(future);
+        observe("daily?from=2026-06-17&to=2026-06-19")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].revenue").value(0))
+                .andExpect(jsonPath("$[1].date").value("2026-06-18"))
+                .andExpect(jsonPath("$[1].occupancyRate").value(0.04))
+                .andExpect(jsonPath("$[1].reservations").value(2))
+                .andExpect(jsonPath("$[1].cancellationRate").value(0.5))
+                .andExpect(jsonPath("$[1].revenue").value(200000))
+                .andExpect(jsonPath("$[2].revenue").value(-100000))
+                .andExpect(jsonPath("$[2].occupancyRate").value(0.0))
+                .andExpect(jsonPath("$[2].cancellationRate").value(0.0));
+    }
+
+    @Test
+    void dashboardDoesNotMixSessionsAndRejectsBadFilters() throws Exception {
+        reserve(USER, "walk", request("STD-D", 101, 0, 1, 1), true);
+        var other = sessions.create(new CreateSandbox(null, 2L));
+        for (String path : List.of("reservations", "events", "calendar", "ledger", "cleaning")) {
+            mvc.perform(
+                            get("/api/operations/" + path)
+                                    .header("X-Sandbox-Token", other.token())
+                                    .param("sandbox_id", s))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$").isEmpty());
+        }
+        mvc.perform(get("/api/operations/daily").header("X-Sandbox-Token", other.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].revenue").value(0));
+        mvc.perform(get("/api/operations/summary").header("X-Sandbox-Token", other.token()))
+                .andExpect(jsonPath("$.metrics.occupied").value(0));
+        for (String path :
+                List.of(
+                        "calendar?from=2026-06-18",
+                        "daily?from=2024-01-01",
+                        "daily?to=2026-06-19",
+                        "events?actorType=BOGUS",
+                        "events?after=-1",
+                        "reservations?actorType=SYSTEM",
+                        "reservations?limit=201")) {
+            observe(path)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").isNotEmpty());
+        }
     }
 }

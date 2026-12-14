@@ -29,8 +29,8 @@ interface InventoryMapper {
                   AND a.reservation_no<>#{exclude} AND a.starts_at<#{end} AND a.ends_at>#{start}) AS reserved,
               EXISTS(SELECT 1 FROM hotel.reservation b
                 WHERE b.sandbox_id=st.sandbox_id AND b.room_no=r.room_no AND b.status='CHECKED_IN'
-                  AND b.overdue AND b.reservation_no<>#{exclude}) AS delayed
-            FROM hotel.room_runtime_state st JOIN hotel.room r ON st.room_no=r.room_no
+                  AND b.overdue AND b.reservation_no<>#{exclude}) AS delayed, r.room_no / 100 AS floor, p.grade
+            FROM hotel.room_runtime_state st JOIN hotel.room r ON st.room_no=r.room_no JOIN hotel.product p ON p.code=r.product
             WHERE st.sandbox_id=#{s} AND (#{product}='' OR r.product=#{product})
             ORDER BY r.room_no
             """;
@@ -66,18 +66,27 @@ interface InventoryMapper {
 
     @Update(
             "UPDATE hotel.room_assignment SET active=false WHERE sandbox_id=#{s} AND"
-                + " reservation_no=#{no} AND active")
+                    + " reservation_no=#{no} AND active")
     void release(String s, String no);
 
     @Select(
             "SELECT starts_at FROM hotel.room_assignment WHERE sandbox_id=#{s} AND"
-                + " reservation_no=#{no} AND active")
+                    + " reservation_no=#{no} AND active")
     LocalDateTime activeStart(String s, String no);
 
     @Select(
             """
-            SELECT reservation_no,room_no,starts_at,ends_at,active FROM hotel.room_assignment
-            WHERE sandbox_id=#{s} AND active ORDER BY starts_at,room_no
+            SELECT a.reservation_no,a.room_no,a.starts_at,a.ends_at,a.active,r.room_provisional
+            FROM hotel.room_assignment a JOIN hotel.reservation r
+              ON r.sandbox_id=a.sandbox_id AND r.reservation_no=a.reservation_no
+            WHERE a.sandbox_id=#{s} AND a.active
+              AND (CAST(#{start} AS timestamp) IS NULL OR a.ends_at>#{start})
+              AND (CAST(#{end} AS timestamp) IS NULL OR a.starts_at<#{end})
+            ORDER BY a.starts_at,a.room_no
             """)
-    List<Assignment> calendar(String s);
+    List<Assignment> assignments(String s, LocalDateTime start, LocalDateTime end);
+
+    default List<Assignment> calendar(String s) {
+        return assignments(s, null, null);
+    }
 }
