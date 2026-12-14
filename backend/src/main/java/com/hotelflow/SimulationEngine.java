@@ -92,7 +92,7 @@ class SimulationEngine {
         }
         long micros = Math.min(elapsed, Duration.ofDays(7).toSeconds() * 1000000L / box.simSpeed());
         LocalDateTime target = box.virtualNow().plus(micros * box.simSpeed(), ChronoUnit.MICROS);
-        Sandbox result = clock.drain(s, target, "tick", tick ? 100 : HotelClock.MAX_EVENTS, tick);
+        Sandbox result = clock.drain(s, target, tick ? 100 : HotelClock.MAX_EVENTS, tick);
         // Charge only the real time actually consumed by this batch.
         long used =
                 ChronoUnit.MICROS.between(box.virtualNow(), result.virtualNow()) / box.simSpeed();
@@ -131,7 +131,7 @@ class SimulationEngine {
                 require(target.isAfter(c.now()), "CLOCK_REWIND");
             }
         }
-        clock.until(c.s(), target, c.key());
+        clock.until(c.s(), target);
         boxes.anchor(c.s());
         return report(c, before);
     }

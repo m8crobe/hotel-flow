@@ -45,14 +45,14 @@ class HotelClock {
 
     Sandbox advance(Context c, long minutes) {
         require(minutes >= 1 && minutes <= 10080, "INVALID_MINUTES");
-        return until(c.s(), c.now().plusMinutes(minutes), c.key());
+        return until(c.s(), c.now().plusMinutes(minutes));
     }
 
-    Sandbox until(String s, LocalDateTime target, String key) {
-        return drain(s, target, key, MAX_EVENTS, false);
+    Sandbox until(String s, LocalDateTime target) {
+        return drain(s, target, MAX_EVENTS, false);
     }
 
-    Sandbox drain(String s, LocalDateTime target, String key, int budget, boolean partial) {
+    Sandbox drain(String s, LocalDateTime target, int budget, boolean partial) {
         Sandbox box = found(boxes.get(s));
         LocalDateTime cursor = box.virtualNow();
         require(!target.isBefore(cursor), "CLOCK_REWIND");

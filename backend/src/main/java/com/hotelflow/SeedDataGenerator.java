@@ -46,11 +46,11 @@ class SeedDataGenerator {
             Reservation cancelled = reserve(past, products.get(1), day, 1);
             service.cancel(past, cancelled, false);
         }
-        clock.until(s, day.minusDays(2).atTime(10, 0), "seed-morning");
+        clock.until(s, day.minusDays(2).atTime(10, 0));
         for (Reservation done : pastStays) {
             service.checkout(context(s, "exit-" + done.reservationNo()), done);
         }
-        clock.until(s, day.minusDays(1).atTime(15, 0), "seed-yesterday");
+        clock.until(s, day.minusDays(1).atTime(15, 0));
         List<String> cleaning = new ArrayList<>();
         for (int i = 0; i < groups; i++) {
             Context yesterday = context(s, "yesterday-" + i);
@@ -60,9 +60,9 @@ class SeedDataGenerator {
             reserve(yesterday, products.get(4), day, 2);
             reserve(yesterday, products.get(5), day.plusDays(2), 2);
         }
-        clock.until(s, box.virtualNow().minusMinutes(5), "seed-today");
+        clock.until(s, box.virtualNow().minusMinutes(5));
         for (String no : cleaning) service.checkout(context(s, "clean-" + no), bookings.get(s, no));
-        clock.until(s, box.virtualNow(), "seed-start");
+        clock.until(s, box.virtualNow());
         clock.facility(context(s, "stopped"), 104, true);
     }
 

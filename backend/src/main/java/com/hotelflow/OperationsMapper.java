@@ -41,7 +41,7 @@ interface OperationsMapper {
 
     @Select(
             "SELECT EXISTS(SELECT 1 FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
-                + " event_key=#{key})")
+                    + " event_key=#{key})")
     boolean hasPlan(String s, String key);
 
     // Caller holds the sandbox lock. DELETE and all domain effects roll back as one unit.
@@ -70,8 +70,14 @@ interface OperationsMapper {
     @Select(
             """
             SELECT task_id,reservation_no,room_no,staff_id,status,priority,minutes,queued_at,expected_start,expected_end
-            FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status<>'DONE'
-            ORDER BY priority,queued_at,task_id
+            FROM hotel.cleaning_task t WHERE t.sandbox_id=#{s} AND t.status<>'DONE'
+            ORDER BY EXISTS (SELECT 1 FROM hotel.reservation r
+                             WHERE r.sandbox_id=t.sandbox_id AND r.room_no=t.room_no
+                               AND r.status='CONFIRMED' AND r.arrived_at IS NOT NULL) DESC,
+                     (SELECT min(arrival_date) FROM hotel.reservation r
+                      WHERE r.sandbox_id=t.sandbox_id AND r.room_no=t.room_no
+                        AND r.status='CONFIRMED') NULLS LAST,
+                     priority,queued_at,task_id
             """)
     List<Task> tasks(String s);
 
@@ -84,17 +90,17 @@ interface OperationsMapper {
 
     @Select(
             "SELECT staff_id FROM hotel.virtual_staff WHERE sandbox_id=#{s} AND role='FRONT' AND"
-                + " status='IDLE' ORDER BY staff_id LIMIT 1 FOR UPDATE")
+                    + " status='IDLE' ORDER BY staff_id LIMIT 1 FOR UPDATE")
     Integer availableFront(String s);
 
     @Select(
             "SELECT min(due_at) FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
-                + " kind='FRONT_DONE'")
+                    + " kind='FRONT_DONE'")
     LocalDateTime frontAvailableAt(String s);
 
     @Select(
             "SELECT count(*) FROM hotel.virtual_staff WHERE sandbox_id=#{s} AND"
-                + " role='HOUSEKEEPING'")
+                    + " role='HOUSEKEEPING'")
     int housekeepers(String s);
 
     @Update(

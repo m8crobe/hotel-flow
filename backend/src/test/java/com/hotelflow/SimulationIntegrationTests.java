@@ -482,4 +482,147 @@ class SimulationIntegrationTests {
                         "CHECK_IN",
                         "ARRIVED");
     }
+
+    @Test
+    void liveLastRoomGoesToTheFirstArrivalAndTheOtherSideCannotDoubleCharge() throws Exception {
+        // This seed and demand key sample a walk-in. Leave exactly one room open and
+        // isolate the two inputs from unrelated Poisson arrivals during the race.
+        for (boolean virtualFirst : List.of(true, false)) {
+            Session a =
+                    tx.execute(
+                            status -> {
+                                Session session = sessions.create(new CreateSandbox(null, 3L));
+                                String s = id(session);
+                                sql.update(
+                                        "UPDATE hotel.room_runtime_state SET sale_status='STOPPED'"
+                                                + " WHERE sandbox_id=? AND room_no<>101",
+                                        s);
+                                timers.start(s);
+                                ops.plan(
+                                        s,
+                                        session.sandbox()
+                                                .virtualNow()
+                                                .plusMinutes(virtualFirst ? 0 : 2),
+                                        30,
+                                        "walk-in",
+                                        "DEMAND",
+                                        null,
+                                        null);
+                                return session;
+                            });
+            var s = id(a);
+            var result = send(a, "walk-ins", room("STD-D", 101, 0, 1));
+            assertThat(result.statusCode()).isEqualTo(virtualFirst ? 409 : 200);
+            await().atMost(Duration.ofSeconds(7))
+                    .until(() -> ops.next(s).isAfter(a.sandbox().virtualNow().plusHours(1)));
+            var owner = virtualFirst ? Actor.VIRTUAL_GUEST : Actor.USER;
+            assertThat(bookings.all(s))
+                    .singleElement()
+                    .satisfies(
+                            r -> {
+                                assertThat(r.actorType()).isEqualTo(owner);
+                                assertThat(r.status()).isEqualTo(Status.CHECKED_IN);
+                                assertThat(r.roomNo()).isEqualTo(101);
+                            });
+            assertThat(bookings.ledger(s)).hasSize(1);
+            assertThat(ops.events(s, 0))
+                    .filteredOn(e -> e.result().equals("REJECTED"))
+                    .singleElement()
+                    .satisfies(rejected -> assertThat(rejected.actorType()).isNotEqualTo(owner));
+            var now = boxes.get(s).virtualNow();
+            await().atMost(Duration.ofSeconds(4))
+                    .until(() -> boxes.get(s).virtualNow().isAfter(now));
+        }
+    }
+
+    @Test
+    void oneHousekeeperFinishesExtraBedBeforeTakingTheNextJob() throws Exception {
+        Session a = fixture(247L, 60);
+        String s = id(a);
+        sql.update("DELETE FROM hotel.virtual_staff WHERE sandbox_id=? AND staff_id=2", s);
+        var bed = new Request("DLX-D", day, day.plusDays(1), 3, 301, null, null, null);
+        var first = post(a, "walk-ins", bed).get("reservationNo").asText();
+        var second = post(a, "walk-ins", room("STD-D", 101, 0, 1)).get("reservationNo").asText();
+        post(a, "reservations/" + first + "/check-out", null);
+        post(a, "reservations/" + second + "/check-out", null);
+        post(a, "simulation/advance", Map.of("minutes", 35));
+        assertThat(ops.tasks(s))
+                .filteredOn(t -> t.status().equals("IN_PROGRESS"))
+                .singleElement()
+                .satisfies(
+                        t -> {
+                            assertThat(t.staffId()).isOne();
+                            assertThat(t.minutes()).isEqualTo(35);
+                            assertThat(t.roomNo()).isEqualTo(301);
+                        });
+        assertThat(ops.tasks(s))
+                .anyMatch(
+                        t ->
+                                t.roomNo() == 101
+                                        && t.status().equals("WAITING")
+                                        && t.staffId() == null);
+        post(a, "simulation/advance", Map.of("minutes", 1));
+        assertThat(ops.tasks(s))
+                .singleElement()
+                .satisfies(
+                        t -> {
+                            assertThat(t.staffId()).isOne();
+                            assertThat(t.roomNo()).isEqualTo(101);
+                            assertThat(t.expectedStart()).isEqualTo(day.atTime(15, 36));
+                        });
+        assertThat(ops.events(s, 0))
+                .filteredOn(t -> t.virtualAt().equals(day.atTime(15, 36)))
+                .extracting(Trace::eventType)
+                .containsSubsequence("CLEANING_DONE", "CLEANING_STARTED");
+    }
+
+    @Test
+    void arrivedCustomerGetsPriorityOverAnEmptyRoomWaitingForCleaning() throws Exception {
+        var session = fixture(247L, 60);
+        var s = id(session);
+        sql.update("DELETE FROM hotel.virtual_staff WHERE sandbox_id=? AND staff_id=2", s);
+        for (int number : List.of(101, 102)) {
+            var no =
+                    post(session, "walk-ins", room("STD-D", number, 0, 1))
+                            .get("reservationNo")
+                            .asText();
+            post(session, "reservations/" + no + "/check-out", null);
+        }
+        var next =
+                post(session, "reservations", room("STD-D", 102, 0, 1))
+                        .get("reservationNo")
+                        .asText();
+        assertThat(send(session, "reservations/" + next + "/check-in", null).statusCode())
+                .isEqualTo(409);
+        post(session, "simulation/advance", Map.of("minutes", 1));
+        assertThat(ops.tasks(s))
+                .filteredOn(t -> t.status().equals("IN_PROGRESS"))
+                .extracting(Task::roomNo)
+                .containsExactly(102);
+    }
+
+    @Test
+    void eachAutomaticSpeedMultipliesOnlyTheElapsedWallInterval() throws Exception {
+        record Reading(Instant anchor, LocalDateTime now) {}
+        var session = fixture(71L, 1);
+        String s = id(session);
+        java.util.function.Supplier<Reading> reading =
+                () ->
+                        tx.execute(
+                                status -> {
+                                    var box = boxes.lock(s);
+                                    return new Reading(timers.window(s).anchor(), box.virtualNow());
+                                });
+        post(session, "simulation/play", null);
+        for (int speed : List.of(1, 10, 60, 360)) {
+            post(session, "simulation/speed", Map.of("speed", speed));
+            var first = reading.get();
+            await().atMost(Duration.ofSeconds(6))
+                    .until(() -> boxes.get(s).virtualNow().isAfter(first.now()));
+            var last = reading.get();
+            var elapsed = Duration.between(first.anchor(), last.anchor());
+            assertThat(Duration.between(first.now(), last.now()))
+                    .isEqualTo(elapsed.multipliedBy(speed));
+        }
+    }
 }
