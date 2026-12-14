@@ -1,0 +1,91 @@
+package com.hotelflow;
+
+import static com.hotelflow.Hotel.*;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+
+import org.springframework.web.bind.annotation.*;
+
+import java.security.Principal;
+import java.time.LocalTime;
+import java.util.function.Function;
+
+@RestController
+@RequestMapping("/api/simulation")
+@SecurityRequirement(name = "sandbox")
+class SimulationController {
+    private final CommandBus bus;
+    private final SimulationEngine engine;
+    private final SandboxService sessions;
+
+    SimulationController(CommandBus bus, SimulationEngine engine, SandboxService sessions) {
+        this.bus = bus;
+        this.engine = engine;
+        this.sessions = sessions;
+    }
+
+    private Sandbox run(
+            Principal p, String key, String op, Object input, Function<Context, Sandbox> action) {
+        return bus.execute(p.getName(), Actor.USER, key, op, null, input, Sandbox.class, action);
+    }
+
+    @PostMapping("/play")
+    @Operation(summary = "마지막 배속으로 재생")
+    Sandbox play(Principal p, @RequestHeader("Idempotency-Key") String key) {
+        return run(p, key, "PLAY", null, c -> engine.mode(c, "RUNNING", null));
+    }
+
+    @PostMapping("/pause")
+    @Operation(summary = "현재 시각까지 정산 후 일시정지")
+    Sandbox pause(Principal p, @RequestHeader("Idempotency-Key") String key) {
+        return run(p, key, "PAUSE", null, c -> engine.mode(c, "PAUSED", null));
+    }
+
+    record Speed(int speed) {}
+
+    @PostMapping("/speed")
+    @Operation(summary = "배속 변경 (1, 10, 60, 360). 일시정지 상태 유지")
+    Sandbox speed(
+            Principal p, @RequestHeader("Idempotency-Key") String key, @RequestBody Speed input) {
+        return run(p, key, "SPEED", input, c -> engine.mode(c, null, input.speed()));
+    }
+
+    @PostMapping("/advance")
+    @Operation(
+            summary = "최대 7일 전진",
+            description = "minutes(60,180,360 등) 또는 서울 가상 시각 target 중 하나만 전달합니다. 최대 5,000건입니다.")
+    Sandbox advance(
+            Principal p, @RequestHeader("Idempotency-Key") String key, @RequestBody Advance input) {
+        return bus.execute(
+                p.getName(),
+                Actor.SYSTEM,
+                key,
+                "ADVANCE",
+                null,
+                input,
+                Sandbox.class,
+                c -> engine.jump(c, input, null, false));
+    }
+
+    @PostMapping("/next-event")
+    @Operation(summary = "다음 사건 시각까지 동시 사건 모두 처리")
+    Sandbox nextEvent(Principal p, @RequestHeader("Idempotency-Key") String key) {
+        return run(p, key, "SIM_JUMP_NEXT", null, c -> engine.jump(c, null, null, true));
+    }
+
+    @PostMapping("/next-day")
+    @Operation(summary = "다음 날 지정 시각으로 이동")
+    Sandbox nextDay(
+            Principal p,
+            @RequestHeader("Idempotency-Key") String key,
+            @RequestParam(defaultValue = "09:00") LocalTime time) {
+        return run(p, key, "SIM_JUMP_DAY", time, c -> engine.jump(c, null, time, false));
+    }
+
+    @PostMapping("/reset")
+    @Operation(summary = "호텔명을 유지하고 새 세션 발급. sameSeed=false이면 새 시드")
+    Session resetSimulation(Principal p, @RequestParam(defaultValue = "true") boolean sameSeed) {
+        return sessions.restart(p.getName(), sameSeed);
+    }
+}

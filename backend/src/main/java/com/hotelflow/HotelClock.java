@@ -35,40 +35,64 @@ class HotelClock {
         this.housekeeping = housekeeping;
     }
 
+    static final int MAX_EVENTS = 5000;
+
     Sandbox advance(Context c, long minutes) {
-        require(minutes >= 1 && minutes <= 525600, "INVALID_MINUTES");
+        require(minutes >= 1 && minutes <= 10080, "INVALID_MINUTES");
         return until(c.s(), c.now().plusMinutes(minutes), c.key());
     }
 
-    // The caller owns the sandbox row lock. Drain all intermediate deadlines in chronological
-    // order.
     Sandbox until(String s, LocalDateTime target, String key) {
-        LocalDateTime cursor = boxes.get(s).virtualNow();
+        return drain(s, target, key, MAX_EVENTS, false);
+    }
+
+    Sandbox drain(String s, LocalDateTime target, String key, int budget, boolean partial) {
+        Sandbox box = found(boxes.get(s));
+        LocalDateTime cursor = box.virtualNow();
         require(!target.isBefore(cursor), "CLOCK_REWIND");
-        for (LocalDateTime next = ops.next(s);
-                next != null && !next.isAfter(target);
-                next = ops.next(s)) {
-            if (next.isAfter(cursor)) cursor = next;
-            Context event = new Context(s, cursor, Actor.SYSTEM, key);
+        require(!target.isAfter(cursor.plusDays(7)), "JUMP_LIMIT");
+        int count = 0;
+        while (count < budget) {
+            Scheduled due = ops.take(s, target);
+            if (due == null) break;
+            if (due.dueAt().isAfter(cursor)) cursor = due.dueAt();
             boxes.clock(s, cursor);
-            housekeeping.process(event);
-            for (Scheduled due : ops.due(s, cursor)) {
-                Reservation r = bookings.get(s, due.reservationNo());
-                if (due.kind().equals("NO_SHOW")
-                        && r.status() == Status.CONFIRMED
-                        && r.arrivedAt() == null) {
-                    service.cancel(event, r, true);
-                } else if (due.kind().equals("OVERDUE")
-                        && r.status() == Status.CHECKED_IN
-                        && !r.overdue()) {
-                    service.overdue(event, r);
-                } else {
-                    ops.unschedule(s, r.reservationNo());
-                }
+            Context event = new Context(s, cursor, Actor.SYSTEM, key);
+            process(event, due, box.seed());
+            count++;
+        }
+        if (count == budget) {
+            LocalDateTime next = ops.next(s);
+            if (next != null && !next.isAfter(target)) {
+                if (!partial) throw new Problem(409, "EVENT_LIMIT");
+                return boxes.get(s);
             }
         }
         boxes.clock(s, target);
         return boxes.get(s);
+    }
+
+    private void process(Context event, Scheduled due, long seed) {
+        String s = event.s();
+        switch (due.kind()) {
+            case "NO_SHOW", "OVERDUE" -> {
+                Reservation r = bookings.get(s, due.reservationNo());
+                if (due.kind().equals("NO_SHOW")
+                        && r.status() == Status.CONFIRMED
+                        && r.arrivedAt() == null
+                        && r.guaranteeUntil().equals(due.dueAt())) {
+                    service.cancel(event, r, true);
+                } else if (due.kind().equals("OVERDUE")
+                        && r.status() == Status.CHECKED_IN
+                        && !r.overdue()
+                        && r.dueAt().equals(due.dueAt())) {
+                    service.overdue(event, r);
+                }
+            }
+            case "CLEAN_DONE" -> housekeeping.finish(event, Long.parseLong(due.argument()));
+            case "DISPATCH" -> housekeeping.dispatch(event);
+            default -> throw new IllegalStateException("Unknown simulation event");
+        }
     }
 
     Room facility(Context c, int room, boolean broken) {

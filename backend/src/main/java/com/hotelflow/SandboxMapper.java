@@ -8,7 +8,7 @@ import java.time.LocalDateTime;
 
 @Mapper
 interface SandboxMapper {
-    String COLUMNS = "sandbox_id,hotel_name,virtual_now,seed";
+    String COLUMNS = "sandbox_id,hotel_name,virtual_now,seed,sim_state,sim_speed";
 
     @Insert(
             """
@@ -30,6 +30,9 @@ interface SandboxMapper {
             """)
     void staff(String s, int count);
 
+    @Update("UPDATE hotel.sandbox SET tick_at=clock_timestamp() WHERE sandbox_id=#{s}")
+    void anchor(String s);
+
     @Select(
             value =
                     """
@@ -38,7 +41,9 @@ interface SandboxMapper {
                     ), activity AS MATERIALIZED (
                         SELECT sandbox_id, clock_timestamp() AS at_time FROM locked
                     )
-                    UPDATE hotel.sandbox s SET last_active_at=a.at_time, expires_at=a.at_time+#{ttl}*interval '1 second'
+                    UPDATE hotel.sandbox s SET tick_at=CASE WHEN s.tick_at IS NULL OR
+                      s.last_active_at+interval '60 seconds'<=a.at_time THEN a.at_time ELSE s.tick_at END,
+                      last_active_at=a.at_time, expires_at=a.at_time+#{ttl}*interval '1 second'
                     FROM activity a WHERE s.sandbox_id=a.sandbox_id AND s.expires_at>a.at_time
                     RETURNING s.sandbox_id
                     """,
@@ -81,7 +86,7 @@ interface SandboxMapper {
 
     @Delete(
             "DELETE FROM hotel.sandbox WHERE sandbox_id=#{s} AND expires_at >"
-                + " statement_timestamp()")
+                    + " statement_timestamp()")
     int removeCurrent(String s);
 
     @Select("SELECT count(*) FROM hotel.sandbox")

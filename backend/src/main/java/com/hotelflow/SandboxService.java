@@ -48,6 +48,14 @@ class SandboxService {
         return initialize(new CreateSandbox(null, null));
     }
 
+    @Transactional
+    public Session restart(String s, boolean sameSeed) {
+        boxes.lockAdmissions();
+        Sandbox old = found(boxes.lock(s));
+        if (boxes.removeCurrent(s) != 1) throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
+        return initialize(new CreateSandbox(old.hotelName(), sameSeed ? old.seed() : null));
+    }
+
     private void prune(int keep) {
         boxes.purgeExpired();
         if (boxes.count() > keep) boxes.trimTo(keep);
@@ -62,12 +70,15 @@ class SandboxService {
                         id,
                         input.hotelName() == null ? "호텔 플로우 서울" : validated(input.hotelName()),
                         initial,
-                        input.seed() == null ? random.nextLong() : input.seed());
+                        input.seed() == null ? random.nextLong() : input.seed(),
+                        "RUNNING",
+                        60);
         prune(policy.limitBeforeAdmission());
         boxes.create(box, History.hash(token), policy.ttlSeconds());
         boxes.rooms(id);
         boxes.staff(id, workers);
         generator.generate(box);
+        boxes.anchor(id);
         return new Session(token, box);
     }
 

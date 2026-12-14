@@ -16,18 +16,21 @@ class CommandBus {
     private final OperationsMapper ops;
     private final History history;
     private final TransactionTemplate tx;
+    private final SimulationEngine engine;
 
     CommandBus(
             SandboxMapper boxes,
             BookingMapper bookings,
             OperationsMapper ops,
             History history,
-            TransactionTemplate tx) {
+            TransactionTemplate tx,
+            SimulationEngine engine) {
         this.boxes = boxes;
         this.bookings = bookings;
         this.ops = ops;
         this.history = history;
         this.tx = tx;
+        this.engine = engine;
     }
 
     <T> T execute(
@@ -51,6 +54,8 @@ class CommandBus {
                                 check(prior.fingerprint().equals(fingerprint), "KEY_REUSED");
                                 return history.decode(prior.response(), type);
                             }
+                            if (!operation.startsWith("SIM_JUMP") && !operation.equals("ADVANCE"))
+                                box = engine.synchronize(box, false);
                             Context c = new Context(s, box.virtualNow(), actor, key);
                             Reservation existing = no == null ? null : found(bookings.get(s, no));
                             if (existing != null && existing.actorType() != actor)

@@ -11,41 +11,56 @@ import java.util.List;
 interface OperationsMapper {
     @Insert(
             """
-            INSERT INTO hotel.scheduled_event(sandbox_id,reservation_no,kind,due_at)
-            VALUES(#{s},#{no},#{kind},#{at})
-            ON CONFLICT(sandbox_id,reservation_no,kind) DO UPDATE SET due_at=excluded.due_at
+            INSERT INTO hotel.simulation_event(sandbox_id,due_at,priority,event_key,kind,reservation_no,argument)
+            VALUES(#{s},#{at},#{priority},#{key},#{kind},#{no},#{arg})
+            ON CONFLICT(sandbox_id,event_key) DO UPDATE SET due_at=excluded.due_at,priority=excluded.priority,
+                kind=excluded.kind,reservation_no=excluded.reservation_no,argument=excluded.argument
             """)
-    void schedule(String s, String no, String kind, LocalDateTime at);
+    void plan(
+            String s,
+            LocalDateTime at,
+            int priority,
+            String key,
+            String kind,
+            String no,
+            String arg);
 
-    @Delete("DELETE FROM hotel.scheduled_event WHERE sandbox_id=#{s} AND reservation_no=#{no}")
+    default void schedule(String s, String no, String kind, LocalDateTime at) {
+        plan(s, at, 20, "policy/" + no, kind, no, null);
+    }
+
+    @Delete(
+            "DELETE FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
+                + " event_key='policy/'||#{no}")
     int unschedule(String s, String no);
 
     @Select(
-            """
-            SELECT reservation_no,kind,due_at FROM hotel.scheduled_event
-            WHERE sandbox_id=#{s} AND due_at<=#{at} ORDER BY due_at,reservation_no
-            """)
-    List<Scheduled> due(String s, LocalDateTime at);
-
-    @Select(
-            """
-            SELECT min(at) FROM (
-              SELECT due_at AS at FROM hotel.scheduled_event WHERE sandbox_id=#{s}
-              UNION ALL SELECT expected_end FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='IN_PROGRESS'
-              UNION ALL SELECT expected_start FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='WAITING'
-                AND EXISTS(SELECT 1 FROM hotel.virtual_staff WHERE sandbox_id=#{s} AND role='HOUSEKEEPING' AND status='IDLE')
-            ) times
-            """)
+            "SELECT due_at FROM hotel.simulation_event WHERE sandbox_id=#{s} ORDER BY"
+                + " due_at,priority,seq LIMIT 1")
     LocalDateTime next(String s);
 
-    @Insert(
-            """
-            INSERT INTO hotel.cleaning_task(sandbox_id,reservation_no,room_no,status,priority,minutes,
-              queued_at,expected_start,expected_end)
-            VALUES(#{c.s},#{r.reservationNo},#{r.roomNo},'WAITING',#{priority},#{r.cleaningMinutes},#{c.now},
-              #{c.now}+interval '1 minute',#{c.now}+(1+#{r.cleaningMinutes})*interval '1 minute')
-            """)
-    void enqueue(Context c, Reservation r, int priority);
+    // Caller holds the sandbox lock. DELETE and all domain effects roll back as one unit.
+    @Select(
+            value =
+                    """
+                    DELETE FROM hotel.simulation_event WHERE sandbox_id=#{s} AND seq=(
+                      SELECT seq FROM hotel.simulation_event WHERE sandbox_id=#{s} AND due_at<=#{target}
+                      ORDER BY due_at,priority,seq LIMIT 1
+                    ) RETURNING seq,due_at,event_key,kind,reservation_no,argument
+                    """,
+            affectData = true)
+    Scheduled take(String s, LocalDateTime target);
+
+    @Select(
+            affectData = true,
+            value =
+                    """
+                    INSERT INTO hotel.cleaning_task(sandbox_id,reservation_no,room_no,status,priority,minutes,
+                      queued_at,expected_start,expected_end)
+                    VALUES(#{c.s},#{r.reservationNo},#{r.roomNo},'WAITING',#{priority},#{r.cleaningMinutes},#{c.now},
+                      #{c.now}+interval '1 minute',#{c.now}+(1+#{r.cleaningMinutes})*interval '1 minute') RETURNING task_id
+                    """)
+    long enqueue(Context c, Reservation r, int priority);
 
     @Select(
             """

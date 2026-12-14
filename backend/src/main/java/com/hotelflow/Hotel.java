@@ -28,7 +28,12 @@ public final class Hotel {
     }
 
     public record Sandbox(
-            String sandboxId, String hotelName, LocalDateTime virtualNow, long seed) {}
+            String sandboxId,
+            String hotelName,
+            LocalDateTime virtualNow,
+            long seed,
+            String simState,
+            int simSpeed) {}
 
     public record Session(String token, Sandbox sandbox) {
         @Override
@@ -122,7 +127,8 @@ public final class Hotel {
     public record Late(int hour) {}
 
     @Schema(example = "{\"minutes\": 60}")
-    public record Advance(long minutes) {}
+    public record Advance(
+            Long minutes, @JsonInclude(JsonInclude.Include.NON_NULL) LocalDateTime target) {}
 
     public record Effect(long penalty, long refund, long additional) {}
 
@@ -223,7 +229,13 @@ public final class Hotel {
             String screenKey,
             String correlationId) {}
 
-    public record Scheduled(String reservationNo, String kind, LocalDateTime dueAt) {}
+    public record Scheduled(
+            long seq,
+            LocalDateTime dueAt,
+            String eventKey,
+            String kind,
+            String reservationNo,
+            String argument) {}
 
     public record Payment(String reservationNo, String kind, long amount, LocalDateTime paidAt) {}
 

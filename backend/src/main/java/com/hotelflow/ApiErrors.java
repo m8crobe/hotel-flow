@@ -46,7 +46,11 @@ class ApiErrors {
                     case "EXPIRED" -> "입실 보장 또는 투숙 가능 시간이 지났습니다.";
                     case "INVALID_CHECK_IN_TIME" -> "정규 입실은 15시부터, 얼리 체크인은 입실일 9시부터 15시 전까지 가능합니다.";
                     case "NOT_RECOVERABLE" -> "미복구 노쇼 예약만 새 방문으로 연결할 수 있습니다.";
-                    case "INVALID_MINUTES", "CLOCK_REWIND" -> "가상 시간을 1~525600분 범위에서 앞으로 이동해 주세요.";
+                    case "INVALID_MINUTES", "JUMP_LIMIT" -> "한 번에 최대 7일(10,080분)까지 이동할 수 있습니다.";
+                    case "CLOCK_REWIND" -> "현재보다 뒤의 시각을 지정해 주세요.";
+                    case "EVENT_LIMIT" -> "한 번에 처리할 수 있는 사건 5,000건을 초과했습니다. 더 짧은 구간으로 나눠 주세요.";
+                    case "NO_EVENT" -> "다음 사건이 없습니다.";
+                    case "INVALID_SPEED" -> "배속은 1, 10, 60, 360 중에서 선택해 주세요.";
                     case "INVALID_RANGE" -> "조회 시작일과 종료일을 366일 이내로 지정해 주세요.";
                     case "INVALID_FILTER" -> "조회 조건이나 조회 건수 범위를 확인해 주세요.";
                     default -> "요청을 처리할 수 없습니다.";

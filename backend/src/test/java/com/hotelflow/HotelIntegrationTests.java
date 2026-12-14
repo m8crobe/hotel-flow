@@ -28,6 +28,8 @@ import java.util.function.*;
 @SpringBootTest(
         properties = {
             "hotel.sandbox.max-active=3",
+            "hotel.simulation.auto=false",
+            "hotel.simulation.guests=false",
             "hotel.seed-groups=0",
             "hotel.initial-time=2026-06-18T15:00:00"
         })
@@ -737,7 +739,9 @@ class HotelIntegrationTests {
                                 Boolean.class,
                                 s))
                 .isTrue();
-        advance(60 * 24 * 15);
+        advance(60 * 24 * 7);
+        advance(60 * 24 * 7);
+        advance(60 * 24);
         mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sandboxId").value(s));
@@ -1091,7 +1095,9 @@ class HotelIntegrationTests {
                 .andExpect(jsonPath("$.workload.waiting").value(1))
                 .andExpect(jsonPath("$.alerts[0].code").value("CLEANING_DELAYED"));
         observe("events?actorType=VIRTUAL_STAFF").andExpect(jsonPath("$.length()").value(2));
-        observe("events?actorType=SYSTEM").andExpect(jsonPath("$.length()").value(3));
+        observe("events?actorType=SYSTEM")
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[3].eventType").value("CLEANING_DELAYED"));
         advance(50);
         observe("summary")
                 .andExpect(jsonPath("$.alerts").isEmpty())
@@ -1228,5 +1234,98 @@ class HotelIntegrationTests {
                 s);
         assertThat(book("existing", input)).isEqualTo(r);
         assertThat(bookings.ledger(s)).hasSize(1);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions control(String path, Object body)
+            throws Exception {
+        var req =
+                post("/api/simulation/" + path)
+                        .header("X-Sandbox-Token", session.token())
+                        .header("Idempotency-Key", UUID.randomUUID().toString());
+        if (body != null) req.contentType("application/json").content(history.encode(body));
+        return mvc.perform(req);
+    }
+
+    @Test
+    void simulationControlsEnforceBoundsAndSeedChoice() throws Exception {
+        assertThat(boxes.get(s).simSpeed()).isEqualTo(60);
+        assertThat(boxes.get(s).simState()).isEqualTo("RUNNING");
+        control("pause", null).andExpect(jsonPath("$.simState").value("PAUSED"));
+        for (int speed : List.of(1, 10, 60, 360)) {
+            control("speed", Map.of("speed", speed))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.simSpeed").value(speed))
+                    .andExpect(jsonPath("$.simState").value("PAUSED"));
+        }
+        control("speed", Map.of("speed", 361)).andExpect(status().isBadRequest());
+        control("advance", Map.of("minutes", 10081)).andExpect(status().isBadRequest());
+        control("advance", Map.of("target", "2026-06-25T15:00:01"))
+                .andExpect(status().isBadRequest());
+        control("advance", Map.of("target", "2026-06-18T14:00:00"))
+                .andExpect(status().isBadRequest());
+        control("advance", Map.of("minutes", 60, "target", "2026-06-18T16:00:00"))
+                .andExpect(status().isBadRequest());
+        assertThat(boxes.get(s).virtualNow()).isEqualTo(today.atTime(15, 0));
+        control("advance", Map.of("target", "2026-06-25T15:00:00")).andExpect(status().isOk());
+        control("next-day", null).andExpect(jsonPath("$.virtualNow").value("2026-06-26T09:00:00"));
+        control("next-day?time=10:45", null)
+                .andExpect(jsonPath("$.virtualNow").value("2026-06-27T10:45:00"));
+        control("play", null)
+                .andExpect(jsonPath("$.simState").value("RUNNING"))
+                .andExpect(jsonPath("$.simSpeed").value(360));
+        var restored =
+                control("reset", null)
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.sandbox.seed").value(1))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        session = history.decode(restored, Session.class);
+        assertThat(boxes.get(s)).isNull();
+        control("reset?sameSeed=false", null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sandbox.seed").value(org.hamcrest.Matchers.not(1)));
+    }
+
+    @Test
+    void queuedEventsSurviveNextEventNextDayAnd24HourJump() throws Exception {
+        var stay = reserve(USER, "walk", request("DLX-D", 301, 0, 1, 3), true);
+        apply(stay, "exit", service::checkout);
+        var absent = book("absent", request("STD-D", 101, 0, 2, 1));
+        control("next-event", null)
+                .andExpect(jsonPath("$.virtualNow").value("2026-06-18T15:01:00"));
+        assertThat(ops.tasks(s).getFirst().status()).isEqualTo("IN_PROGRESS");
+        control("next-day", null).andExpect(status().isOk());
+        assertThat(ops.tasks(s)).isEmpty();
+        assertThat(ops.trace(s, stay.reservationNo()))
+                .filteredOn(t -> t.eventType().equals("CLEANING_DONE"))
+                .extracting(Trace::virtualAt)
+                .containsExactly(today.atTime(15, 36));
+        control("advance", Map.of("minutes", 1440)).andExpect(status().isOk());
+        assertThat(bookings.get(s, absent.reservationNo()).status()).isEqualTo(Status.NO_SHOW);
+        assertThat(ops.trace(s, absent.reservationNo()))
+                .filteredOn(t -> t.eventType().equals("NO_SHOW"))
+                .extracting(Trace::virtualAt)
+                .containsExactly(today.plusDays(1).atTime(11, 0));
+    }
+
+    @Test
+    void oversizedBatchRollsBackWithoutLosingEvents() throws Exception {
+        sql.update(
+                """
+                INSERT INTO hotel.simulation_event(sandbox_id,due_at,priority,event_key,kind)
+                SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_series(1,5001) n
+                """,
+                s);
+        control("advance", Map.of("minutes", 60))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EVENT_LIMIT"));
+        assertThat(boxes.get(s).virtualNow()).isEqualTo(today.atTime(15, 0));
+        assertThat(
+                        sql.queryForObject(
+                                "SELECT count(*) FROM hotel.simulation_event WHERE sandbox_id=?",
+                                Integer.class,
+                                s))
+                .isEqualTo(5001);
     }
 }

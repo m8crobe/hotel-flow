@@ -105,7 +105,7 @@ class OperationsController {
             summary = "예약·투숙 현황 조회",
             description =
                     "actorType은 USER 또는 VIRTUAL_GUEST입니다. ARRIVAL·DEPARTURE의 date 기본값은 가상 오늘입니다."
-                        + " limit은 1~200입니다.")
+                            + " limit은 1~200입니다.")
     List<Stay> reservations(
             Principal p,
             @RequestParam(required = false) Actor actorType,
@@ -135,7 +135,7 @@ class OperationsController {
             summary = "가상 일자별 점유율·순매출·취소율",
             description =
                     "서울 기준 양끝 포함 최대 366일, 기본 오늘. 과거 점유율은 자정 직전, 오늘은 현재 시점입니다. 매출은 거래일, 취소율은 예약 생성일"
-                        + " 기준입니다.")
+                            + " 기준입니다.")
     List<Daily> daily(
             Principal p,
             @RequestParam(required = false) LocalDate from,
@@ -174,21 +174,6 @@ class OperationsController {
             @RequestParam(required = false) Actor actorType) {
         require(after >= 0, "INVALID_FILTER");
         return ops.eventsByActor(p.getName(), after, actorType);
-    }
-
-    @PostMapping("/simulation/advance")
-    @Operation(summary = "가상 시간 전진 (분 단위)", description = "노쇼·지연·청소를 발생 시각 순으로 처리한다.")
-    Sandbox advance(
-            Principal p, @RequestHeader("Idempotency-Key") String key, @RequestBody Advance input) {
-        return bus.execute(
-                p.getName(),
-                Actor.SYSTEM,
-                key,
-                "ADVANCE",
-                null,
-                input,
-                Sandbox.class,
-                c -> clock.advance(c, input.minutes()));
     }
 
     @PostMapping("/operations/rooms/{roomNo}/facility")

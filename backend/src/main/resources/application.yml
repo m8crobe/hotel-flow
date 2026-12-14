@@ -56,6 +56,10 @@ mybatis:
     local-cache-scope: statement
 
 hotel:
+  simulation:
+    auto: true
+    guests: true
+    tick-ms: 1000
   initial-time: ${HOTEL_INITIAL_TIME:2026-06-18T15:00:00}
   seed-groups: ${HOTEL_SEED_GROUPS:1}
   housekeepers: ${HOTEL_HOUSEKEEPERS:2}

@@ -114,7 +114,7 @@ class ApiSecurity {
                                                 "/api/availability",
                                                 "/api/rooms/availability",
                                                 "/api/operations/**",
-                                                "/api/simulation/advance")
+                                                "/api/simulation/**")
                                         .authenticated()
                                         .anyRequest()
                                         .denyAll())
