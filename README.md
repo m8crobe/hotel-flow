@@ -2,7 +2,7 @@
 
 HotelFlow AX는 가상 고객과 가상 직원이 자율 운영하는 호텔에 실제 사용자가 개입하면 어떤 일이 생기는지 관찰하는 이산사건 시뮬레이션(DES) 프로젝트다. `[고객 체험]` 탭에서 사용자는 1~2클릭으로 시뮬레이터가 예측할 수 없는 외부 이벤트를 발생시킨다. 독립적인 호텔 예약 서비스는 범위에서 제외한다. AI는 해당 체험자의 업무 데이터를 조회해 근거와 함께 설명한다.
 
-**Phase 1에서 실행되는 범위**는 격리된 샌드박스, 객실 검색·예약·모의결제, 입퇴실, 노쇼·지연·청소, 운영 조회와 추적 REST API다. Swagger UI에서 바로 체험할 수 있다. 가상 시간은 명시적으로 전진시킨다. React는 연결 확인 화면만 제공한다. 탭 UI, 자율 고객 생성·연속 시계, SSE, AI와 관리자 기능은 [이후 단계](docs/HANDOFF.md)에 구현한다.
+**Step 2-A에서 실행되는 범위**는 샌드박스별 호텔 업무 API, 자율 고객·직원, 가상 시간 제어와 SSE다. 새 체험은 `RUNNING` 60배속으로 시작해 실제 1초마다 가상 1분이 흐른다. Swagger UI에서 업무를 실행할 수 있다. React는 연결 확인 화면까지 제공한다. 통합 탭은 Step 2-B·2-C, AI와 관리자 기능은 [이후 단계](docs/HANDOFF.md)에 구현한다.
 
 ## 통합 워크스페이스 설계
 
@@ -38,7 +38,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V5를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
+2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V6를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
 
 ```bash
 cd backend
@@ -69,7 +69,7 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 
 백엔드의 `/swagger-ui/index.html`에서 각 작업을 펼치고 **Try it out → Execute**를 누른다. OpenAPI JSON은 `/v3/api-docs`다. 기본 설정에서 서울 가상 시각은 2026-06-18 15:00이다.
 
-1. `POST /api/sandboxes`에 `{"seed":42}`를 보낸다. 응답의 `token` 값만 **Authorize**에 붙여 넣는다. 서버가 토큰으로 샌드박스를 결정한다. 토큰을 공유하거나 로그에 남기지 않는다.
+1. `POST /api/sandboxes`에 `{"seed":42}`를 보낸다. 응답의 `token` 값만 **Authorize**에 붙여 넣는다. 서버가 토큰으로 샌드박스를 결정한다. 토큰을 공유하거나 로그에 남기지 않는다. 아래 예시 시각을 고정하려면 즉시 키 `pause-1`로 `POST /api/simulation/pause`를 호출한다. 재생 중에는 가상 직원이 조회 전에 청소를 시작할 수 있다.
 2. `POST /api/reservations`에서 아래 예시와 `Idempotency-Key` 값 `book-1`을 사용한다. 호실을 생략하면 재고를 확보하고 입실할 때 호실을 확정한다. 가상 이름 `guestName`과 예약 메모 `specialRequest`는 선택 사항이다. 응답의 `reservationNo`를 복사한다.
 
 ```json
@@ -81,6 +81,15 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 5. `POST /api/simulation/advance`에 키 `tick-1`과 `{"minutes":60}`을 보낸다. 해당 작업이 대기열에서 사라지고 이력에 가상 직원의 청소 시작과 완료가 남는다. 시간 전진은 해당 샌드박스의 다른 예약에도 적용된다.
 
 기본 상품·수수료는 [업무 규칙](docs/BUSINESS_RULES.md), 초기 시드 규모·TTL 설정은 [실행 설정](docs/DEPLOYMENT.md)을 참고한다.
+
+## 자율 운영과 청소 병목 체험
+
+1. 새 샌드박스에 로그인 절차 없이 토큰을 설정한다. `GET /api/sandboxes/current`로 현재 서울 가상 시각과 재생 상태를 확인한다.
+2. `POST /api/simulation/presets/cleaning-bottleneck`으로 연속 숙박을 생성한다. `rooms`는 대상 호실이며 `delayedCheckout`과 `nextArrival`은 두 고객이 교대하는 시각이다. 시뮬레이션 명령마다 새 `Idempotency-Key`가 필요하다. 초기화는 예외다.
+3. `POST /api/simulation/advance`에 응답의 다음 도착 시각을 넣는다. 기본 시작일 예시는 `{"target":"2026-06-20T15:00:00"}`이다. `GET /api/operations/summary`와 `GET /api/operations/cleaning`에서 대기와 지연을 확인한다. 같은 경로에 `{"minutes":120}`으로 전진하면 이력에서 직원별 청소와 지연 해소를 추적할 수 있다.
+4. `POST /api/simulation/play`로 재생하거나 `POST /api/simulation/speed`에 `{"speed":360}`을 보내 배속을 변경한다. 허용 배속은 1·10·60·360이다. 일시정지 중 배속을 변경해도 재생은 별도로 시작한다. 한 번에 7일, 사건 5,000건까지 전진할 수 있다.
+
+실시간 이벤트는 인증 헤더를 지원하는 스트리밍 클라이언트로 `GET /api/sandboxes/current/events/stream`을 구독한다. `clock`은 최신 시계, `domain`은 커밋된 업무 기록이다. 재연결 방법은 [SSE 계약](docs/SIMULATION.md#sse-구독과-복구), 전체 제어 경로는 [API 목록](docs/ARCHITECTURE.md#http-계약-개요)을 참고한다.
 
 ## 세션 복원과 초기화
 

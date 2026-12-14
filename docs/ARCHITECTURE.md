@@ -1,6 +1,6 @@
 # 아키텍처와 데이터 경계
 
-Phase 1 실행 경로는 Swagger UI 또는 HTTP → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. 아래의 React 통합 화면과 SSE·AI는 후속 설계다.
+Step 2-A의 HTTP 실행 경로는 Swagger UI 또는 HTTP → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React 통합 화면과 AI는 후속 설계다.
 
 ## 통합 워크스페이스
 
@@ -20,20 +20,20 @@ React의 단일 진입점에서 공통 상단 헤더 아래에 `[고객 체험]`
 
 ## 모듈 경계
 
-단일 Spring Boot 프로세스와 하나의 PostgreSQL로 시작한다. 모듈 간 호출은 서비스 인터페이스를 거친다. 트랜잭션 경계는 업무 명령 하나다.
+단일 Spring Boot 프로세스와 하나의 PostgreSQL로 시작한다. 모듈 간 호출은 서비스 인터페이스를 거친다. REST 명령 또는 샌드박스별 DES 처리 묶음을 한 트랜잭션으로 커밋한다.
 
 | 모듈 | 책임 |
 |---|---|
 | sandbox | 세션 해석, 호텔명·시드·활성 임대·가상 시계, 정리 |
 | catalog / inventory | 공유 상품·요금·정책, 샌드박스별 객실 4축과 기간 배정 |
 | reservation / stay / payment | 견적·확정·변경·취소, 입퇴실·노쇼, 모의 원장과 멱등성 |
-| housekeeping / simulation | 청소와 가상 직원, 수동 시계와 예약 만료·청소 스케줄링. 업무 서비스에 명령만 전달 |
-| operations | 조회 전용 통계, 이벤트 이력·예약 추적. SSE 재전송은 Phase 3 |
+| housekeeping / simulation | 활성 시계, 시간 점프, 우선순위 큐, 고객 행동과 프런트·청소 배차. 상태 전이는 업무 서비스를 경유 |
+| operations | 조회 전용 통계, 이벤트 이력·예약 추적, 샌드박스별 SSE 재전송 |
 | ai / opsadmin | 제한된 조회 도구와 응답, 전역 비용 제어 및 별도 관리자 인증 |
 
 ### 사용자 개입과 공통 명령 처리
 
-REST와 시드 생성기는 동일한 BookingService를 사용한다. 가상 고객의 경합 테스트와 REST 요청은 CommandBus에서 같은 샌드박스 행을 잠근다. 승인한 명령은 본문·주체·대상·유형의 SHA-256 지문과 결과를 보관한다. 실제 사용자와 가상 고객의 동일 명령은 검증, 잠금, 상태 전이와 실패 처리를 모두 공유한다. 사용자에게 우선권을 부여하거나 가상 고객·직원의 자동 운영을 일시정지하지 않는다. [사건 순서](SIMULATION.md#시간과-사건-처리)를 정하는 짧은 잠금과 객실별 행 잠금으로 공유 상태를 보호한다. 화면 입력, SSE 전송, AI 호출을 기다리며 잠금을 유지하지 않는다.
+REST, 시드 생성기와 가상 고객은 동일한 `BookingService`를 호출한다. `CommandBus`의 외부 입력과 `SimulationEngine`의 자동 틱은 같은 샌드박스 행을 잠근다. 바쁜 행은 자동 틱이 `SKIP LOCKED`로 넘기고 다음 처리 때 미정산 구간을 이어 간다. `DomainAttempt`가 양쪽의 예약 소유권 및 거절 처리를 공유한다. 승인한 명령은 본문·주체·대상·유형의 SHA-256 지문과 결과를 보관한다. 실제 사용자와 가상 고객의 동일 명령은 검증, 잠금, 상태 전이와 실패 처리를 모두 공유한다. 사용자에게 우선권을 부여하거나 가상 고객·직원의 자동 운영을 일시정지하지 않는다. [사건 순서](SIMULATION.md#시간과-사건-처리)를 정하는 짧은 잠금과 객실별 행 잠금으로 공유 상태를 보호한다. 화면 입력, SSE 전송, AI 호출을 기다리며 잠금을 유지하지 않는다.
 
 예를 들어 체크아웃은 투숙·객실 잠금 → 점유 해제 → 청소 작업 등록 → 후속 사건·업무 이벤트 저장까지 한 번에 처리한다. 다른 명령이 마지막 객실을 이미 확보했다면 새 명령은 재검증에서 거절한다. 도메인 거절은 저장점까지 되돌린 뒤 거절 결과와 사유를 기록한다. 미준비 객실에 도착한 경우에는 도착 사실과 대기 상태를 별도로 보존한다. DB 무결성 예외는 전체 롤백 후 409로 응답한다. 거절은 큐 진행을 막지 않는다.
 
@@ -50,7 +50,7 @@ REST와 시드 생성기는 동일한 BookingService를 사용한다. 가상 고
 | `VIRTUAL_STAFF` | 가상 직원의 대체 객실 검토·청소 시작 및 완료 |
 | `SYSTEM` | 노쇼 확정, 지연 판정, 청소 대기 등록, 직원 배차 |
 
-같은 명령에서 파생된 사건은 `correlation_id`로 묶는다. 로그의 변경 전후 값은 허용한 필드만 JSON으로 기록한다. 예약이 생기지 않은 충돌은 예약번호 없이 운영 이벤트에서 추적한다. 예약별 `process_trace`는 복합 외래키로 같은 샌드박스와 예약의 이벤트만 참조한다. API는 두 경로 모두 같은 로그를 읽는다. 인과 순번과 SSE 재전송은 Phase 3 범위다.
+같은 명령에서 파생된 사건은 `correlation_id`로 묶는다. 로그의 변경 전후 값은 허용한 필드만 JSON으로 기록한다. 예약이 생기지 않은 충돌은 예약번호 없이 운영 이벤트에서 추적한다. 예약별 `process_trace`는 복합 외래키로 같은 샌드박스와 예약의 이벤트만 참조한다. API는 두 경로 모두 같은 로그를 읽는다. 샌드박스별 순번 `seq`로 커밋된 이력을 [SSE로 재전송](SIMULATION.md#sse-구독과-복구)한다. 클라이언트에는 `actorType`으로 직렬화한다.
 
 ## PostgreSQL ERD
 
@@ -80,7 +80,8 @@ erDiagram
     reservation ||--o{ cleaning_task : creates
     sandbox ||--o{ virtual_staff : employs
     virtual_staff o|--o{ cleaning_task : handles
-    reservation ||--o{ scheduled_event : schedules
+    sandbox ||--o{ simulation_event : owns
+    reservation o|--o{ simulation_event : schedules
     sandbox ||--o{ domain_event_log : records
     reservation ||--o{ process_trace : traces
     domain_event_log ||--o| process_trace : links
@@ -89,19 +90,19 @@ erDiagram
 
 - 공유 `pricing_rule`은 요금 버전과 가산액을, `hotel_policy_doc`은 정책 문서를 제공한다. 각 예약의 `price_snapshot` 배열에 변경 전후 박별 단가·할증·배율·베드 요금을 보존한다. 취소 정책은 코드·마감 시각·위약률·환불 가능 여부로 복사한다.
 - `reservation`의 입퇴실 시각과 상태가 투숙 이력이다. `room_assignment`는 변경 전 배정을 비활성화해 이력을 보존한다. `payment_transaction`은 양수 금액과 PAYMENT·ADDITIONAL·REFUND를 사용한다. 매출은 결제 합계에서 환불 합계를 뺀다.
-- `scheduled_event`는 보장 만료·퇴실 지연을, `cleaning_task`는 청소 대기·진행·종료를 관리한다. `HotelClock`은 목표 시각까지 발생할 사건을 가상 시각 순서로 처리한다. 연속적인 고객 생성은 아직 없다.
+- `simulation_event`는 `(sandbox_id, due_at, priority, seq)` 순서로 처리한다. `(sandbox_id, event_key)`가 유일하며 예약번호 없는 수요 사건도 포함한다. `HotelClock`이 한 건씩 소비하면서 후속 사건을 다시 조회한다. `cleaning_task`는 작업 상태를 보관하고 직원·객실별 부분 유일 인덱스로 중복 작업을 차단한다.
 
 선택 입력 `guestName`은 40자 이내의 가명으로 `guest`와 `reservation.guest_name`에 함께 저장한다. 생략한 경우 생성 시 자동 부여하며 변경 시에는 기존 이름을 유지한다. 실제 이름 입력을 요구하지 않는다. `reservation.special_request`는 선택 입력 예약 메모로, 생략하거나 공백만 입력하면 NULL을 저장한다. 두 필드는 업무 명령으로 해석하지 않는다. AI 조회용 뷰와 `reservationTrace` 응답에서 두 원문을 제외한다. 저장된 텍스트가 모델에 유입되지 않는지 [예약 데이터 검증](SECURITY.md#예약-데이터의-간접-프롬프트-인젝션-검증)에서 확인한다.
 
 ## 격리와 동시성
 
 1. `POST /api/sandboxes`로 샌드박스 UUID·시드와 256비트 난수 토큰을 발급한다. 서버는 토큰의 SHA-256 해시만 저장하고 `X-Sandbox-Token` 헤더에서 샌드박스를 결정한다. 생성과 시드 데이터는 단일 트랜잭션이다.
-2. 공유 마스터, 세션 해시 해석과 만료 정리를 제외하고 업무 SQL의 검색·변경·조인에 샌드박스 범위를 명시한다. REST에서는 USER만 본인 예약을 변경할 수 있다. 내부 시드와 테스트가 가상 주체를 지정한다.
+2. 공유 마스터, 세션 해시 해석과 만료 정리를 제외하고 업무 SQL의 검색·변경·조인에 샌드박스 범위를 명시한다. REST에서는 USER만 본인 예약을 변경할 수 있다. 내부 시드와 시뮬레이터가 가상 주체를 지정한다.
 3. PostgreSQL의 `btree_gist`가 필수다. 활성 배정에 `EXCLUDE USING gist (sandbox_id WITH =, room_no WITH =, tsrange(starts_at,ends_at,'[)') WITH &&)`를 적용한다. 종료와 다음 시작이 맞닿는 경우는 허용한다. CHECKED_IN 상태에 샌드박스·호실 부분 유일 인덱스를 둔다.
 4. 샌드박스 행 잠금 후 호실 번호순으로 잠근다. 예약당 활성 배정과 최초 결제는 각각 최대 한 건이다. `Idempotency-Key`는 샌드박스 안에서 고유하다. 동일한 성공 요청은 원 응답을 재사용하고 다른 내용으로 같은 키를 사용하면 409다.
 5. 인증 시 행 잠금 후 PostgreSQL의 실제 시각을 한 번 읽는다. `expires_at`에 도달하면 거부하고 유효하면 `last_active_at`과 그로부터 14일(336시간) 뒤의 만료 시각을 함께 갱신한다. V4는 적용 당시 유효한 세션에만 14일을 적용한다. 가상 시간과 무관하다.
 6. 생성·초기화·주기 정리는 DB 트랜잭션 자문 잠금으로 직렬화한다. 만료 행을 먼저 지우고 필요할 때만 세션 행을 잠근 뒤 마지막 활동이 오래된 순으로 연관 행까지 삭제한다. 동률은 sandbox_id 오름차순이다. 발급 직전 한 자리를 비워 기본 상한 100개를 지킨다. 10분 주기 정리는 상한을 낮춘 경우에도 적용된다. 상한에 도달하면 14일 전에도 정리될 수 있다.
-7. 초기화는 인증된 기존 세션 삭제와 새 UUID·토큰·기본 호텔명·시드 생성을 한 트랜잭션에 묶는다. 실패하면 기존 세션과 데이터를 복원한다. 토큰은 발급·초기화 응답의 `token` 필드로만 반환한다.
+7. `/sandboxes/current/reset`은 인증된 기존 세션 삭제와 새 UUID·토큰·기본 호텔명·시드 생성을 한 트랜잭션에 묶는다. `/simulation/reset`은 호텔명을 보존하고 기본적으로 동일 시드를 사용한다. 실패하면 기존 세션과 데이터를 복원한다. 토큰은 발급·초기화 응답의 `token` 필드로만 반환한다.
 
 ## HTTP 계약 개요
 
@@ -127,7 +128,13 @@ erDiagram
 | GET /operations/daily | 일별 점유율·순매출·취소율. from과 to 생략 시 가상 오늘 |
 | GET /operations/events | after 순번 이후 최대 200건. actorType으로 네 실행 주체 중 하나를 선택 |
 | POST /operations/rooms/{roomNo}/facility | broken=true로 고장 주입, false로 복구 |
-| POST /simulation/advance | 1~525600분 전진. 만료·지연·청소 처리 |
+| POST /simulation/play, /simulation/pause | 자동 진행 재개 또는 일시정지 |
+| POST /simulation/speed | `{"speed":60}`. 허용값 1, 10, 60, 360 |
+| POST /simulation/advance | `minutes` 1~10,080 또는 미래 서울 시각 `target` 하나만 지정. 한 번에 최대 7일·5,000건 |
+| POST /simulation/next-event, /simulation/next-day | 다음 사건과 해당 시각의 후속 사건, 다음 날 `time`(기본 09:00)까지 처리 |
+| POST /simulation/presets/cleaning-bottleneck | 이틀 연속 예약을 생성해 지연 퇴실과 청소 대기를 유발 |
+| POST /simulation/reset | 새 토큰 발급. 호텔명은 유지하고 `sameSeed=false`로 새 시드 선택 |
+| GET /sandboxes/current/events/stream | `text/event-stream`. 인증 필요. 재접속은 `Last-Event-ID` 또는 `after`, 연결 초과 시 429 |
 
 오류 응답에는 안정적인 `code`와 사용자에게 보여 줄 한국어 `message`를 함께 담는다. 예를 들어 `ROOM_NOT_READY`이면 도착 기록을 보존하고 입실을 대기한다. `SANDBOX_INVALID_OR_EXPIRED`이면 새 세션을 발급받는다. 서버는 만료된 토큰으로 들어온 업무 요청을 새 체험에 자동 재실행하지 않는다.
 
@@ -138,4 +145,4 @@ erDiagram
 - 운영 예약 목록은 이름·메모를 제외한다. `view`는 ALL, ARRIVAL, DEPARTURE, IN_HOUSE, NO_SHOW, OVERDUE 중 하나다. `date`는 입퇴실 예정 조회에서만 받으며 기본값은 가상 오늘이다. OVERDUE는 실제 퇴실 전까지만 표시한다.
 - 날짜 구간은 서울 기준 양 끝 날짜를 포함하며 최대 366일이다. 일별 통계는 미래를 허용하지 않는다. 과거 점유율은 다음 날 00시 직전의 재실 수를 전체 객실 수로 나눈다. 오늘은 현재 가상 시각을 사용한다. 순매출은 거래 발생일에 결제·추가 결제를 더하고 환불을 뺀다. 취소율은 해당 날짜 생성 예약 중 현재 CANCELLED인 비율이다. 다음 날 취소하면 전날 취소율이 바뀌고 환불은 다음 날 매출에 반영된다.
 
-업무 상태를 바꾸는 예약·입퇴실·시설·시계 명령에는 `Idempotency-Key`가 필요하다. 점유율은 점유 객실 수 / 전체 물리 객실 수, 취소율은 CANCELLED 건수 / 전체 예약 건수다. 분모가 0이면 0이다. 향후 SSE는 현재 샌드박스별 이벤트 순번을 커서로 사용한다. AI와 관리자 API는 [AI 설계](AI_DESIGN.md)를 따른다.
+업무 상태를 바꾸는 예약·입퇴실·시설·시계 명령에는 `Idempotency-Key`가 필요하다. 점유율은 점유 객실 수 / 전체 물리 객실 수, 취소율은 CANCELLED 건수 / 전체 예약 건수다. 분모가 0이면 0이다. 세션을 교체하는 초기화에는 요청 키를 요구하지 않는다. AI와 관리자 API는 [AI 설계](AI_DESIGN.md)를 따른다.

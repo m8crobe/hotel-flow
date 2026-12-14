@@ -14,6 +14,10 @@
 | SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, SPRING_DATASOURCE_PASSWORD | 배포 대상에서 주입 | 관리형 DB의 TLS 검증 JDBC URL과 역할별 자격증명으로 로컬 설정을 대체 |
 | HOTEL_INITIAL_TIME | 2026-06-18T15:00:00 | 새 샌드박스의 서울 가상 시각. Swagger 기본 예시는 이 날짜를 사용한다 |
 | HOTEL_SEED_GROUPS | 1 | 0~3. 그룹당 예약 이력 7건. 0이면 운영 이력과 초기 판매 중지 없음 |
+| hotel.simulation.auto, hotel.simulation.guests | true, true | 자동 시계 및 가상 고객 생성. 고정 시계 테스트에서만 비활성화 |
+| hotel.simulation.tick-ms | 1000 | 자동 진행 스케줄러 대기 간격(ms) |
+| hotel.simulation.stream.per-ip, total | 4, 100 | IP별·서버 프로세스별 동시 SSE 상한 |
+| hotel.simulation.stream.poll, heartbeat, idle, lifetime | 500ms, 10s, 120s, 30m | 조회 간격, 하트비트, 유휴와 최대 연결 시간 |
 | HOTEL_HOUSEKEEPERS | 2 | 청소 직원 수(1 이상). 프런트 1명 별도 |
 | hotel.sandbox.ttl | 14d | application.yml의 슬라이딩 만료 기간. 기존 HOTEL_TTL_MINUTES 설정은 더 이상 사용하지 않는다 |
 | HOTEL_MAX_ACTIVE_SANDBOXES | 100 | hotel.sandbox.max-active. 1 이상이며 모든 인스턴스에서 같은 값을 사용한다 |
@@ -26,15 +30,17 @@
 | AI_PAID_SWITCH_THRESHOLD_USD | 8.00 | Phase 4 서버 전체 전환 기준. 값이 유효하지 않으면 유료 차단 |
 | OPS_ADMIN_KEY | 비어 있음 | Phase 4 서버 전용 고강도 비밀. 미설정 시 관리자 접근 차단 |
 
-Phase 1에서 AI 및 관리자 설정은 예약된 이름이다. 값을 넣어도 API가 활성화되지 않는다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
+Step 2-A에서 AI 및 관리자 설정은 예약된 이름이다. 값을 넣어도 API가 활성화되지 않는다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
 
 ## 0원 목표 배포안 (미배포)
+
+SSE 경로는 프록시 버퍼링을 끄고 10초 하트비트가 통과하도록 타임아웃을 설정한다. 앱의 IP 한도는 연결 상대 주소 기준이다. 역방향 프록시 뒤에서는 사용자들이 같은 주소로 보일 수 있으므로 배포 전에 신뢰할 프록시와 전달 헤더 처리를 검증한다. 연결 상한은 서버 프로세스별로 적용된다. [실시간 구독 설정](SIMULATION.md#sse-구독과-복구)을 참고한다.
 
 후보 조합은 Cloudflare Pages 정적 프런트, Render 무료 웹 서비스의 Java 21 백엔드, Neon 무료 PostgreSQL이다. 월 사용량·지역·슬립·콜드 스타트·빌드 시간·동시 연결·SSE 허용 시간과 카드 요구 조건을 배포 당일 재확인한다. 무료 한도를 넘길 수 있으면 자동 과금 없이 중지하는 구성을 선택한다.
 
 1. 전용 DB와 역할을 만들고 TLS 인증서 검증을 켠다. `btree_gist` 지원, 연결 풀 상한과 Flyway DDL 권한을 확인한다. 배포 전 백업하고 별도 마이그레이션 실행 후 애플리케이션은 최소 권한으로 연결한다.
 2. Java 21 빌드 환경에서 폐기 가능한 검증 DB로 `./mvnw clean verify` 후 실행 JAR를 배포한다. 플랫폼 지정 포트를 SERVER_PORT에 연결하고 헬스 경로를 `/api/health`로 설정한다. 사용자 트래픽 전 200 UP을 확인한다.
-3. Node 24에서 `npm ci && npm run build` 후 `frontend/dist`를 게시한다. Phase 1에서 토큰은 Authorization 헤더로만 전달한다. 배포 전 Swagger UI와 명세의 공개 범위를 제한한다. 개발용 Vite 프록시는 번들에 포함되지 않는다. 동일 출처의 `/api/*`를 백엔드에 전달하는 HTTPS 프록시를 별도로 구성하고 쿠키·CSRF·SSE 스트리밍·버퍼링 해제를 검증한다. 관리자 경로는 공개 프록시에서 제외한다.
+3. Node 24에서 `npm ci && npm run build` 후 `frontend/dist`를 게시한다. 토큰은 `X-Sandbox-Token` 헤더로 보낸다. 기존 Bearer 인증은 호환용이다. 배포 전 Swagger UI와 명세의 공개 범위를 제한한다. 개발용 Vite 프록시는 번들에 포함되지 않는다. 동일 출처의 `/api/*`를 백엔드에 전달하는 HTTPS 프록시를 별도로 구성하고 쿠키·CSRF·SSE 스트리밍·버퍼링 해제를 검증한다. 관리자 경로는 공개 프록시에서 제외한다.
 4. 무료 인스턴스가 잠들면 가상 시계도 멈춘다. 재시작 시 만료 정리와 SSE 재접속을 시험한다. 외부 AI는 기본적으로 끈다. 과금 없는 시연에는 규칙 요약 또는 조건을 확인한 무료 전용 후보만 사용한다. 롤백은 직전 호환 JAR·정적 번들을 사용하고 스키마는 새 마이그레이션으로 교정한다.
 
 ## 유료 경로를 열기 전
