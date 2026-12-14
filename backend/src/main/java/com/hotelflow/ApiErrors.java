@@ -49,6 +49,7 @@ class ApiErrors {
                     case "INVALID_MINUTES", "JUMP_LIMIT" -> "한 번에 최대 7일(10,080분)까지 이동할 수 있습니다.";
                     case "CLOCK_REWIND" -> "현재보다 뒤의 시각을 지정해 주세요.";
                     case "EVENT_LIMIT" -> "한 번에 처리할 수 있는 사건 5,000건을 초과했습니다. 더 짧은 구간으로 나눠 주세요.";
+                    case "PRESET_CAPACITY" -> "연속 이틀간 사용 가능한 정상 객실이 부족합니다.";
                     case "NO_EVENT" -> "다음 사건이 없습니다.";
                     case "INVALID_SPEED" -> "배속은 1, 10, 60, 360 중에서 선택해 주세요.";
                     case "INVALID_RANGE" -> "조회 시작일과 종료일을 366일 이내로 지정해 주세요.";

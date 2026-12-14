@@ -72,9 +72,10 @@ interface DashboardMapper {
 
     @Select(
             """
-            SELECT v.staff_id,v.role,v.status,t.room_no,t.task_id,coalesce(t.expected_end,b.virtual_now) AS available_at
+            SELECT v.staff_id,v.role,v.status,t.room_no,t.task_id,coalesce(t.expected_end,f.due_at,b.virtual_now) AS available_at
             FROM hotel.virtual_staff v JOIN hotel.sandbox b ON b.sandbox_id=v.sandbox_id
             LEFT JOIN hotel.cleaning_task t ON t.sandbox_id=v.sandbox_id AND t.staff_id=v.staff_id AND t.status='IN_PROGRESS'
+            LEFT JOIN hotel.simulation_event f ON f.sandbox_id=v.sandbox_id AND f.kind='FRONT_DONE' AND f.argument=v.staff_id::text
             WHERE v.sandbox_id=#{s} ORDER BY v.staff_id
             """)
     List<Staff> staff(String s);

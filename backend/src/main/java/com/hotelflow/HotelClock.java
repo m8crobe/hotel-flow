@@ -17,6 +17,8 @@ class HotelClock {
     private final BookingService service;
     private final History history;
     private final Housekeeping housekeeping;
+    private final VirtualStaffSimulator staff;
+    private final VirtualGuestSimulator guests;
 
     HotelClock(
             OperationsMapper ops,
@@ -25,7 +27,11 @@ class HotelClock {
             BookingMapper bookings,
             BookingService service,
             History history,
-            Housekeeping housekeeping) {
+            Housekeeping housekeeping,
+            VirtualStaffSimulator staff,
+            VirtualGuestSimulator guests) {
+        this.guests = guests;
+        this.staff = staff;
         this.ops = ops;
         this.rooms = rooms;
         this.boxes = boxes;
@@ -57,7 +63,12 @@ class HotelClock {
             if (due == null) break;
             if (due.dueAt().isAfter(cursor)) cursor = due.dueAt();
             boxes.clock(s, cursor);
-            Context event = new Context(s, cursor, Actor.SYSTEM, key);
+            Context event =
+                    new Context(
+                            s,
+                            cursor,
+                            Actor.SYSTEM,
+                            "des/" + due.kind() + "/" + due.reservationNo() + "/" + cursor);
             process(event, due, box.seed());
             count++;
         }
@@ -89,9 +100,8 @@ class HotelClock {
                     service.overdue(event, r);
                 }
             }
-            case "CLEAN_DONE" -> housekeeping.finish(event, Long.parseLong(due.argument()));
-            case "DISPATCH" -> housekeeping.dispatch(event);
-            default -> throw new IllegalStateException("Unknown simulation event");
+            case "CLEAN_DONE", "DISPATCH", "FRONT", "FRONT_DONE" -> staff.process(event, due);
+            default -> guests.process(event, due, seed);
         }
     }
 

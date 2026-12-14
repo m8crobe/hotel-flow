@@ -168,9 +168,22 @@ class BookingService {
     }
 
     Reservation cancel(Context c, Reservation r, boolean noShow) {
+        return close(c, r, noShow, retained(r, c.now(), noShow));
+    }
+
+    // A guest already registered at the desk must never be charged a no-show fee for a hotel delay.
+    void hotelDelayCancellation(Context c, Reservation r) {
+        check(
+                r.actorType() == Actor.VIRTUAL_GUEST
+                        && r.arrivedAt() != null
+                        && !c.now().isBefore(r.dueAt()),
+                "NOT_CONFIRMED");
+        close(c, r, false, 0);
+    }
+
+    private Reservation close(Context c, Reservation r, boolean noShow, long penalty) {
         check(r.status() == Status.CONFIRMED, "NOT_CONFIRMED");
         String no = r.reservationNo();
-        long penalty = retained(r, c.now(), noShow);
         inventory.release(c.s(), no);
         ops.unschedule(c.s(), no);
         bookings.close(c.s(), no, noShow ? Status.NO_SHOW : Status.CANCELLED);
@@ -222,6 +235,23 @@ class BookingService {
         settle(c, no, updated.bill(), operation);
         history.record(c, no, operation, state(r), state(updated), "RESERVATIONS");
         return updated;
+    }
+
+    void arrive(Context c, Reservation r) {
+        check(c.actor() == r.actorType() && r.status() == Status.CONFIRMED, "NOT_CONFIRMED");
+        check(
+                !c.now().isBefore(r.arrivalDate().atTime(9, 0))
+                        && c.now().isBefore(r.guaranteeUntil()),
+                "INVALID_CHECK_IN_TIME");
+        bookings.arrived(c.s(), r.reservationNo(), c.now());
+        ops.unschedule(c.s(), r.reservationNo());
+        history.record(
+                c,
+                r.reservationNo(),
+                "ARRIVED",
+                state(r),
+                Map.of("arrivedAt", c.now()),
+                "RESERVATIONS");
     }
 
     Reservation enter(Context c, Reservation r, boolean early, boolean walkIn) {

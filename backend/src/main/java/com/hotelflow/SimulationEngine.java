@@ -22,11 +22,13 @@ class SimulationEngine {
     private final TransactionTemplate tx;
     private final History history;
     private final boolean automatic;
+    private final VirtualGuestSimulator guests;
     private final Instant boot = Instant.now();
     private final Map<String, Integer> failures = new HashMap<>();
 
     SimulationEngine(
             SimulationMapper timers,
+            VirtualGuestSimulator guests,
             HotelClock clock,
             OperationsMapper ops,
             SandboxMapper boxes,
@@ -34,6 +36,7 @@ class SimulationEngine {
             History history,
             @Value("${hotel.simulation.auto}") boolean automatic) {
         this.timers = timers;
+        this.guests = guests;
         this.clock = clock;
         this.ops = ops;
         this.boxes = boxes;
@@ -75,7 +78,9 @@ class SimulationEngine {
 
     // Called only under the same sandbox row lock as booking commands.
     Sandbox synchronize(Sandbox box, boolean tick) {
-        if (!automatic || !box.simState().equals("RUNNING")) return box;
+        if (!box.simState().equals("RUNNING")) return box;
+        guests.initialize(box);
+        if (!automatic) return box;
         String s = box.sandboxId();
         var window = timers.window(s);
         if (window.anchor() == null) return box;
@@ -109,6 +114,7 @@ class SimulationEngine {
 
     Sandbox jump(Context c, Advance advance, LocalTime tomorrow, boolean next) {
         Sandbox before = found(boxes.get(c.s()));
+        guests.initialize(before);
         LocalDateTime target;
         if (next) {
             target = ops.next(c.s());

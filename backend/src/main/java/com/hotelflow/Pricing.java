@@ -90,19 +90,23 @@ class Pricing {
     }
 
     List<Offer> search(Sandbox box, LocalDate from, LocalDate to, int guests) {
+        return search(box.sandboxId(), box.virtualNow(), from, to, guests);
+    }
+
+    List<Offer> search(String s, LocalDateTime now, LocalDate from, LocalDate to, int guests) {
         dates(from, to);
-        require(guests > 0 && !from.isBefore(box.virtualNow().toLocalDate()), "INVALID_SEARCH");
+        require(guests > 0 && !from.isBefore(now.toLocalDate()), "INVALID_SEARCH");
         Rule rule = inventory.rule();
         List<Offer> offers = new ArrayList<>();
         for (Product p : inventory.products()) {
             if (guests > p.maxOccupancy()) continue;
             Quote q = quote(p, rule, from, to, guests);
             LocalDateTime start = from.atTime(15, 0);
-            if (start.isBefore(box.virtualNow())) start = box.virtualNow();
+            if (start.isBefore(now)) start = now;
             LocalDateTime end = to.atTime(11, 0).plusMinutes(q.cleaningMinutes());
-            List<Room> rooms = inventory.rooms(box.sandboxId(), p.code(), start, end, "");
+            List<Room> rooms = inventory.rooms(s, p.code(), start, end, "");
             long ready =
-                    inventory.rooms(box.sandboxId(), p.code(), box.virtualNow(), end, "").stream()
+                    inventory.rooms(s, p.code(), now, end, "").stream()
                             .filter(r -> r.ready() && !r.reserved())
                             .count();
             offers.add(
@@ -113,7 +117,8 @@ class Pricing {
                             ready,
                             rooms.stream().filter(Room::available).count(),
                             rooms.stream().filter(Room::reserved).count(),
-                            rooms.stream().filter(r -> !r.open()).count()));
+                            rooms.stream().filter(r -> !r.open()).count(),
+                            rooms.size()));
         }
         return offers;
     }

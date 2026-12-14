@@ -38,8 +38,8 @@ interface BookingMapper {
 
     @Insert(
             """
-                        INSERT INTO hotel.guest(sandbox_id,guest_id,actor_type,guest_name)
-                        VALUES(#{c.s},#{no},#{c.actor},#{name})
+            INSERT INTO hotel.guest(sandbox_id,guest_id,actor_type,guest_name)
+            VALUES(#{c.s},#{no},#{c.actor},#{name})
             """)
     void guest(Context c, String no, String name);
 
@@ -67,8 +67,8 @@ interface BookingMapper {
 
     @Update(
             "UPDATE hotel.guest SET guest_name=#{name} WHERE sandbox_id=#{s} AND guest_id=(SELECT"
-                + " guest_id FROM hotel.reservation WHERE sandbox_id=#{s} AND"
-                + " reservation_no=#{no})")
+                    + " guest_id FROM hotel.reservation WHERE sandbox_id=#{s} AND"
+                    + " reservation_no=#{no})")
     void renameGuest(String s, String no, String name);
 
     @Update(
@@ -102,22 +102,22 @@ interface BookingMapper {
 
     @Update(
             """
-                        UPDATE hotel.reservation SET status='COMPLETED',exited_at=#{now}
-                        WHERE sandbox_id=#{s} AND reservation_no=#{no}
+            UPDATE hotel.reservation SET status='COMPLETED',exited_at=#{now}
+            WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     void exit(String s, String no, LocalDateTime now);
 
     @Update(
             """
-                        UPDATE hotel.reservation SET status=#{status},room_provisional=false,ready_delayed=false
-                        WHERE sandbox_id=#{s} AND reservation_no=#{no}
+            UPDATE hotel.reservation SET status=#{status},room_provisional=false,ready_delayed=false
+            WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     void close(String s, String no, Status status);
 
     @Update(
             """
-                        UPDATE hotel.reservation SET due_at=#{due},fees=fees+#{fee},overdue=#{overdue}
-                        WHERE sandbox_id=#{s} AND reservation_no=#{no}
+            UPDATE hotel.reservation SET due_at=#{due},fees=fees+#{fee},overdue=#{overdue}
+            WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     void delay(String s, String no, LocalDateTime due, int fee, boolean overdue);
 
@@ -129,9 +129,14 @@ interface BookingMapper {
     void flag(String s, String no, LocalDateTime arrival);
 
     @Update(
+            "UPDATE hotel.reservation SET arrived_at=#{at} WHERE sandbox_id=#{s} AND"
+                + " reservation_no=#{no}")
+    void arrived(String s, String no, LocalDateTime at);
+
+    @Update(
             """
-                        UPDATE hotel.reservation SET ready_delayed=false
-                        WHERE sandbox_id=#{s} AND reservation_no=#{no} AND status='CONFIRMED'
+            UPDATE hotel.reservation SET ready_delayed=false
+            WHERE sandbox_id=#{s} AND reservation_no=#{no} AND status='CONFIRMED'
             """)
     void ready(String s, String no);
 
@@ -149,15 +154,15 @@ interface BookingMapper {
 
     @Select(
             """
-                        SELECT coalesce(sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END),0)
-                        FROM hotel.payment_transaction WHERE sandbox_id=#{s} AND reservation_no=#{no}
+            SELECT coalesce(sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END),0)
+            FROM hotel.payment_transaction WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     long balance(String s, String no);
 
     @Select(
             """
-                        SELECT reservation_no,kind,amount,paid_at FROM hotel.payment_transaction
-                        WHERE sandbox_id=#{s} ORDER BY transaction_id
+            SELECT reservation_no,kind,amount,paid_at FROM hotel.payment_transaction
+            WHERE sandbox_id=#{s} ORDER BY transaction_id
             """)
     List<Payment> ledger(String s);
 

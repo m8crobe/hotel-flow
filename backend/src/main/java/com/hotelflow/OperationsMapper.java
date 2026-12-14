@@ -31,13 +31,18 @@ interface OperationsMapper {
 
     @Delete(
             "DELETE FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
-                + " event_key='policy/'||#{no}")
+                    + " event_key='policy/'||#{no}")
     int unschedule(String s, String no);
 
     @Select(
             "SELECT due_at FROM hotel.simulation_event WHERE sandbox_id=#{s} ORDER BY"
-                + " due_at,priority,seq LIMIT 1")
+                    + " due_at,priority,seq LIMIT 1")
     LocalDateTime next(String s);
+
+    @Select(
+            "SELECT EXISTS(SELECT 1 FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
+                + " event_key=#{key})")
+    boolean hasPlan(String s, String key);
 
     // Caller holds the sandbox lock. DELETE and all domain effects roll back as one unit.
     @Select(
@@ -76,6 +81,21 @@ interface OperationsMapper {
             AND status='IDLE' ORDER BY staff_id LIMIT 1 FOR UPDATE
             """)
     Integer availableStaff(String s);
+
+    @Select(
+            "SELECT staff_id FROM hotel.virtual_staff WHERE sandbox_id=#{s} AND role='FRONT' AND"
+                + " status='IDLE' ORDER BY staff_id LIMIT 1 FOR UPDATE")
+    Integer availableFront(String s);
+
+    @Select(
+            "SELECT min(due_at) FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
+                + " kind='FRONT_DONE'")
+    LocalDateTime frontAvailableAt(String s);
+
+    @Select(
+            "SELECT count(*) FROM hotel.virtual_staff WHERE sandbox_id=#{s} AND"
+                + " role='HOUSEKEEPING'")
+    int housekeepers(String s);
 
     @Update(
             "UPDATE hotel.virtual_staff SET status=#{status} WHERE sandbox_id=#{s} AND"

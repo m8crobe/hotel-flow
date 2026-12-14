@@ -16,11 +16,17 @@ import java.util.function.Function;
 @SecurityRequirement(name = "sandbox")
 class SimulationController {
     private final CommandBus bus;
+    private final VirtualGuestSimulator guests;
     private final SimulationEngine engine;
     private final SandboxService sessions;
 
-    SimulationController(CommandBus bus, SimulationEngine engine, SandboxService sessions) {
+    SimulationController(
+            VirtualGuestSimulator guests,
+            CommandBus bus,
+            SimulationEngine engine,
+            SandboxService sessions) {
         this.bus = bus;
+        this.guests = guests;
         this.engine = engine;
         this.sessions = sessions;
     }
@@ -81,6 +87,21 @@ class SimulationController {
             @RequestHeader("Idempotency-Key") String key,
             @RequestParam(defaultValue = "09:00") LocalTime time) {
         return run(p, key, "SIM_JUMP_DAY", time, c -> engine.jump(c, null, time, false));
+    }
+
+    @PostMapping("/presets/cleaning-bottleneck")
+    @Operation(summary = "지연 퇴실과 청소 병목 예약을 생성합니다. 이틀 뒤 15시에 도착이 겹칩니다.")
+    VirtualGuestSimulator.Preset bottleneck(
+            Principal p, @RequestHeader("Idempotency-Key") String key) {
+        return bus.execute(
+                p.getName(),
+                Actor.USER,
+                key,
+                "PRESET",
+                null,
+                null,
+                VirtualGuestSimulator.Preset.class,
+                guests::preset);
     }
 
     @PostMapping("/reset")

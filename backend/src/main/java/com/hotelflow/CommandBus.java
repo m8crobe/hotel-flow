@@ -12,7 +12,7 @@ import java.util.function.Function;
 @Service
 class CommandBus {
     private final SandboxMapper boxes;
-    private final BookingMapper bookings;
+    private final DomainAttempt attempts;
     private final OperationsMapper ops;
     private final History history;
     private final TransactionTemplate tx;
@@ -20,13 +20,13 @@ class CommandBus {
 
     CommandBus(
             SandboxMapper boxes,
-            BookingMapper bookings,
+            DomainAttempt attempts,
             OperationsMapper ops,
             History history,
             TransactionTemplate tx,
             SimulationEngine engine) {
         this.boxes = boxes;
-        this.bookings = bookings;
+        this.attempts = attempts;
         this.ops = ops;
         this.history = history;
         this.tx = tx;
@@ -57,31 +57,11 @@ class CommandBus {
                             if (!operation.startsWith("SIM_JUMP") && !operation.equals("ADVANCE"))
                                 box = engine.synchronize(box, false);
                             Context c = new Context(s, box.virtualNow(), actor, key);
-                            Reservation existing = no == null ? null : found(bookings.get(s, no));
-                            if (existing != null && existing.actorType() != actor)
-                                throw new Problem(404, "NOT_FOUND");
-                            Object savepoint = status.createSavepoint();
-                            try {
-                                T result = command.apply(c);
-                                ops.remember(s, key, fingerprint, history.encode(result));
-                                return result;
-                            } catch (Problem error) {
-                                status.rollbackToSavepoint(savepoint);
-                                if (existing != null
-                                        && error.getMessage().equals("ROOM_NOT_READY")) {
-                                    bookings.flag(s, no, c.now());
-                                    ops.unschedule(s, no);
-                                }
-                                history.append(
-                                        c,
-                                        no,
-                                        operation,
-                                        existing == null ? Map.of() : History.state(existing),
-                                        Map.of("reason", error.getMessage()),
-                                        "REJECTED",
-                                        "RESERVATIONS");
-                                return error;
-                            }
+                            DomainAttempt.Result<T> result =
+                                    attempts.run(c, no, operation, () -> command.apply(c));
+                            if (result.error() != null) return result.error();
+                            ops.remember(s, key, fingerprint, history.encode(result.value()));
+                            return result.value();
                         });
         if (outcome instanceof Problem error) throw error;
         return type.cast(outcome);

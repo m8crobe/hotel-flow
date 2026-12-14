@@ -91,7 +91,8 @@ public final class Hotel {
             long readyNow,
             long available,
             long secured,
-            long stopped) {}
+            long stopped,
+            int totalRooms) {}
 
     @Schema(
             example =
