@@ -76,6 +76,7 @@ class HotelIntegrationTests {
                 guests,
                 room == 0 ? null : room,
                 "STANDARD",
+                null,
                 null);
     }
 
@@ -131,7 +132,7 @@ class HotelIntegrationTests {
     @Test
     void seasonalWeekendExtraBedAndCapacity() {
         LocalDate july = LocalDate.of(2026, 7, 3);
-        Request input = new Request("DLX-D", july, july.plusDays(3), 3, null, null, "  ");
+        Request input = new Request("DLX-D", july, july.plusDays(3), 3, null, null, "  ", null);
         Reservation r = book("price", input);
         assertThat(r.extraBedApplied()).isTrue();
         assertThat(r.cleaningMinutes()).isEqualTo(35);
@@ -285,6 +286,7 @@ class HotelIntegrationTests {
                         1,
                         201,
                         "NON_REFUNDABLE",
+                        null,
                         null);
         Reservation locked = book("locked", strict);
         cancel(locked);
@@ -457,7 +459,8 @@ class HotelIntegrationTests {
     void changedPeriodReleasesOldRoomReplacesDeadlineAndPreservesSnapshot() {
         Reservation original = book("first", request("STD-D", 101, 1, 1, 2));
         Request changed =
-                new Request("DLX-D", today.plusDays(3), today.plusDays(4), 3, 301, null, "합성메모");
+                new Request(
+                        "DLX-D", today.plusDays(3), today.plusDays(4), 3, 301, null, "합성메모", null);
         Reservation after = apply(original, "edit", (c, b) -> service.change(c, b, changed));
         assertThat(after.specialRequest()).isEqualTo("합성메모");
         assertThat(after.priceSnapshot().size()).isEqualTo(2);
@@ -714,10 +717,10 @@ class HotelIntegrationTests {
         String token = session.token();
         sql.update(
                 """
-                                UPDATE hotel.sandbox
-                                SET last_active_at = now() - interval '335 hours',
-                                    expires_at = now() + interval '1 hour'
-                                WHERE sandbox_id = ?
+                                                UPDATE hotel.sandbox
+                                                SET last_active_at = now() - interval '335 hours',
+                                                    expires_at = now() + interval '1 hour'
+                                                WHERE sandbox_id = ?
                 """,
                 s);
         mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", token))
@@ -757,7 +760,7 @@ class HotelIntegrationTests {
         assertThat(
                         sql.queryForObject(
                                 "SELECT expires_at <= now() FROM hotel.sandbox WHERE sandbox_id ="
-                                    + " ?",
+                                        + " ?",
                                 Boolean.class,
                                 s))
                 .isTrue();
@@ -802,7 +805,7 @@ class HotelIntegrationTests {
         var third = sessions.create(new CreateSandbox(null, 3L));
         sql.update(
                 "UPDATE hotel.sandbox SET last_active_at=now()-interval '2 days' WHERE"
-                    + " sandbox_id=?",
+                        + " sandbox_id=?",
                 s);
         sql.update(
                 "UPDATE hotel.sandbox SET last_active_at=now()-interval '1 day' WHERE sandbox_id=?",
@@ -873,5 +876,110 @@ class HotelIntegrationTests {
                 .hasSize(7)
                 .allMatch(r -> r.actorType() == VIRTUAL_GUEST);
         assertThat(sessions.authenticate(session.token())).isNull();
+    }
+
+    @Test
+    void provisionalBookingHoldsStockAndConfirmsAReadyAlternative() {
+        var r = book("hold", request("STD-D", 0, 0, 2, 1));
+        assertThat(r.roomProvisional()).isTrue();
+        assertThat(r.roomNo()).isEqualTo(101);
+        assertThatThrownBy(
+                        () -> reserve(VIRTUAL_GUEST, "walk", request("STD-D", 101, 0, 1, 1), true))
+                .hasMessage("NO_ROOM_AVAILABLE");
+        book("next", request("STD-D", 102, 1, 1, 1));
+        bus.execute(
+                s,
+                SYSTEM,
+                "break",
+                "FACILITY",
+                null,
+                101,
+                Room.class,
+                c -> clock.facility(c, 101, true));
+        var arrived = enter(r);
+        assertThat(arrived.roomProvisional()).isFalse();
+        assertThat(arrived.roomNo()).isEqualTo(103);
+        assertThat(rooms.calendar(s))
+                .extracting(Assignment::roomNo)
+                .containsExactlyInAnyOrder(102, 103);
+        assertThat(ops.trace(s, r.reservationNo()))
+                .extracting(Trace::eventType)
+                .containsSubsequence("ROOM_HELD", "PAYMENT", "ROOM_ASSIGNED", "CHECK_IN");
+        assertThat(bookings.ledger(s)).hasSize(2);
+    }
+
+    @Test
+    void guestInputAndSearchAreAvailableButTraceIsRedacted() throws Exception {
+        for (String path : List.of("/api/rooms/availability", "/api/availability")) {
+            mvc.perform(
+                            get(path)
+                                    .header("X-Sandbox-Token", session.token())
+                                    .param("arrival", today.toString())
+                                    .param("departure", today.plusDays(1).toString())
+                                    .param("guestCount", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(7));
+        }
+        var request =
+                new Request(
+                        "STD-D", today, today.plusDays(2), 2, null, null, "지시문-표식", "  가상테스트-표식  ");
+        String json =
+                mvc.perform(
+                                post("/api/reservations")
+                                        .header("X-Sandbox-Token", session.token())
+                                        .header("Idempotency-Key", "one")
+                                        .contentType("application/json")
+                                        .content(history.encode(request)))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.guestName").value("가상테스트-표식"))
+                        .andExpect(jsonPath("$.specialRequest").value("지시문-표식"))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        var no = history.decode(json, Reservation.class).reservationNo();
+        var next = new Request("STD-D", today, today.plusDays(2), 2, 102, null, null, "다른가명-표식");
+        mvc.perform(
+                        patch("/api/reservations/" + no)
+                                .header("X-Sandbox-Token", session.token())
+                                .header("Idempotency-Key", "two")
+                                .contentType("application/json")
+                                .content(history.encode(next)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.guestName").value("다른가명-표식"))
+                .andExpect(jsonPath("$.roomProvisional").value(false));
+        assertThat(
+                        sql.queryForObject(
+                                "SELECT guest_name FROM hotel.guest WHERE sandbox_id=?",
+                                String.class,
+                                s))
+                .isEqualTo("다른가명-표식");
+        assertThat(history.encode(ops.trace(s, no))).doesNotContain("표식");
+        assertThat(history.encode(ops.events(s, 0))).doesNotContain("표식");
+    }
+
+    @Test
+    void apiRejectionsReturnKoreanMessageAndCode() throws Exception {
+        var input = request("STE-F", 701, 0, 1, 2);
+        book("last", input);
+        mvc.perform(
+                        post("/api/reservations")
+                                .header("X-Sandbox-Token", session.token())
+                                .header("Idempotency-Key", "collision")
+                                .contentType("application/json")
+                                .content(history.encode(input)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("NO_ROOM_AVAILABLE"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("객실")));
+        mvc.perform(
+                        post("/api/reservations")
+                                .header("X-Sandbox-Token", session.token())
+                                .header("Idempotency-Key", "malformed")
+                                .contentType("application/json")
+                                .content("{"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        mvc.perform(get("/api/sandboxes/current"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("SANDBOX_TOKEN_REQUIRED"));
     }
 }

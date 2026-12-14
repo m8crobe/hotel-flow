@@ -90,18 +90,23 @@ public final class Hotel {
     @Schema(
             example =
                     "{\"product\": \"STD-D\", \"arrival\": \"2026-06-18\", \"departure\":"
-                        + " \"2026-06-19\", \"guestCount\": 2, \"policy\": \"STANDARD\"}")
+                            + " \"2026-06-19\", \"guestCount\": 2, \"policy\": \"STANDARD\"}")
     public record Request(
             @Schema(example = "STD-D") String product,
             @Schema(example = "2026-06-18") LocalDate arrival,
             @Schema(example = "2026-06-19") LocalDate departure,
             @Schema(example = "2") int guestCount,
-            @Schema(description = "생략하면 자동 배정") Integer roomNo,
+            @Schema(description = "사전 예약에서 생략하면 상품 재고만 확보하고 입실 시 호실을 확정합니다.") Integer roomNo,
             @Schema(
                             allowableValues = {"STANDARD", "NON_REFUNDABLE"},
                             example = "STANDARD")
                     String policy,
-            @Schema(description = "선택 입력. 실제 개인정보 입력 금지", maxLength = 500) String specialRequest) {}
+            @Schema(description = "선택 입력. 실제 개인정보 입력 금지", maxLength = 500) String specialRequest,
+            @Schema(description = "선택 입력. 가상 고객명만 사용", maxLength = 40) String guestName) {
+        public Request {
+            if (guestName != null) guestName = guestName.isBlank() ? null : guestName.strip();
+        }
+    }
 
     @Schema(example = "{\"product\": \"DLX-D\", \"departure\": \"2026-06-20\"}")
     public record Move(String product, Integer roomNo, LocalDate departure) {}
@@ -143,7 +148,8 @@ public final class Hotel {
             boolean overdue,
             boolean readyDelayed,
             LocalDateTime arrivedAt,
-            String recoveredFrom) {
+            String recoveredFrom,
+            @Schema(description = "true이면 roomNo는 재고 확보를 위한 임시 호실입니다.") boolean roomProvisional) {
         long bill() {
             return roomTotal + fees;
         }

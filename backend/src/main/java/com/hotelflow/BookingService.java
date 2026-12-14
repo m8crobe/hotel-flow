@@ -53,13 +53,19 @@ class BookingService {
     }
 
     private void assign(
-            Context c, String no, int room, LocalDateTime start, LocalDateTime due, int minutes) {
+            Context c,
+            String no,
+            int room,
+            LocalDateTime start,
+            LocalDateTime due,
+            int minutes,
+            boolean provisional) {
         inventory.release(c.s(), no);
         inventory.assign(c.s(), no, room, start, due.plusMinutes(minutes));
         history.record(
                 c,
                 no,
-                "ROOM_ASSIGNED",
+                provisional ? "ROOM_HELD" : "ROOM_ASSIGNED",
                 Map.of(),
                 Map.of("room", room, "start", start, "due", due),
                 "CALENDAR");
@@ -90,9 +96,19 @@ class BookingService {
         Policy policy = found(inventory.policy(r.policy() == null ? "STANDARD" : r.policy()));
         int room = select(c, r, q, "", walkIn);
         String no = "R%06d".formatted(boxes.nextNo(c.s()));
-        String name = "가상고객-" + no;
+        String name = r.guestName() == null ? "가상고객-" + no : r.guestName();
         bookings.guest(c, no, name);
-        bookings.insert(c, no, name, r, room, q, history.encode(q), policy, recoveredFrom);
+        bookings.insert(
+                c,
+                no,
+                name,
+                r,
+                room,
+                q,
+                history.encode(q),
+                policy,
+                recoveredFrom,
+                !walkIn && r.roomNo() == null);
         Reservation made = bookings.get(c.s(), no);
         history.record(
                 c, no, walkIn ? "WALK_IN" : "RESERVED", Map.of(), state(made), "RESERVATIONS");
@@ -102,7 +118,8 @@ class BookingService {
                 room,
                 walkIn ? c.now() : r.arrival().atTime(15, 0),
                 made.dueAt(),
-                q.cleaningMinutes());
+                q.cleaningMinutes(),
+                made.roomProvisional());
         settle(c, no, q.total(), "BOOK");
         if (walkIn) return enter(c, made, false, true);
         ops.schedule(c.s(), no, "NO_SHOW", made.guaranteeUntil());
@@ -188,9 +205,17 @@ class BookingService {
             LocalDateTime start,
             String operation) {
         String no = r.reservationNo();
-        bookings.revise(c.s(), no, request, room, q, history.encode(q));
+        if (request.guestName() != null) bookings.renameGuest(c.s(), no, request.guestName());
+        bookings.revise(
+                c.s(),
+                no,
+                request,
+                room,
+                q,
+                history.encode(q),
+                r.status() == Status.CONFIRMED && request.roomNo() == null);
         Reservation updated = bookings.get(c.s(), no);
-        assign(c, no, room, start, updated.dueAt(), q.cleaningMinutes());
+        assign(c, no, room, start, updated.dueAt(), q.cleaningMinutes(), updated.roomProvisional());
         if (r.status() == Status.CONFIRMED)
             ops.schedule(c.s(), no, "NO_SHOW", updated.guaranteeUntil());
         else ops.schedule(c.s(), no, "OVERDUE", updated.dueAt());
@@ -225,18 +250,20 @@ class BookingService {
                                 r.dueAt().plusMinutes(r.cleaningMinutes()),
                                 no)
                         .stream()
-                        .filter(it -> it.roomNo() == r.roomNo())
-                        .findFirst()
-                        .orElseThrow();
-        check(room.ready() && !room.reserved(), "ROOM_NOT_READY");
+                        .filter(it -> r.roomProvisional() || it.roomNo() == r.roomNo())
+                        .filter(it -> it.ready() && it.available())
+                        .min(Comparator.comparing(it -> it.roomNo() != r.roomNo()))
+                        .orElseThrow(() -> new Problem(409, "ROOM_NOT_READY"));
         int fee = 0;
         if (early) {
             Rule rule = inventory.rule();
             fee = now.getHour() < 12 ? rule.earlyMorning() : rule.earlyAfternoon();
-            assign(c, no, r.roomNo(), now, r.dueAt(), r.cleaningMinutes());
         }
-        bookings.enter(c.s(), no, now, fee);
-        inventory.state(c.s(), r.roomNo(), "OCCUPIED", "CLEAN");
+        if (early || r.roomProvisional()) {
+            assign(c, no, room.roomNo(), now, r.dueAt(), r.cleaningMinutes(), false);
+        }
+        bookings.enter(c.s(), no, now, fee, room.roomNo());
+        inventory.state(c.s(), room.roomNo(), "OCCUPIED", "CLEAN");
         ops.unschedule(c.s(), no);
         ops.schedule(c.s(), no, "OVERDUE", r.dueAt());
         settle(c, no, r.bill() + fee, "EARLY");
@@ -278,7 +305,14 @@ class BookingService {
                         .stream()
                         .anyMatch(room -> room.roomNo() == r.roomNo() && room.available()),
                 "LATE_CONFLICT");
-        assign(c, no, r.roomNo(), inventory.activeStart(c.s(), no), due, r.cleaningMinutes());
+        assign(
+                c,
+                no,
+                r.roomNo(),
+                inventory.activeStart(c.s(), no),
+                due,
+                r.cleaningMinutes(),
+                false);
         bookings.delay(c.s(), no, due, (hour - 11) * inventory.rule().lateHour(), false);
         ops.schedule(c.s(), no, "OVERDUE", due);
         Reservation updated = bookings.get(c.s(), no);
@@ -315,7 +349,8 @@ class BookingService {
                         r.guestCount(),
                         change.roomNo(),
                         r.policyCode(),
-                        r.specialRequest());
+                        r.specialRequest(),
+                        null);
         Quote suffix =
                 Pricing.quote(
                         found(inventory.product(request.product())),

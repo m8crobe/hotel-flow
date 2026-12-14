@@ -38,7 +38,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V4를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
+2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V5를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
 
 ```bash
 cd backend
@@ -70,7 +70,7 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 백엔드의 `/swagger-ui/index.html`에서 각 작업을 펼치고 **Try it out → Execute**를 누른다. OpenAPI JSON은 `/v3/api-docs`다. 기본 설정에서 서울 가상 시각은 2026-06-18 15:00이다.
 
 1. `POST /api/sandboxes`에 `{"seed":42}`를 보낸다. 응답의 `token` 값만 **Authorize**에 붙여 넣는다. 서버가 토큰으로 샌드박스를 결정한다. 토큰을 공유하거나 로그에 남기지 않는다.
-2. `POST /api/reservations`에서 아래 예시와 `Idempotency-Key` 값 `book-1`을 사용한다. 호실 생략 시 자동 배정된다. 응답의 `reservationNo`를 복사한다.
+2. `POST /api/reservations`에서 아래 예시와 `Idempotency-Key` 값 `book-1`을 사용한다. 호실을 생략하면 재고를 확보하고 입실할 때 호실을 확정한다. 가상 이름 `guestName`과 예약 메모 `specialRequest`는 선택 사항이다. 응답의 `reservationNo`를 복사한다.
 
 ```json
 {"product":"STD-D","arrival":"2026-06-18","departure":"2026-06-19","guestCount":2,"policy":"STANDARD"}

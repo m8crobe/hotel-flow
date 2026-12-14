@@ -14,7 +14,7 @@ interface BookingMapper {
             reservation_no,actor_type,guest_name,special_request,product,room_no,guest_count,
             extra_bed_applied,cleaning_minutes,arrival_date,due_at,guarantee_until,entered_at,exited_at,status,
             room_total,fees,price_snapshot::text,policy_code,cutoff_hour,penalty_pct,refundable,
-            overdue,ready_delayed,arrived_at,recovered_from
+            overdue,ready_delayed,arrived_at,recovered_from,room_provisional
             """;
 
     @Select(
@@ -38,8 +38,8 @@ interface BookingMapper {
 
     @Insert(
             """
-            INSERT INTO hotel.guest(sandbox_id,guest_id,actor_type,guest_name)
-            VALUES(#{c.s},#{no},#{c.actor},#{name})
+                        INSERT INTO hotel.guest(sandbox_id,guest_id,actor_type,guest_name)
+                        VALUES(#{c.s},#{no},#{c.actor},#{name})
             """)
     void guest(Context c, String no, String name);
 
@@ -47,11 +47,11 @@ interface BookingMapper {
             """
             INSERT INTO hotel.reservation(sandbox_id,reservation_no,guest_id,actor_type,guest_name,special_request,
               product,room_no,guest_count,extra_bed_applied,cleaning_minutes,arrival_date,due_at,guarantee_until,status,
-              room_total,price_snapshot,policy_code,cutoff_hour,penalty_pct,refundable,recovered_from)
+              room_total,price_snapshot,policy_code,cutoff_hour,penalty_pct,refundable,recovered_from,room_provisional)
             VALUES(#{c.s},#{no},#{no},#{c.actor},#{name},NULLIF(btrim(#{r.specialRequest}),''),
               #{r.product},#{room},#{r.guestCount},#{q.extraBedApplied},#{q.cleaningMinutes},#{r.arrival},
               #{r.departure}+time '11:00',#{r.arrival}+interval '1 day 11 hours','CONFIRMED',
-              #{q.total},jsonb_build_array(#{snapshot}::jsonb),#{p.code},#{p.cutoffHour},#{p.penaltyPct},#{p.refundable},#{from})
+              #{q.total},jsonb_build_array(#{snapshot}::jsonb),#{p.code},#{p.cutoffHour},#{p.penaltyPct},#{p.refundable},#{from},#{provisional})
             """)
     void insert(
             Context c,
@@ -62,11 +62,19 @@ interface BookingMapper {
             Quote q,
             String snapshot,
             Policy p,
-            String from);
+            String from,
+            boolean provisional);
+
+    @Update(
+            "UPDATE hotel.guest SET guest_name=#{name} WHERE sandbox_id=#{s} AND guest_id=(SELECT"
+                + " guest_id FROM hotel.reservation WHERE sandbox_id=#{s} AND"
+                + " reservation_no=#{no})")
+    void renameGuest(String s, String no, String name);
 
     @Update(
             """
-            UPDATE hotel.reservation SET product=#{r.product},room_no=#{room},guest_count=#{r.guestCount},
+            UPDATE hotel.reservation SET product=#{r.product},room_no=#{room},room_provisional=#{provisional},
+              guest_name=coalesce(#{r.guestName},guest_name),guest_count=#{r.guestCount},
               extra_bed_applied=#{q.extraBedApplied},cleaning_minutes=#{q.cleaningMinutes},
               special_request=NULLIF(btrim(#{r.specialRequest}),''),
               arrival_date=#{r.arrival},due_at=#{r.departure}+time '11:00',
@@ -75,34 +83,41 @@ interface BookingMapper {
               ready_delayed=false,arrived_at=CASE WHEN status='CONFIRMED' THEN NULL ELSE arrived_at END
             WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
-    void revise(String s, String no, Request r, int room, Quote q, String snapshot);
+    void revise(
+            String s,
+            String no,
+            Request r,
+            int room,
+            Quote q,
+            String snapshot,
+            boolean provisional);
 
     @Update(
             """
-            UPDATE hotel.reservation SET status='CHECKED_IN',entered_at=#{now},arrived_at=coalesce(arrived_at,#{now}),
+            UPDATE hotel.reservation SET status='CHECKED_IN',room_no=#{room},room_provisional=false,entered_at=#{now},arrived_at=coalesce(arrived_at,#{now}),
                 ready_delayed=false,fees=fees+#{fee}
             WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
-    void enter(String s, String no, LocalDateTime now, int fee);
+    void enter(String s, String no, LocalDateTime now, int fee, int room);
 
     @Update(
             """
-            UPDATE hotel.reservation SET status='COMPLETED',exited_at=#{now}
-            WHERE sandbox_id=#{s} AND reservation_no=#{no}
+                        UPDATE hotel.reservation SET status='COMPLETED',exited_at=#{now}
+                        WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     void exit(String s, String no, LocalDateTime now);
 
     @Update(
             """
-            UPDATE hotel.reservation SET status=#{status},ready_delayed=false
-            WHERE sandbox_id=#{s} AND reservation_no=#{no}
+                        UPDATE hotel.reservation SET status=#{status},room_provisional=false,ready_delayed=false
+                        WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     void close(String s, String no, Status status);
 
     @Update(
             """
-            UPDATE hotel.reservation SET due_at=#{due},fees=fees+#{fee},overdue=#{overdue}
-            WHERE sandbox_id=#{s} AND reservation_no=#{no}
+                        UPDATE hotel.reservation SET due_at=#{due},fees=fees+#{fee},overdue=#{overdue}
+                        WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     void delay(String s, String no, LocalDateTime due, int fee, boolean overdue);
 
@@ -115,8 +130,8 @@ interface BookingMapper {
 
     @Update(
             """
-            UPDATE hotel.reservation SET ready_delayed=false
-            WHERE sandbox_id=#{s} AND reservation_no=#{no} AND status='CONFIRMED'
+                        UPDATE hotel.reservation SET ready_delayed=false
+                        WHERE sandbox_id=#{s} AND reservation_no=#{no} AND status='CONFIRMED'
             """)
     void ready(String s, String no);
 
@@ -134,15 +149,15 @@ interface BookingMapper {
 
     @Select(
             """
-            SELECT coalesce(sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END),0)
-            FROM hotel.payment_transaction WHERE sandbox_id=#{s} AND reservation_no=#{no}
+                        SELECT coalesce(sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END),0)
+                        FROM hotel.payment_transaction WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     long balance(String s, String no);
 
     @Select(
             """
-            SELECT reservation_no,kind,amount,paid_at FROM hotel.payment_transaction
-            WHERE sandbox_id=#{s} ORDER BY transaction_id
+                        SELECT reservation_no,kind,amount,paid_at FROM hotel.payment_transaction
+                        WHERE sandbox_id=#{s} ORDER BY transaction_id
             """)
     List<Payment> ledger(String s);
 

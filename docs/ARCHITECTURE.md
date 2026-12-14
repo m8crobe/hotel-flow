@@ -1,6 +1,6 @@
 # 아키텍처와 데이터 경계
 
-Phase 1 실행 경로는 Swagger UI 또는 HTTP → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. 아래의 React 통합 화면과 SSE·AI는 후속 설계다.
+Phase 1 실행 경로는 Swagger UI 또는 HTTP → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. 아래의 React 통합 화면과 SSE·AI는 후속 설계다.
 
 ## 통합 워크스페이스
 
@@ -38,6 +38,8 @@ REST와 시드 생성기는 동일한 BookingService를 사용한다. 가상 고
 예를 들어 체크아웃은 투숙·객실 잠금 → 점유 해제 → 청소 작업 등록 → 후속 사건·업무 이벤트 저장까지 한 번에 처리한다. 다른 명령이 마지막 객실을 이미 확보했다면 새 명령은 재검증에서 거절한다. 도메인 거절은 저장점까지 되돌린 뒤 거절 결과와 사유를 기록한다. 미준비 객실에 도착한 경우에는 도착 사실과 대기 상태를 별도로 보존한다. DB 무결성 예외는 전체 롤백 후 409로 응답한다. 거절은 큐 진행을 막지 않는다.
 
 ### 이벤트와 프로세스 추적
+
+호실 미지정 사전 예약은 `ROOM_HELD`로 재고를 확보한다. 입실 검증을 통과하면 `ROOM_ASSIGNED`로 확정하고 임시 확보를 해제한다.
 
 서버는 세션과 내부 실행 경로로 `actor_type`을 판정한다. 요청 본문으로 주체를 지정할 수 없다. `reservation.actor_type`은 예약 생성자를 보존한다. 모든 이벤트 로그·SSE·예약별 이력의 `actor_type`은 **해당 단계의 실행 주체**이며 필수다.
 
@@ -89,7 +91,7 @@ erDiagram
 - `reservation`의 입퇴실 시각과 상태가 투숙 이력이다. `room_assignment`는 변경 전 배정을 비활성화해 이력을 보존한다. `payment_transaction`은 양수 금액과 PAYMENT·ADDITIONAL·REFUND를 사용한다. 매출은 결제 합계에서 환불 합계를 뺀다.
 - `scheduled_event`는 보장 만료·퇴실 지연을, `cleaning_task`는 청소 대기·진행·종료를 관리한다. `HotelClock`은 목표 시각까지 발생할 사건을 가상 시각 순서로 처리한다. 연속적인 고객 생성은 아직 없다.
 
-`reservation.guest_name`에는 가상 고객명만 사용한다. 실제 이름 입력을 요구하지 않는다. `reservation.special_request`는 선택 입력 예약 메모로, 생략하거나 공백만 입력하면 NULL을 저장한다. 두 필드는 업무 명령으로 해석하지 않는다. AI 조회용 뷰와 `reservationTrace` 응답에서 두 원문을 제외한다. 저장된 텍스트가 모델에 유입되지 않는지 [예약 데이터 검증](SECURITY.md#예약-데이터의-간접-프롬프트-인젝션-검증)에서 확인한다.
+선택 입력 `guestName`은 40자 이내의 가명으로 `guest`와 `reservation.guest_name`에 함께 저장한다. 생략한 경우 생성 시 자동 부여하며 변경 시에는 기존 이름을 유지한다. 실제 이름 입력을 요구하지 않는다. `reservation.special_request`는 선택 입력 예약 메모로, 생략하거나 공백만 입력하면 NULL을 저장한다. 두 필드는 업무 명령으로 해석하지 않는다. AI 조회용 뷰와 `reservationTrace` 응답에서 두 원문을 제외한다. 저장된 텍스트가 모델에 유입되지 않는지 [예약 데이터 검증](SECURITY.md#예약-데이터의-간접-프롬프트-인젝션-검증)에서 확인한다.
 
 ## 격리와 동시성
 
@@ -110,7 +112,7 @@ erDiagram
 | GET /health, POST /sandboxes | 공개 헬스체크와 체험 시작 |
 | GET·PATCH /sandboxes/current | 현재 샌드박스 조회와 호텔명 수정 |
 | POST /sandboxes/current/reset | 현재 체험 초기화 및 새 토큰 발급 |
-| GET /availability | arrival, departure, guestCount로 기간 조회. 물리 공실·현재 입실 가능·기간 가용·확보·판매 중지를 구분 |
+| GET /rooms/availability (기존 /availability 호환) | arrival, departure, guestCount로 기간 조회. 물리 공실·현재 입실 가능·기간 가용·확보·판매 중지를 구분 |
 | POST /reservations, POST /walk-ins | 예약 또는 즉시 입실과 모의결제 |
 | GET /reservations, GET·PATCH /reservations/{reservationNo} | 내 예약 목록, 상세 조회, 전체 조건 변경 |
 | POST /reservations/{reservationNo}/preview | 본문 생략 시 취소, 조건 입력 시 변경 정산 미리보기 |

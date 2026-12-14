@@ -112,6 +112,7 @@ class ApiSecurity {
                                                 "/api/reservations/**",
                                                 "/api/walk-ins",
                                                 "/api/availability",
+                                                "/api/rooms/availability",
                                                 "/api/operations/**",
                                                 "/api/simulation/advance")
                                         .authenticated()

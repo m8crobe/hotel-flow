@@ -78,7 +78,7 @@ class SeedDataGenerator {
     private Reservation reserve(Context c, String product, LocalDate day, int nights) {
         return service.book(
                 c,
-                new Request(product, day, day.plusDays(nights), 2, null, "STANDARD", null),
+                new Request(product, day, day.plusDays(nights), 2, null, "STANDARD", null, null),
                 false,
                 null);
     }

@@ -2,7 +2,10 @@ package com.hotelflow;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.Map;
 
@@ -15,9 +18,49 @@ class ApiErrors {
                     case "SANDBOX_INVALID_OR_EXPIRED" -> "유효하지 않거나 만료된 토큰입니다. 새 샌드박스를 생성해 주세요.";
                     case "INVALID_HOTEL_NAME" -> "호텔명은 공백을 제외하고 1~40자로 입력해 주세요.";
                     case "DATA_CONFLICT" -> "기존 배정 또는 거래와 충돌합니다. 최신 상태를 확인해 주세요.";
+                    case "INVALID_INPUT" -> "필수 입력값과 요청 형식을 확인해 주세요.";
+                    case "INVALID_GUEST_NAME" -> "가상 고객명은 제어문자 없이 40자 이내로 입력해 주세요.";
+                    case "INVALID_IDEMPOTENCY_KEY" -> "요청 키는 영문, 숫자, 점, 밑줄, 하이픈으로 1~100자여야 합니다.";
+                    case "KEY_REUSED" -> "이미 다른 업무에 사용한 요청 키입니다. 새 키를 사용해 주세요.";
+                    case "NOT_FOUND" -> "현재 체험에서 요청한 정보를 찾을 수 없습니다.";
+                    case "ROOM_NOT_FOUND" -> "호실을 찾을 수 없습니다.";
+                    case "NO_ROOM_AVAILABLE" -> "숙박 기간 전체에 확보할 수 있는 객실이 없습니다. 날짜나 상품을 변경해 주세요.";
+                    case "ROOM_NOT_READY" -> "현재 입실 가능한 객실이 없습니다. 도착을 기록했으니 객실 준비 후 다시 시도해 주세요.";
+                    case "CAPACITY_EXCEEDED" -> "투숙 인원은 1명 이상이며 객실 최대 정원을 넘을 수 없습니다.";
+                    case "INVALID_PERIOD" -> "입실일부터 1~365박 범위로 퇴실일을 선택해 주세요.";
+                    case "INVALID_SEARCH" -> "오늘 이후의 입실일과 1명 이상의 투숙 인원을 입력해 주세요.";
+                    case "INVALID_ARRIVAL" -> "지난 날짜에 예약할 수 없습니다. 현장 방문은 오늘만 가능합니다.";
+                    case "PRODUCT_REQUIRED" -> "객실 상품을 선택해 주세요.";
+                    case "MEMO_TOO_LONG" -> "예약 메모는 500자 이내로 입력해 주세요.";
+                    case "POLICY_IMMUTABLE" -> "예약 당시의 취소 정책은 변경할 수 없습니다.";
+                    case "NON_REFUNDABLE" -> "환불 불가 상품은 예약 조건 변경이 제한됩니다.";
+                    case "INVALID_BALANCE", "UNPAID" -> "결제 금액과 예약 정산 금액을 확인해 주세요.";
+                    case "NOT_CONFIRMED" -> "입실 전 확정 예약에만 가능한 작업입니다.";
+                    case "NOT_IN_HOUSE" -> "현재 투숙 중인 예약만 퇴실할 수 있습니다.";
+                    case "NOT_ACTIVE_STAY" -> "투숙 중이며 퇴실 지연이 없는 예약만 연장하거나 이동할 수 있습니다.";
+                    case "INVALID_DEPARTURE" -> "기존 퇴실일과 연장 기간을 확인해 주세요.";
+                    case "EXTENSION_CONFLICT" -> "연장 기간에 다른 예약이 있거나 객실을 사용할 수 없습니다.";
+                    case "LATE_CONFLICT" -> "다음 예약이나 청소 일정, 객실 상태로 인해 퇴실을 늦출 수 없습니다.";
+                    case "INVALID_HOUR" -> "레이트 체크아웃은 12시, 13시, 14시 중 선택해 주세요.";
+                    case "LATE_NOT_ALLOWED" -> "레이트 체크아웃은 정규 퇴실 전에 한 번만 신청할 수 있습니다.";
+                    case "EXPIRED" -> "입실 보장 또는 투숙 가능 시간이 지났습니다.";
+                    case "INVALID_CHECK_IN_TIME" -> "정규 입실은 15시부터, 얼리 체크인은 입실일 9시부터 15시 전까지 가능합니다.";
+                    case "NOT_RECOVERABLE" -> "미복구 노쇼 예약만 새 방문으로 연결할 수 있습니다.";
+                    case "INVALID_MINUTES", "CLOCK_REWIND" -> "가상 시간을 1~525600분 범위에서 앞으로 이동해 주세요.";
+                    case "INVALID_RANGE" -> "조회 시작일과 종료일을 366일 이내로 지정해 주세요.";
+                    case "INVALID_FILTER" -> "조회 조건이나 조회 건수 범위를 확인해 주세요.";
                     default -> "요청을 처리할 수 없습니다.";
                 };
         return Map.of("code", code, "message", message);
+    }
+
+    @ExceptionHandler({
+        ServletRequestBindingException.class,
+        MethodArgumentTypeMismatchException.class,
+        HttpMessageNotReadableException.class
+    })
+    ResponseEntity<Map<String, String>> invalidInput() {
+        return ResponseEntity.badRequest().body(body("INVALID_INPUT"));
     }
 
     @ExceptionHandler(Problem.class)

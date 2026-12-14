@@ -39,7 +39,7 @@ class ReservationController {
         this.bus = bus;
     }
 
-    @GetMapping("/availability")
+    @GetMapping({"/rooms/availability", "/availability"})
     @Operation(summary = "숙박 기간과 총인원으로 상품·요금·잔여 객실 조회")
     List<Offer> availability(
             Principal p,
@@ -50,7 +50,9 @@ class ReservationController {
     }
 
     @PostMapping("/reservations")
-    @Operation(summary = "사전 예약 확정과 자동 모의결제", description = "roomNo를 생략하면 가용 객실을 자동 확보한다.")
+    @Operation(
+            summary = "사전 예약 확정과 자동 모의결제",
+            description = "roomNo 생략 시 재고를 확보하고 입실 시 호실을 확정합니다. guestName은 가상 이름만 입력하세요.")
     Reservation book(
             Principal p,
             @RequestHeader("Idempotency-Key") String key,

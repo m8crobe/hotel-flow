@@ -75,6 +75,12 @@ class Pricing {
     Quote price(Request r) {
         require(r != null && r.product() != null, "PRODUCT_REQUIRED");
         require(r.specialRequest() == null || r.specialRequest().length() <= 500, "MEMO_TOO_LONG");
+        require(r.specialRequest() == null || r.specialRequest().indexOf(0) < 0, "INVALID_INPUT");
+        require(
+                r.guestName() == null
+                        || (r.guestName().length() <= 40
+                                && r.guestName().chars().noneMatch(Character::isISOControl)),
+                "INVALID_GUEST_NAME");
         return quote(
                 found(inventory.product(r.product())),
                 inventory.rule(),
