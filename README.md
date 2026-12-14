@@ -1,2 +1,93 @@
-# hotel-flow
-가상의 호텔 운영 시뮬레이터
+# HotelFlow AX
+
+HotelFlow AX는 가상 고객과 가상 직원이 자율 운영하는 호텔에 실제 사용자가 개입하면 어떤 일이 생기는지 관찰하는 이산사건 시뮬레이션(DES) 프로젝트다. `[고객 체험]` 탭에서 사용자는 1~2클릭으로 시뮬레이터가 예측할 수 없는 외부 이벤트를 발생시킨다. 독립적인 호텔 예약 서비스는 범위에서 제외한다. AI는 해당 체험자의 업무 데이터를 조회해 근거와 함께 설명한다.
+
+**Phase 1에서 실행되는 범위**는 격리된 샌드박스, 객실 검색·예약·모의결제, 입퇴실, 노쇼·지연·청소, 운영 조회와 추적 REST API다. Swagger UI에서 바로 체험할 수 있다. 가상 시간은 명시적으로 전진시킨다. React는 연결 확인 화면만 제공한다. 탭 UI, 자율 고객 생성·연속 시계, SSE, AI와 관리자 기능은 [이후 단계](docs/HANDOFF.md)에 구현한다.
+
+## 통합 워크스페이스 설계
+
+예를 들어 사용자가 마지막 객실을 예약하는 순간 가상 고객도 같은 날짜에 같은 상품을 선택할 수 있다. 두 요청은 같은 도메인 서비스와 검증 로직을 거친다. 사용자에게 우선권을 주거나 시뮬레이션을 일시정지하지 않는다. 한 건만 확정되고 다른 요청의 충돌 사유가 기록되며 가상 직원의 작업은 계속된다.
+
+운영 관찰 탭에서는 SSE로 상태 변경, 객실·직원 자원 경쟁, 예약 충돌과 청소 병목을 실시간으로 확인한다. 모든 이벤트 로그와 예약별 처리 이력에는 실제 사용자(`USER`), 가상 고객(`VIRTUAL_GUEST`), 가상 직원(`VIRTUAL_STAFF`), 시스템(`SYSTEM`) 중 누가 각 단계를 수행했는지 표시한다. [동시 개입 검수](docs/TEST_REPORT.md#동시-개입-검수)에서는 중복 배정 방지와 충돌 이후 운영 지속을 함께 확인한다.
+
+고객 체험과 운영 관찰은 탭으로만 전환한다. 공통 상단 헤더, 예약 확인서, AI 응답에는 체험자가 설정한 호텔명(`sandbox.hotel_name`)을 표시한다. 별도 B2C 홍보 홈페이지, 호텔 소개 랜딩 페이지, 객실 이미지 갤러리, 다단계 결제 마법사는 제외한다.
+
+1. **고객 체험**에서 입실일·퇴실일과 총 투숙 인원을 입력한다. 상품 표에서 기준·최대 인원, 잔여 수량, 할증과 엑스트라 베드 요금을 포함한 총액을 비교한다.
+2. 상품 행에서 `[예약 확정]` 또는 `[현장방문 즉시입실]`(Walk-in)을 한 번 누른다. 별도 결제창이나 카드번호 입력 팝업 없이 백엔드가 모의결제를 즉시 자동 처리한다.
+3. 하단 **내 예약**에서 입실·얼리 체크인·숙박 연장·레이트 체크아웃·퇴실을 조작하거나 변경·취소 전에 위약금을 확인한다. `[내부 처리 과정 보기]`를 누르면 운영 관찰 탭에서 해당 예약의 이력이 열린다.
+
+운영 관찰 메뉴는 객실·배정·입퇴실·청소·가상 직원·결제·통계·이벤트·AI 분석과 비용 현황을 모두 유지한다. [상세 조작과 인수 조건](docs/REQUIREMENTS.md#통합-워크스페이스)은 이후 단계의 구현 기준이다.
+
+## 구성
+
+- `frontend/` — React 19, TypeScript, Vite. 개발 서버가 같은 출처의 `/api` 요청을 백엔드로 전달한다.
+- `backend/` — Java 21, Maven Wrapper, Spring Boot 3.5.x, Spring Security, MyBatis 3.0.x, Flyway. Springdoc OpenAPI와 Swagger UI를 제공한다. Spring AI 1.1.x Google GenAI 모델 호출은 꺼져 있다.
+- `docker-compose.yml` — 로컬 PostgreSQL 17 한 개. 기준정보는 공유하고 업무 행은 `sandbox_id`로 격리한다. 가상 고객과 실제 사용자는 같은 업무 서비스를 거친다.
+
+## 로컬 실행
+
+Docker Engine과 Compose v2(`--wait` 지원), JDK 21, Node.js 24 및 npm, 첫 설치용 인터넷 연결이 필요하다. 아래는 Bash 기준이며 각 터미널은 저장소 루트에서 시작한다. Windows에서는 Maven 명령에 `mvnw.cmd`를 사용할 수 있다.
+
+1. DB를 준비한다. 기존 `.env`가 있으면 유지한다. 새 파일에 필요한 항목은 [.env.example](.env.example)을 참고한다. DB 암호는 한 줄의 임의 16진수로 설정한다. AI·관리자 키는 필요 없다.
+
+```bash
+if [ ! -e .env ]; then
+  (umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .env)
+fi
+docker compose up -d --wait
+docker compose ps
+```
+
+2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V3을 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
+
+```bash
+cd backend
+./mvnw clean verify
+./mvnw spring-boot:run
+```
+
+3. 다른 터미널에서 프론트엔드를 실행한다.
+
+```bash
+cd frontend
+npm ci
+npm run build
+npm run dev
+```
+
+4. 브라우저에서 `127.0.0.1:5173`의 ‘호텔 플로우 서울’과 연결 성공 문구를 확인한다. 아래 두 요청 모두 HTTP 200과 `{"status":"UP"}`을 반환해야 한다. DB가 끊기거나 `hotel` 스키마가 없으면 헬스 API는 503과 `{"status":"DOWN"}`을 반환한다.
+
+```bash
+curl -fsS http://127.0.0.1:8090/api/health
+curl -fsS http://127.0.0.1:5173/api/health
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version, description, success FROM public.flyway_schema_history"'
+```
+
+두 개발 서버는 각 터미널에서 Ctrl+C로 종료하고 루트에서 `docker compose down`으로 DB를 내린다. 볼륨은 유지된다. 기존 볼륨의 계정은 `.env` 수정만으로 바뀌지 않는다. 포트 변경과 배포 주의사항은 [배포 가이드](docs/DEPLOYMENT.md)를 따른다.
+
+## Swagger UI로 예약에서 청소까지
+
+백엔드의 `/swagger-ui/index.html`에서 각 작업을 펼치고 **Try it out → Execute**를 누른다. OpenAPI JSON은 `/v3/api-docs`다. 기본 설정에서 서울 가상 시각은 2026-06-18 15:00이다.
+
+1. `POST /api/sandboxes`에 `{"seed":42}`를 보낸다. 응답의 `token` 값만 **Authorize**에 붙여 넣는다. 서버가 토큰으로 샌드박스를 결정한다. 토큰을 공유하거나 로그에 남기지 않는다.
+2. `POST /api/reservations`에서 아래 예시와 `Idempotency-Key` 값 `book-1`을 사용한다. 호실 생략 시 자동 배정된다. 응답의 `reservationNo`를 복사한다.
+
+```json
+{"product":"STD-D","arrival":"2026-06-18","departure":"2026-06-19","guestCount":2,"policy":"STANDARD"}
+```
+
+3. `POST /api/reservations/{reservationNo}/check-in`으로 입실한다. 키는 `in-1`, early는 false다. 이어서 같은 예약의 `/check-out`을 키 `out-1`로 호출한다. 새 업무마다 고유한 키가 필요하고 동일 요청을 재전송할 때만 재사용한다.
+4. `GET /api/operations/cleaning`에서 해당 예약의 WAITING 작업을 확인한다. `GET /api/reservations/{reservationNo}/trace`에서 예약·배정·결제·입실·퇴실·청소 대기를 순서대로 확인한다.
+5. `POST /api/simulation/advance`에 키 `tick-1`과 `{"minutes":60}`을 보낸다. 해당 작업이 대기열에서 사라지고 이력에 가상 직원의 청소 시작과 완료가 남는다. 시간 전진은 해당 샌드박스의 다른 예약에도 적용된다.
+
+기본 상품·수수료는 [업무 규칙](docs/BUSINESS_RULES.md), 초기 시드 규모·TTL 설정은 [실행 설정](docs/DEPLOYMENT.md)을 참고한다.
+
+## 문서 찾기
+
+| 작업 | 읽을 문서 |
+|---|---|
+| 작업 시작과 인수인계 | [공통 지침](AGENTS.md), [진행 상황](docs/HANDOFF.md) |
+| 범위와 정책 확인 | [요구사항](docs/REQUIREMENTS.md), [업무 규칙](docs/BUSINESS_RULES.md) |
+| 데이터와 실행 흐름 | [아키텍처](docs/ARCHITECTURE.md), [시뮬레이션](docs/SIMULATION.md) |
+| 모델 호출과 보호 장치 | [AI 설계](docs/AI_DESIGN.md), [보안](docs/SECURITY.md) |
+| 결정 근거와 검증 | [개발 기록](docs/DEVELOPMENT_LOG.md), [테스트 보고서](docs/TEST_REPORT.md) |

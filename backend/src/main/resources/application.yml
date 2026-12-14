@@ -1,0 +1,63 @@
+server:
+  port: ${SERVER_PORT:8090}
+
+spring:
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+  application:
+    name: hotel-flow
+  config:
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:hotel_flow}
+    username: ${POSTGRES_USER:hotel_flow}
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      connection-timeout: 1500
+      validation-timeout: 1000
+      maximum-pool-size: 5
+  flyway:
+    default-schema: public
+  ai:
+    model:
+      chat: none
+
+# Phase 4 routing settings. Blank entries do not authorize a model.
+hotel-flow:
+  ai:
+    routing-mode: ${AI_ROUTING_MODE:PAID_FIRST}
+    paid-switch-threshold-usd: ${AI_PAID_SWITCH_THRESHOLD_USD:8.00}
+    default-user-mode: AUTO_PAID_FIRST
+    model-allowlist:
+      standard:
+        paid:
+          model: "${GEMINI_PAID_MODEL:}"
+          input-usd-per-million-tokens: "${GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS:}"
+          output-usd-per-million-tokens: "${GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS:}"
+        free:
+          model: "${GEMINI_FREE_MODEL:}"
+          input-usd-per-million-tokens: "${GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS:}"
+          output-usd-per-million-tokens: "${GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS:}"
+
+springdoc:
+  api-docs:
+    version: OPENAPI_3_0
+    enabled: true
+  swagger-ui:
+    enabled: true
+  override-with-generic-response: false
+
+mybatis:
+  type-handlers-package: com.hotelflow
+  configuration:
+    map-underscore-to-camel-case: true
+    local-cache-scope: statement
+
+hotel:
+  initial-time: ${HOTEL_INITIAL_TIME:2026-06-18T15:00:00}
+  seed-groups: ${HOTEL_SEED_GROUPS:1}
+  housekeepers: ${HOTEL_HOUSEKEEPERS:2}
+  ttl-minutes: ${HOTEL_TTL_MINUTES:1440}
+  cleanup-ms: ${HOTEL_CLEANUP_MS:600000}

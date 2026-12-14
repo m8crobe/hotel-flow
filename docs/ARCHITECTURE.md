@@ -1,0 +1,120 @@
+# 아키텍처와 데이터 경계
+
+Phase 1 실행 경로는 Swagger UI 또는 HTTP → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. 아래의 React 통합 화면과 SSE·AI는 후속 설계다.
+
+## 통합 워크스페이스
+
+React의 단일 진입점에서 공통 상단 헤더 아래에 `[고객 체험]`과 운영 관찰 메뉴를 탭으로 배치한다. 별도 B2C 홍보 홈페이지, 랜딩 페이지, 객실 갤러리, 다단계 결제 라우트는 만들지 않는다. 탭을 바꿔도 같은 세션과 가상 시계를 사용한다. 최초 접속 시 모달 없이 기본 호텔명 ‘호텔 플로우 서울’로 즉시 진입한다. 헤더의 호텔명을 한 번 클릭하면 인라인 편집이 시작된다. `PATCH /api/sandboxes/current`로 저장한 `sandbox.hotel_name`을 공통 헤더·예약 확인서·AI 응답에 반영한다.
+
+- **고객 체험**은 실행 중인 시뮬레이션에 외부 이벤트를 1~2클릭으로 입력하는 최소 UI다. 날짜·총인원 검색 → 상품 표(기준·최대 인원, 잔여 수량, 할증·엑스트라 베드 포함 총액) → 내 예약 목록 순서로 배치한다. 예약별 입퇴실·연장·변경·취소는 목록에서 바로 시작한다. 위약금 미리보기는 읽기 전용이며 확정 시 서버가 다시 계산한다.
+- **운영 관찰**은 기존 F06~F10의 메뉴를 유지한다. `[내부 처리 과정 보기]`는 선택한 예약 ID로 관찰 탭의 이력 조회를 연다. 서버는 세션 범위를 검증한다. 검색 조건은 워크스페이스에 보존하고 세션 교체 시 지운다.
+
+### 원클릭 모의결제
+
+| 상품 행 버튼 | 브라우저가 보내는 유일한 업무 요청 | 서버가 같은 트랜잭션에서 처리할 내용 |
+|---|---|---|
+| `[예약 확정]` | `POST /api/reservations` | 기간 가용성·가격 재검증, 배정 구간 확보, 예약 확정·스냅샷 저장, 모의결제 원장 기록 |
+| `[현장방문 즉시입실]` | `POST /api/walk-ins` | 즉시 입실 가능 여부·가격 재검증, 예약·배정, 모의결제 원장 기록, 투숙 생성·점유 전환 |
+
+한 번의 클릭으로 서버가 모의결제를 즉시 자동 처리한다. 프론트엔드는 별도 결제 API를 호출하거나 결제창·카드번호 입력 팝업·추가 승인 화면을 열지 않는다. 요청에 카드 정보를 받지 않고 외부 PG를 호출하지 않는다. 일부 단계라도 실패하면 전체를 롤백한다. 재전송에는 같은 요청 키를 써서 중복 처리를 막는다. 성공 응답을 받은 뒤에만 내 예약 목록과 예약 확인서를 갱신한다.
+
+## 모듈 경계
+
+단일 Spring Boot 프로세스와 하나의 PostgreSQL로 시작한다. 모듈 간 호출은 서비스 인터페이스를 거친다. 트랜잭션 경계는 업무 명령 하나다.
+
+| 모듈 | 책임 |
+|---|---|
+| sandbox | 세션 해석, 호텔명·시드·활성 임대·가상 시계, 정리 |
+| catalog / inventory | 공유 상품·요금·정책, 샌드박스별 객실 4축과 기간 배정 |
+| reservation / stay / payment | 견적·확정·변경·취소, 입퇴실·노쇼, 모의 원장과 멱등성 |
+| housekeeping / simulation | 청소와 가상 직원, 수동 시계와 예약 만료·청소 스케줄링. 업무 서비스에 명령만 전달 |
+| operations | 조회 전용 통계, 이벤트 이력·예약 추적. SSE 재전송은 Phase 3 |
+| ai / opsadmin | 제한된 조회 도구와 응답, 전역 비용 제어 및 별도 관리자 인증 |
+
+### 사용자 개입과 공통 명령 처리
+
+REST와 시드 생성기는 동일한 BookingService를 사용한다. 가상 고객의 경합 테스트와 REST 요청은 CommandBus에서 같은 샌드박스 행을 잠근다. 승인한 명령은 본문·주체·대상·유형의 SHA-256 지문과 결과를 보관한다. 실제 사용자와 가상 고객의 동일 명령은 검증, 잠금, 상태 전이와 실패 처리를 모두 공유한다. 사용자에게 우선권을 부여하거나 가상 고객·직원의 자동 운영을 일시정지하지 않는다. [사건 순서](SIMULATION.md#시간과-사건-처리)를 정하는 짧은 잠금과 객실별 행 잠금으로 공유 상태를 보호한다. 화면 입력, SSE 전송, AI 호출을 기다리며 잠금을 유지하지 않는다.
+
+예를 들어 체크아웃은 투숙·객실 잠금 → 점유 해제 → 청소 작업 등록 → 후속 사건·업무 이벤트 저장까지 한 번에 처리한다. 다른 명령이 마지막 객실을 이미 확보했다면 새 명령은 재검증에서 거절한다. 도메인 거절은 저장점까지 되돌린 뒤 거절 결과와 사유를 기록한다. 미준비 객실에 도착한 경우에는 도착 사실과 대기 상태를 별도로 보존한다. DB 무결성 예외는 전체 롤백 후 409로 응답한다. 거절은 큐 진행을 막지 않는다.
+
+### 이벤트와 프로세스 추적
+
+서버는 세션과 내부 실행 경로로 `actor_type`을 판정한다. 요청 본문으로 주체를 지정할 수 없다. `reservation.actor_type`은 예약 생성자를 보존한다. 모든 이벤트 로그·SSE·예약별 이력의 `actor_type`은 **해당 단계의 실행 주체**이며 필수다.
+
+| 주체 | 예시 |
+|---|---|
+| `USER` | 실제 사용자가 요청한 예약 확정·연장·퇴실 또는 해당 명령의 거절 |
+| `VIRTUAL_GUEST` | 가상 고객의 예약 시도·도착·실제 퇴실 |
+| `VIRTUAL_STAFF` | 가상 직원의 대체 객실 검토·청소 시작 및 완료 |
+| `SYSTEM` | 노쇼 확정, 지연 판정, 청소 대기 등록, 직원 배차 |
+
+같은 명령에서 파생된 사건은 `correlation_id`로 묶는다. 로그의 변경 전후 값은 허용한 필드만 JSON으로 기록한다. 예약이 생기지 않은 충돌은 예약번호 없이 운영 이벤트에서 추적한다. 예약별 `process_trace`는 복합 외래키로 같은 샌드박스와 예약의 이벤트만 참조한다. API는 두 경로 모두 같은 로그를 읽는다. 인과 순번과 SSE 재전송은 Phase 3 범위다.
+
+## PostgreSQL ERD
+
+공유 마스터 외의 업무 행은 `sandbox_id`와 로컬 식별자를 복합키로 사용한다. 예약번호는 샌드박스별 순번으로 생성한다. 같은 예약번호가 여러 샌드박스에 존재할 수 있다.
+
+```mermaid
+erDiagram
+    reservation {
+        text sandbox_id PK,FK
+        text reservation_no PK
+        text guest_name "가상 고객명"
+        text special_request "선택 입력 예약 메모, NULL 허용"
+        jsonb price_snapshot
+        timestamp guarantee_until
+    }
+    room_grade ||--o{ product : classifies
+    room_type ||--o{ product : defines
+    product ||--o{ room : offers
+    room ||--o{ room_runtime_state : scopes
+    sandbox ||--o{ room_runtime_state : owns
+    sandbox ||--o{ guest : owns
+    guest ||--o{ reservation : makes
+    cancellation_policy ||--o{ reservation : snapshots
+    reservation ||--o{ room_assignment : secures
+    room_runtime_state ||--o{ room_assignment : assigns
+    reservation ||--o{ payment_transaction : settles
+    reservation ||--o{ cleaning_task : creates
+    sandbox ||--o{ virtual_staff : employs
+    virtual_staff o|--o{ cleaning_task : handles
+    reservation ||--o{ scheduled_event : schedules
+    sandbox ||--o{ domain_event_log : records
+    reservation ||--o{ process_trace : traces
+    domain_event_log ||--o| process_trace : links
+    sandbox ||--o{ command_receipt : remembers
+```
+
+- 공유 `pricing_rule`은 요금 버전과 가산액을, `hotel_policy_doc`은 정책 문서를 제공한다. 각 예약의 `price_snapshot` 배열에 변경 전후 박별 단가·할증·배율·베드 요금을 보존한다. 취소 정책은 코드·마감 시각·위약률·환불 가능 여부로 복사한다.
+- `reservation`의 입퇴실 시각과 상태가 투숙 이력이다. `room_assignment`는 변경 전 배정을 비활성화해 이력을 보존한다. `payment_transaction`은 양수 금액과 PAYMENT·ADDITIONAL·REFUND를 사용한다. 매출은 결제 합계에서 환불 합계를 뺀다.
+- `scheduled_event`는 보장 만료·퇴실 지연을, `cleaning_task`는 청소 대기·진행·종료를 관리한다. `HotelClock`은 목표 시각까지 발생할 사건을 가상 시각 순서로 처리한다. 연속적인 고객 생성은 아직 없다.
+
+`reservation.guest_name`에는 가상 고객명만 사용한다. 실제 이름 입력을 요구하지 않는다. `reservation.special_request`는 선택 입력 예약 메모로, 생략하거나 공백만 입력하면 NULL을 저장한다. 두 필드는 업무 명령으로 해석하지 않는다. AI 조회용 뷰와 `reservationTrace` 응답에서 두 원문을 제외한다. 저장된 텍스트가 모델에 유입되지 않는지 [예약 데이터 검증](SECURITY.md#예약-데이터의-간접-프롬프트-인젝션-검증)에서 확인한다.
+
+## 격리와 동시성
+
+1. `POST /api/sandboxes`로 샌드박스 UUID·시드와 256비트 난수 토큰을 발급한다. 서버는 토큰의 SHA-256 해시만 저장하고 매 요청의 Bearer 헤더에서 샌드박스를 결정한다. 생성과 시드 데이터는 단일 트랜잭션이다.
+2. 공유 마스터, 세션 해시 해석과 만료 정리를 제외하고 업무 SQL의 검색·변경·조인에 샌드박스 범위를 명시한다. REST에서는 USER만 본인 예약을 변경할 수 있다. 내부 시드와 테스트가 가상 주체를 지정한다.
+3. PostgreSQL의 `btree_gist`가 필수다. 활성 배정에 `EXCLUDE USING gist (sandbox_id WITH =, room_no WITH =, tsrange(starts_at,ends_at,'[)') WITH &&)`를 적용한다. 종료와 다음 시작이 맞닿는 경우는 허용한다. CHECKED_IN 상태에 샌드박스·호실 부분 유일 인덱스를 둔다.
+4. 샌드박스 행 잠금 후 호실 번호순으로 잠근다. 예약당 활성 배정과 최초 결제는 각각 최대 한 건이다. `Idempotency-Key`는 샌드박스 안에서 고유하다. 동일한 성공 요청은 원 응답을 재사용하고 다른 내용으로 같은 키를 사용하면 409다.
+5. 인증된 요청이 실제 서버 시간으로 마지막 활동·만료 시각을 갱신한다. 기본 비활성 24시간이 지나면 접근을 거부한다. 10분마다 만료 행 최대 50개를 `FOR UPDATE SKIP LOCKED`로 선택해 연관 행을 cascade 삭제한다. 가상 시계를 전진해도 TTL과 다른 체험자에게 영향이 없다.
+
+## HTTP 계약 개요
+
+아래는 `/api` 기준이다. 가상 시각은 서울 현지 시각, 요금은 KRW 정수다. 잘못된 입력 400, 인증 누락·만료 403, 범위 내 대상 없음 404, 재고·상태 충돌 409를 반환한다. 모델·요청 예시는 `/v3/api-docs`에서 확인한다.
+
+| 방식과 경로 | 기능 |
+|---|---|
+| GET /health, POST /sandboxes | 공개 헬스체크와 체험 시작 |
+| GET·PATCH /sandboxes/current | 현재 샌드박스 조회와 호텔명 수정 |
+| GET /availability | arrival, departure, guestCount로 기간 조회. 물리 공실·현재 입실 가능·기간 가용·확보·판매 중지를 구분 |
+| POST /reservations, POST /walk-ins | 예약 또는 즉시 입실과 모의결제 |
+| GET /reservations, GET·PATCH /reservations/{reservationNo} | 내 예약 목록, 상세 조회, 전체 조건 변경 |
+| POST /reservations/{reservationNo}/preview | 본문 생략 시 취소, 조건 입력 시 변경 정산 미리보기 |
+| POST /reservations/{reservationNo}/{cancel,check-in,check-out,late-checkout,extend,move,recover} | 취소, 입실(early=true 가능), 퇴실, 레이트, 연장, 이동, 노쇼 복구 |
+| GET /reservations/{reservationNo}/trace | 프로세스 추적 |
+| GET /operations/{rooms,calendar,cleaning,ledger,metrics,events} | 객실·활성 배정·청소 대기와 진행·원장·통계·이벤트 조회. events의 after는 마지막 확인 순번 |
+| POST /operations/rooms/{roomNo}/facility | broken=true로 고장 주입, false로 복구 |
+| POST /simulation/advance | 1~525600분 전진. 만료·지연·청소 처리 |
+
+업무 상태를 바꾸는 예약·입퇴실·시설·시계 명령에는 `Idempotency-Key`가 필요하다. 점유율은 점유 객실 수 / 전체 물리 객실 수, 취소율은 CANCELLED 건수 / 전체 예약 건수다. 분모가 0이면 0이다. 향후 SSE는 현재 샌드박스별 이벤트 순번을 커서로 사용한다. AI와 관리자 API는 [AI 설계](AI_DESIGN.md)를 따른다.

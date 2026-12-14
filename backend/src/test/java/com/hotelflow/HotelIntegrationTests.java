@@ -1,0 +1,701 @@
+package com.hotelflow;
+
+import static com.hotelflow.Hotel.*;
+import static com.hotelflow.Hotel.Actor.*;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.*;
+
+@SpringBootTest(properties = {"hotel.seed-groups=0", "hotel.initial-time=2026-06-18T15:00:00"})
+@AutoConfigureMockMvc
+@Testcontainers
+class HotelIntegrationTests {
+    @Container
+    static final PostgreSQLContainer<?> db =
+            new PostgreSQLContainer<>("postgres:17-alpine")
+                    .withPassword(UUID.randomUUID().toString());
+
+    @DynamicPropertySource
+    static void postgres(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", db::getJdbcUrl);
+        registry.add("spring.datasource.username", db::getUsername);
+        registry.add("spring.datasource.password", db::getPassword);
+    }
+
+    @Autowired SandboxService sessions;
+    @Autowired SandboxMapper boxes;
+    @Autowired BookingService service;
+    @Autowired BookingMapper bookings;
+    @Autowired OperationsMapper ops;
+    @Autowired InventoryMapper rooms;
+    @Autowired HotelClock clock;
+    @Autowired Pricing pricing;
+    @Autowired CommandBus bus;
+    @Autowired History history;
+    @Autowired JdbcTemplate sql;
+    @Autowired MockMvc mvc;
+    Session session;
+    String s;
+    final LocalDate today = LocalDate.of(2026, 6, 18);
+
+    @BeforeEach
+    void prepare() {
+        session = sessions.create(new CreateSandbox(null, 1L));
+        s = session.sandbox().sandboxId();
+    }
+
+    Request request(String product, int room, int offset, int nights, int guests) {
+        return new Request(
+                product,
+                today.plusDays(offset),
+                today.plusDays(offset + nights),
+                guests,
+                room == 0 ? null : room,
+                "STANDARD",
+                null);
+    }
+
+    Reservation reserve(Actor actor, String key, Request input, boolean walk) {
+        return bus.execute(
+                s,
+                actor,
+                key,
+                walk ? "WALK_IN" : "BOOK",
+                null,
+                input,
+                Reservation.class,
+                c -> service.book(c, input, walk, null));
+    }
+
+    Reservation book(String key, Request input) {
+        return reserve(USER, key, input, false);
+    }
+
+    Reservation apply(
+            Reservation r, String key, BiFunction<Context, Reservation, Reservation> action) {
+        return bus.execute(
+                s,
+                r.actorType(),
+                key,
+                key,
+                r.reservationNo(),
+                null,
+                Reservation.class,
+                c -> action.apply(c, bookings.get(s, r.reservationNo())));
+    }
+
+    Reservation enter(Reservation r) {
+        return apply(r, "enter" + r.reservationNo(), (c, b) -> service.enter(c, b, false, false));
+    }
+
+    Reservation cancel(Reservation r) {
+        return apply(r, "cancel" + r.reservationNo(), (c, b) -> service.cancel(c, b, false));
+    }
+
+    void advance(long minutes) {
+        bus.execute(
+                s,
+                SYSTEM,
+                UUID.randomUUID().toString(),
+                "ADVANCE",
+                null,
+                minutes,
+                Sandbox.class,
+                c -> clock.advance(c, minutes));
+    }
+
+    @Test
+    void seasonalWeekendExtraBedAndCapacity() {
+        LocalDate july = LocalDate.of(2026, 7, 3);
+        Request input = new Request("DLX-D", july, july.plusDays(3), 3, null, null, "  ");
+        Reservation r = book("price", input);
+        assertThat(r.extraBedApplied()).isTrue();
+        assertThat(r.cleaningMinutes()).isEqualTo(35);
+        assertThat(r.roomTotal()).isEqualTo(264000 * 2 + 225000);
+        assertThat(r.specialRequest()).isNull();
+        assertThat(history.latest(r).nights())
+                .extracting(Night::weekendCharge)
+                .containsExactly(30000, 30000, 0);
+        assertThat(pricing.search(boxes.get(s), july, july.plusDays(3), 4)).hasSize(2);
+        assertThatThrownBy(() -> book("capacity", request("DLX-D", 0, 0, 1, 4)))
+                .hasMessage("CAPACITY_EXCEEDED");
+    }
+
+    private void race(Actor a, Actor b, int room) throws Exception {
+        Request input = request("STE-F", room, 0, 1, 3);
+        CyclicBarrier start = new CyclicBarrier(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            List<Future<String>> outcomes = new ArrayList<>();
+            for (Actor actor : List.of(a, b)) {
+                outcomes.add(
+                        executor.submit(
+                                () -> {
+                                    String key = UUID.randomUUID().toString();
+                                    start.await(5, TimeUnit.SECONDS);
+                                    try {
+                                        reserve(actor, key, input, false);
+                                        return "OK";
+                                    } catch (Problem failure) {
+                                        assertThat(failure.status).isEqualTo(409);
+                                        return failure.getMessage();
+                                    }
+                                }));
+            }
+            assertThat(
+                            List.of(
+                                    outcomes.get(0).get(10, TimeUnit.SECONDS),
+                                    outcomes.get(1).get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("OK", "NO_ROOM_AVAILABLE");
+        }
+        assertThat(rooms.calendar(s)).hasSize(1);
+        assertThat(bookings.ledger(s)).hasSize(1);
+        assertThat(bookings.all(s)).hasSize(1);
+        assertThat(ops.events(s, 0)).filteredOn(e -> e.result().equals("REJECTED")).hasSize(1);
+        advance(1200);
+        assertThat(bookings.all(s).getFirst().status()).isEqualTo(Status.NO_SHOW);
+    }
+
+    @Test
+    void lastAvailableProductAllowsOneWinner() throws Exception {
+        race(USER, USER, 0);
+    }
+
+    @Test
+    void userAndVirtualGuestContendForSameRoom() throws Exception {
+        race(USER, VIRTUAL_GUEST, 701);
+    }
+
+    @Test
+    void neitherActorHasPriorityOrValidationExemptions() {
+        Request one = request("STE-F", 701, 0, 1, 4);
+        Reservation winner = reserve(VIRTUAL_GUEST, "virtual", one, false);
+        assertThatThrownBy(() -> book("second", one)).hasMessage("NO_ROOM_AVAILABLE");
+        cancel(winner);
+        book("user", one);
+        assertThatThrownBy(() -> reserve(VIRTUAL_GUEST, "third", one, false))
+                .hasMessage("NO_ROOM_AVAILABLE");
+        for (Actor actor : List.of(USER, VIRTUAL_GUEST)) {
+            assertThatThrownBy(
+                            () ->
+                                    reserve(
+                                            actor,
+                                            actor.name(),
+                                            request("STE-F", 701, 0, 1, 5),
+                                            false))
+                    .hasMessage("CAPACITY_EXCEEDED");
+        }
+        assertThat(ops.events(s, 0)).extracting(Trace::actorType).contains(USER, VIRTUAL_GUEST);
+    }
+
+    @Test
+    void postgresExcludesOverlappingRoomPeriodsEvenOnDirectInsert() {
+        Reservation r = book("first", request("STD-D", 101, 0, 2, 2));
+        Reservation other = book("second", request("STD-D", 102, 0, 1, 2));
+        rooms.release(s, other.reservationNo());
+        assertThatThrownBy(
+                        () ->
+                                rooms.assign(
+                                        s,
+                                        other.reservationNo(),
+                                        101,
+                                        today.atTime(16, 0),
+                                        r.dueAt()))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("exclusion");
+        assertThat(rooms.calendar(s)).hasSize(1);
+    }
+
+    @Test
+    void dirtyAndCleaningBlockCheckInUntilWorkerFinishes() {
+        Reservation first = enter(book("first", request("DLX-D", 301, 0, 1, 3)));
+        apply(first, "depart", service::checkout);
+        Reservation second = book("second", request("DLX-D", 301, 0, 1, 2));
+        assertThat(ops.tasks(s).getFirst().minutes()).isEqualTo(35);
+        assertThatThrownBy(() -> enter(second)).hasMessage("ROOM_NOT_READY");
+        advance(1);
+        assertThat(ops.tasks(s).getFirst().status()).isEqualTo("IN_PROGRESS");
+        assertThatThrownBy(() -> enter(second)).hasMessage("ROOM_NOT_READY");
+        advance(35);
+        assertThat(ops.tasks(s)).isEmpty();
+        assertThat(enter(second).status()).isEqualTo(Status.CHECKED_IN);
+        assertThat(ops.trace(s, first.reservationNo()))
+                .extracting(Trace::actorType)
+                .contains(USER, SYSTEM, VIRTUAL_STAFF);
+    }
+
+    @Test
+    void cancellationRestoresCapacityAndNeverChargesOrRefundsTwice() {
+        Request input = request("STE-F", 701, 0, 2, 3);
+        Reservation r = book("pay", input);
+        assertThat(book("pay", input)).isEqualTo(r);
+        assertThatThrownBy(() -> book("pay", request("STE-F", 701, 0, 3, 3)))
+                .hasMessage("KEY_REUSED");
+        assertThat(pricing.search(boxes.get(s), today, today.plusDays(2), 3))
+                .filteredOn(o -> o.product().code().equals("STE-F"))
+                .extracting(Offer::available)
+                .containsExactly(0L);
+        assertThat(cancel(r).status()).isEqualTo(Status.CANCELLED);
+        cancel(r);
+        assertThatThrownBy(() -> apply(r, "another", (c, b) -> service.cancel(c, b, false)))
+                .hasMessage("NOT_CONFIRMED");
+        assertThat(rooms.calendar(s)).isEmpty();
+        assertThat(ops.next(s)).isNull();
+        assertThat(bookings.ledger(s))
+                .extracting(Payment::amount)
+                .containsExactly(704000L, 544000L);
+        assertThat(bookings.metrics(s).revenue()).isEqualTo(160000);
+        assertThat(bookings.metrics(s).cancellationRate()).isEqualTo(1.0);
+        assertThat(book("again", input).roomNo()).isEqualTo(701);
+    }
+
+    @Test
+    void freeAndNonRefundablePolicyUseSnapshots() {
+        Reservation free = book("free", request("STD-T", 201, 2, 1, 1));
+        cancel(free);
+        assertThat(bookings.balance(s, free.reservationNo())).isZero();
+        Request strict =
+                new Request(
+                        "STD-T",
+                        today.plusDays(2),
+                        today.plusDays(3),
+                        1,
+                        201,
+                        "NON_REFUNDABLE",
+                        null);
+        Reservation locked = book("locked", strict);
+        cancel(locked);
+        assertThat(bookings.balance(s, locked.reservationNo())).isEqualTo(locked.roomTotal());
+    }
+
+    @Test
+    void walkInCannotTakeFutureAllocation() {
+        book("future", request("STE-F", 701, 1, 1, 2));
+        assertThatThrownBy(() -> reserve(USER, "walk", request("STE-F", 701, 0, 2, 2), true))
+                .hasMessage("NO_ROOM_AVAILABLE");
+        Reservation walk = reserve(USER, "walk2", request("STE-F", 701, 0, 1, 2), true);
+        assertThat(walk.status()).isEqualTo(Status.CHECKED_IN);
+        assertThat(bookings.ledger(s)).hasSize(2);
+    }
+
+    @Test
+    void unauthorizedDelayKeepsOccupancyAndDefersCleaning() {
+        Reservation first = enter(book("old", request("STD-D", 101, 0, 1, 1)));
+        Reservation next = book("next", request("STD-D", 101, 1, 2, 2));
+        advance(24 * 60);
+        assertThat(bookings.get(s, first.reservationNo()).overdue()).isTrue();
+        assertThat(bookings.get(s, next.reservationNo()).readyDelayed()).isTrue();
+        assertThat(bookings.metrics(s).occupied()).isOne();
+        assertThat(bookings.balance(s, first.reservationNo())).isEqualTo(first.bill() + 30000);
+        assertThat(ops.tasks(s)).isEmpty();
+        assertThatThrownBy(() -> enter(next)).hasMessage("ROOM_NOT_READY");
+        apply(first, "out", service::checkout);
+        assertThat(ops.tasks(s).getFirst().queuedAt()).isEqualTo(today.plusDays(1).atTime(15, 0));
+        advance(26);
+        assertThat(enter(next).roomNo()).isEqualTo(101);
+    }
+
+    @Test
+    void extensionFailsAtomicallyThenMoveAndExtendSettlesDifference() {
+        Reservation first = enter(book("old", request("STD-D", 101, 0, 1, 2)));
+        book("next", request("STD-D", 101, 1, 1, 2));
+        LocalDate end = today.plusDays(2);
+        assertThatThrownBy(
+                        () ->
+                                apply(
+                                        first,
+                                        "long",
+                                        (c, b) ->
+                                                service.moveOrExtend(
+                                                        c, b, new Move("STD-D", 101, end), true)))
+                .hasMessage("EXTENSION_CONFLICT");
+        assertThat(bookings.get(s, first.reservationNo())).isEqualTo(first);
+        Reservation moved =
+                apply(
+                        first,
+                        "move",
+                        (c, b) -> service.moveOrExtend(c, b, new Move("DLX-D", 301, end), false));
+        assertThat(moved.roomNo()).isEqualTo(301);
+        assertThat(moved.bill()).isEqualTo(330000);
+        assertThat(bookings.balance(s, moved.reservationNo())).isEqualTo(moved.bill());
+        assertThat(ops.tasks(s)).extracting(Task::roomNo).containsExactly(101);
+        Reservation cheaper =
+                apply(
+                        moved,
+                        "down",
+                        (c, b) -> service.moveOrExtend(c, b, new Move("STD-T", 201, end), false));
+        assertThat(bookings.balance(s, cheaper.reservationNo())).isEqualTo(242000);
+        assertThat(bookings.ledger(s)).extracting(Payment::kind).contains("REFUND");
+    }
+
+    @Test
+    void guaranteeIsExclusiveAtElevenAndRecoveryUsesANewAssignment() {
+        Reservation arrived = book("before", request("STD-D", 101, 0, 2, 1));
+        Reservation absent = book("miss", request("STD-T", 201, 0, 2, 1));
+        advance(1199);
+        assertThat(enter(arrived).status()).isEqualTo(Status.CHECKED_IN);
+        assertThat(bookings.get(s, absent.reservationNo()).status()).isEqualTo(Status.CONFIRMED);
+        advance(1);
+        assertThat(bookings.get(s, absent.reservationNo()).status()).isEqualTo(Status.NO_SHOW);
+        assertThatThrownBy(() -> enter(absent)).hasMessage("NOT_CONFIRMED");
+        assertThat(bookings.balance(s, absent.reservationNo())).isEqualTo(110000);
+        assertThat(bookings.ledger(s))
+                .filteredOn(p -> p.kind().equals("REFUND"))
+                .extracting(Payment::amount)
+                .containsExactly(132000L);
+        Reservation replacement =
+                apply(
+                        absent,
+                        "recover",
+                        (c, b) -> service.recover(c, b, request("DLX-D", 301, 1, 1, 2)));
+        assertThat(replacement.recoveredFrom()).isEqualTo(absent.reservationNo());
+        assertThat(replacement.status()).isEqualTo(Status.CHECKED_IN);
+        assertThatThrownBy(
+                        () ->
+                                apply(
+                                        absent,
+                                        "again",
+                                        (c, b) ->
+                                                service.recover(
+                                                        c, b, request("DLX-D", 302, 1, 1, 2))))
+                .hasMessage("NOT_RECOVERABLE");
+    }
+
+    @Test
+    void bearerScopeAndTtlAreEnforcedAtTheApiAndDatabase() throws Exception {
+        Session other = sessions.create(new CreateSandbox("다른 호텔", 2L));
+        Reservation r = book("a", request("STE-F", 701, 0, 2, 1));
+        String path = "/api/reservations/" + r.reservationNo();
+        String a = "Bearer " + session.token(), b = "Bearer " + other.token();
+        mvc.perform(get(path)).andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", a)).andExpect(status().isOk());
+        mvc.perform(get(path + "/trace").header("Authorization", b))
+                .andExpect(status().isNotFound());
+        mvc.perform(
+                        post(path + "/cancel")
+                                .header("Authorization", b)
+                                .header("Idempotency-Key", "b"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/operations/metrics").header("Authorization", b))
+                .andExpect(jsonPath("$.revenue").value(0));
+        mvc.perform(
+                        post("/api/sandboxes")
+                                .contentType("application/json")
+                                .content("{\"sandboxId\":\"other\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(
+                        patch("/api/sandboxes/current")
+                                .header("Authorization", b)
+                                .contentType("application/json")
+                                .content("{\"hotelName\":\"  두 번째  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hotelName").value("두 번째"));
+        assertThat(boxes.get(s).hotelName()).isEqualTo("호텔 플로우 서울");
+        String original = s;
+        s = other.sandbox().sandboxId();
+        book("a", request("STE-F", 701, 0, 2, 1));
+        advance(60 * 24 * 3);
+        assertThat(boxes.get(original)).isNotNull();
+        sql.update(
+                "UPDATE hotel.sandbox SET expires_at=now()-interval '1 second' WHERE sandbox_id=?",
+                s);
+        mvc.perform(get("/api/sandboxes/current").header("Authorization", b))
+                .andExpect(status().isForbidden());
+        sessions.purge();
+        assertThat(bookings.all(s)).isEmpty();
+        assertThat(ops.events(s, 0)).isEmpty();
+        assertThat(rooms.calendar(s)).isEmpty();
+        assertThat(bookings.get(original, r.reservationNo())).isEqualTo(r);
+    }
+
+    @Test
+    void earlyAndLateCheckInFeesAndExtension() {
+        Reservation r = book("day", request("STD-D", 101, 1, 1, 2));
+        assertThatThrownBy(() -> enter(r)).hasMessage("INVALID_CHECK_IN_TIME");
+        advance(18 * 60);
+        Reservation early = apply(r, "early", (c, b) -> service.enter(c, b, true, false));
+        assertThat(early.fees()).isEqualTo(30000);
+        Reservation extended =
+                apply(
+                        early,
+                        "extend",
+                        (c, b) ->
+                                service.moveOrExtend(
+                                        c, b, new Move("STD-D", 101, today.plusDays(3)), true));
+        assertThat(extended.roomTotal()).isEqualTo(240000);
+        Reservation late = apply(extended, "late", (c, b) -> service.late(c, b, 14));
+        assertThat(late.fees()).isEqualTo(60000);
+        assertThat(late.dueAt()).isEqualTo(today.plusDays(3).atTime(14, 0));
+        assertThat(bookings.balance(s, r.reservationNo())).isEqualTo(300000);
+        assertThat(rooms.calendar(s).getFirst().endsAt()).isEqualTo(late.dueAt().plusMinutes(25));
+    }
+
+    @Test
+    void changedPeriodReleasesOldRoomReplacesDeadlineAndPreservesSnapshot() {
+        Reservation original = book("first", request("STD-D", 101, 1, 1, 2));
+        Request changed =
+                new Request("DLX-D", today.plusDays(3), today.plusDays(4), 3, 301, null, "합성메모");
+        Reservation after = apply(original, "edit", (c, b) -> service.change(c, b, changed));
+        assertThat(after.specialRequest()).isEqualTo("합성메모");
+        assertThat(after.priceSnapshot().size()).isEqualTo(2);
+        assertThat(ops.next(s)).isEqualTo(today.plusDays(4).atTime(11, 0));
+        assertThat(bookings.balance(s, after.reservationNo())).isEqualTo(180000);
+        assertThat(ops.trace(s, original.reservationNo()).toString()).doesNotContain("합성메모");
+        book("reused", request("STD-D", 101, 1, 1, 2));
+        advance(48 * 60);
+        assertThat(bookings.get(s, after.reservationNo()).status()).isEqualTo(Status.CONFIRMED);
+    }
+
+    @Test
+    void brokenRoomStopsSalesAndNotifiesExistingReservation() {
+        Reservation r = book("first", request("STE-F", 701, 0, 1, 2));
+        Room broken =
+                bus.execute(
+                        s,
+                        SYSTEM,
+                        "failure",
+                        "FACILITY",
+                        null,
+                        701,
+                        Room.class,
+                        c -> clock.facility(c, 701, true));
+        assertThat(broken.facilityStatus()).isEqualTo("OUT_OF_ORDER");
+        assertThat(broken.saleStatus()).isEqualTo("STOPPED");
+        assertThat(ops.trace(s, r.reservationNo()))
+                .extracting(Trace::eventType)
+                .contains("ALTERNATIVE_ROOM_REVIEW");
+        assertThatThrownBy(() -> enter(r)).hasMessage("ROOM_NOT_READY");
+        assertThatThrownBy(() -> book("later", request("STE-F", 0, 3, 1, 2)))
+                .hasMessage("NO_ROOM_AVAILABLE");
+    }
+
+    @Test
+    void sameSeedBuildsConsistentInitialHistory() {
+        SeedDataGenerator generator = new SeedDataGenerator(service, bookings, clock, boxes, 2);
+        SandboxService seeded =
+                new SandboxService(boxes, generator, 1440, 2, "2026-06-18T15:00:00");
+        org.springframework.transaction.support.TransactionTemplate tx =
+                new org.springframework.transaction.support.TransactionTemplate(
+                        Objects.requireNonNull(transactionManager));
+        String a =
+                tx.execute(t -> seeded.create(new CreateSandbox(null, 42L)).sandbox().sandboxId());
+        String b =
+                tx.execute(t -> seeded.create(new CreateSandbox(null, 42L)).sandbox().sandboxId());
+        assertThat(bookings.all(a)).hasSize(14).containsExactlyElementsOf(bookings.all(b));
+        assertThat(rooms.calendar(a)).containsExactlyElementsOf(rooms.calendar(b));
+        assertThat(bookings.ledger(a)).containsExactlyElementsOf(bookings.ledger(b));
+        assertThat(ops.events(a, 0)).containsExactlyElementsOf(ops.events(b, 0));
+        assertThat(ops.tasks(a)).hasSize(2).allMatch(t -> t.status().equals("IN_PROGRESS"));
+        assertThat(bookings.metrics(a).occupied()).isEqualTo(4);
+        for (Reservation r : bookings.all(a)) {
+            assertThat(ops.trace(a, r.reservationNo())).isNotEmpty();
+            assertThat(bookings.balance(a, r.reservationNo()))
+                    .isEqualTo(r.status() == Status.CANCELLED ? 0 : r.bill());
+        }
+    }
+
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
+
+    @Test
+    void onlyTwoStaffCanCleanConcurrentlyAndAnotherJobWaits() {
+        for (int i = 1; i <= 3; i++) {
+            Reservation r = enter(book("room" + i, request("STD-D", 100 + i, 0, 1, 1)));
+            apply(r, "exit" + i, service::checkout);
+        }
+        advance(1);
+        assertThat(ops.tasks(s)).filteredOn(t -> t.status().equals("IN_PROGRESS")).hasSize(2);
+        assertThat(ops.tasks(s)).filteredOn(t -> t.status().equals("WAITING")).hasSize(1);
+        advance(25);
+        assertThat(ops.tasks(s)).hasSize(1).allMatch(t -> t.status().equals("IN_PROGRESS"));
+        advance(25);
+        assertThat(ops.tasks(s)).isEmpty();
+    }
+
+    @Test
+    void pricePenaltyCutoffAndAdvanceAreIdempotent() {
+        Reservation r = book("soon", request("STD-D", 101, 1, 2, 1));
+        Sandbox advanced =
+                bus.execute(
+                        s,
+                        SYSTEM,
+                        "clock",
+                        "ADVANCE",
+                        null,
+                        180,
+                        Sandbox.class,
+                        c -> clock.advance(c, 180));
+        assertThat(
+                        bus.execute(
+                                s,
+                                SYSTEM,
+                                "clock",
+                                "ADVANCE",
+                                null,
+                                180,
+                                Sandbox.class,
+                                c -> clock.advance(c, 180)))
+                .isEqualTo(advanced);
+        assertThat(advanced.virtualNow()).isEqualTo(today.atTime(18, 0));
+        cancel(r);
+        assertThat(bookings.balance(s, r.reservationNo())).isEqualTo(60000);
+    }
+
+    @Test
+    void earlyAfternoonAndLateConflictLeaveExistingHoldUntouched() {
+        Reservation r = book("early", request("STD-T", 201, 1, 1, 2));
+        advance(21 * 60);
+        Reservation early = apply(r, "enter", (c, b) -> service.enter(c, b, true, false));
+        assertThat(early.fees()).isEqualTo(15000);
+        Reservation next = book("next", request("STD-T", 201, 2, 1, 1));
+        // The next stay already holds an approved early arrival slot.
+        sql.update(
+                "UPDATE hotel.room_assignment SET starts_at=? WHERE sandbox_id=? AND"
+                        + " reservation_no=? AND active",
+                today.plusDays(2).atTime(14, 15),
+                s,
+                next.reservationNo());
+        List<Assignment> before = rooms.calendar(s);
+        assertThatThrownBy(() -> apply(early, "late", (c, b) -> service.late(c, b, 14)))
+                .hasMessage("LATE_CONFLICT");
+        assertThat(rooms.calendar(s)).isEqualTo(before);
+        assertThat(bookings.balance(s, r.reservationNo())).isEqualTo(early.bill());
+    }
+
+    @Test
+    void previewOnlyReadsAndFailedModificationKeepsOriginal() throws Exception {
+        Reservation r = book("first", request("STD-D", 101, 0, 2, 1));
+        book("second", request("DLX-D", 301, 0, 1, 2));
+        String path = "/api/reservations/" + r.reservationNo();
+        mvc.perform(post(path + "/preview").header("Authorization", "Bearer " + session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.penalty").value(50000))
+                .andExpect(jsonPath("$.refund").value(170000));
+        assertThatThrownBy(
+                        () ->
+                                apply(
+                                        r,
+                                        "edit",
+                                        (c, b) ->
+                                                service.change(
+                                                        c, b, request("DLX-D", 301, 0, 2, 2))))
+                .hasMessage("NO_ROOM_AVAILABLE");
+        assertThat(bookings.get(s, r.reservationNo())).isEqualTo(r);
+        assertThat(bookings.ledger(s)).hasSize(2);
+        assertThat(rooms.calendar(s)).hasSize(2);
+    }
+
+    @Test
+    void httpBookingToCleaningAndTrace() throws Exception {
+        String auth = "Bearer " + session.token();
+        String body = history.encode(request("STD-D", 101, 0, 1, 2));
+        String response =
+                mvc.perform(
+                                post("/api/reservations")
+                                        .header("Authorization", auth)
+                                        .header("Idempotency-Key", "confirm")
+                                        .contentType("application/json")
+                                        .content(body))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                        .andExpect(jsonPath("$.priceSnapshot[0].total").value(100000))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String no = history.decode(response, Reservation.class).reservationNo();
+        String path = "/api/reservations/" + no;
+        for (String action : List.of("check-in", "check-out")) {
+            mvc.perform(
+                            post(path + "/" + action)
+                                    .header("Authorization", auth)
+                                    .header("Idempotency-Key", action))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(get("/api/operations/cleaning").header("Authorization", auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].reservationNo").value(no));
+        mvc.perform(get(path + "/trace").header("Authorization", auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[3].afterData.status").value("CHECKED_IN"))
+                .andExpect(jsonPath("$[5].eventType").value("CLEANING_QUEUED"));
+    }
+
+    @Test
+    void databaseGuardsCapacityChargeAndTraceConsistency() {
+        Reservation r = book("guard", request("DLX-D", 301, 0, 1, 2));
+        Reservation other = book("extra", request("STD-D", 101, 0, 1, 1));
+        assertThatThrownBy(
+                        () ->
+                                sql.update(
+                                        "UPDATE hotel.reservation SET guest_count=4 WHERE"
+                                            + " sandbox_id=? AND reservation_no=?",
+                                        s,
+                                        r.reservationNo()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(
+                        () ->
+                                sql.update(
+                                        "UPDATE hotel.reservation SET extra_bed_applied=true WHERE"
+                                            + " sandbox_id=? AND reservation_no=?",
+                                        s,
+                                        r.reservationNo()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(
+                        () ->
+                                bookings.payment(
+                                        new Context(s, today.atTime(15, 0), USER, "another"),
+                                        r.reservationNo(),
+                                        "second",
+                                        "PAYMENT",
+                                        100))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        long seq = ops.trace(s, r.reservationNo()).getFirst().seq();
+        assertThatThrownBy(() -> ops.step(s, other.reservationNo(), seq))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void waitingGuestKeepsGuaranteeAndReadinessIsRecheckedAfterRepair() {
+        Reservation r = book("guest", request("STD-D", 101, 0, 2, 1));
+        bus.execute(
+                s,
+                SYSTEM,
+                "broken",
+                "FACILITY",
+                null,
+                101,
+                Room.class,
+                c -> clock.facility(c, 101, true));
+        assertThatThrownBy(() -> enter(r)).hasMessage("ROOM_NOT_READY");
+        advance(1200);
+        assertThat(bookings.get(s, r.reservationNo()).status()).isEqualTo(Status.CONFIRMED);
+        bus.execute(
+                s,
+                SYSTEM,
+                "restored",
+                "FACILITY",
+                null,
+                101,
+                Room.class,
+                c -> clock.facility(c, 101, false));
+        assertThat(bookings.get(s, r.reservationNo()).readyDelayed()).isFalse();
+        assertThat(enter(r).status()).isEqualTo(Status.CHECKED_IN);
+    }
+}

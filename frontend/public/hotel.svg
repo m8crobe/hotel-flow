@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 400" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#102f32"/><stop offset="1" stop-color="#316860"/>
+    </linearGradient>
+    <pattern id="windows" width="32" height="38" patternUnits="userSpaceOnUse" x="4" y="10">
+      <path d="M8 28V12a8 8 0 0 1 16 0v16Z" fill="#ffdb93"/>
+      <path d="M16 4v24M8 15h16" stroke="#28514c"/>
+    </pattern>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h360v400H0z"/>
+  <circle cx="265" cy="85" r="36" fill="#ffe4ad"/>
+  <path stroke="#f5d499" d="M52 93h14m-7-7v14m58-47h9m-4-5v10m174 92h12m-6-6v12M181 76h5m-2-3v6"/>
+  <path fill="#214c49" d="M0 252 65 148l61 83 75-57 59 66 68-58 32 42v176H0Z"/>
+  <g stroke="#e3bd80" stroke-width="2" fill="#113438">
+    <path d="M30 360V210h300v150M20 210h320M106 360V132h148v228M97 132h166M120 132v-16h120v16M145 116v-14h70v14M180 102V88"/>
+    <path fill="url(#windows)" stroke="none" d="M48 236h48v98H48zM264 236h48v98h-48zM120 148h120v123H120z"/>
+    <path d="M106 288h148m-148 8h148M150 360v-26a30 30 0 0 1 60 0v26M180 304v56M18 360h324M48 370h264"/>
+  </g>
+</svg>

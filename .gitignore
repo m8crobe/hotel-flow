@@ -1,0 +1,25 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*credentials*.json
+*service-account*.json
+application-local.*
+secrets/
+.npmrc
+# Generated files
+backend/target/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+*.log
+.idea/
+.vscode/
+*.iml
+.DS_Store
