@@ -53,6 +53,8 @@ class ApiErrors {
                     case "NO_EVENT" -> "다음 사건이 없습니다.";
                     case "INVALID_SPEED" -> "배속은 1, 10, 60, 360 중에서 선택해 주세요.";
                     case "INVALID_RANGE" -> "조회 시작일과 종료일을 366일 이내로 지정해 주세요.";
+                    case "STREAM_LIMIT" -> "동시 연결 한도에 도달했습니다. 다른 연결을 닫고 다시 시도해 주세요.";
+                    case "INVALID_CURSOR" -> "현재 샌드박스에서 받은 마지막 이벤트 ID를 확인해 주세요.";
                     case "INVALID_FILTER" -> "조회 조건이나 조회 건수 범위를 확인해 주세요.";
                     default -> "요청을 처리할 수 없습니다.";
                 };
@@ -65,12 +67,16 @@ class ApiErrors {
         HttpMessageNotReadableException.class
     })
     ResponseEntity<Map<String, String>> invalidInput() {
-        return ResponseEntity.badRequest().body(body("INVALID_INPUT"));
+        return ResponseEntity.badRequest()
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(body("INVALID_INPUT"));
     }
 
     @ExceptionHandler(Problem.class)
     ResponseEntity<Map<String, String>> rejected(Problem error) {
-        return ResponseEntity.status(error.status).body(body(error.getMessage()));
+        return ResponseEntity.status(error.status)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(body(error.getMessage()));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

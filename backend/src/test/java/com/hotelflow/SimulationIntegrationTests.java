@@ -21,8 +21,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.io.*;
 import java.net.URI;
 import java.net.http.*;
+import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -30,9 +32,16 @@ import java.util.concurrent.*;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-            "hotel.seed-groups=0", "hotel.simulation.tick-ms=100",
-                    "hotel.initial-time=2026-06-18T15:00:00",
-            "hotel.housekeepers=2", "hotel.simulation.auto=true", "hotel.simulation.guests=true"
+            "hotel.simulation.stream.per-ip=2",
+            "hotel.simulation.stream.poll=60ms",
+            "hotel.simulation.stream.heartbeat=200ms",
+            "hotel.simulation.stream.idle=2500ms",
+            "hotel.seed-groups=0",
+            "hotel.simulation.tick-ms=100",
+            "hotel.initial-time=2026-06-18T15:00:00",
+            "hotel.housekeepers=2",
+            "hotel.simulation.auto=true",
+            "hotel.simulation.guests=true"
         })
 @DirtiesContext
 class SimulationIntegrationTests {
@@ -70,7 +79,7 @@ class SimulationIntegrationTests {
 
     @AfterEach
     void stopClients() {
-        client.close();
+        client.shutdownNow();
         sql.update("UPDATE hotel.sandbox SET sim_state='PAUSED'");
     }
 
@@ -193,7 +202,7 @@ class SimulationIntegrationTests {
         assertThat(
                         sql.queryForObject(
                                 "SELECT count(*) FROM hotel.virtual_staff WHERE sandbox_id=? AND"
-                                    + " role='FRONT' AND status='BUSY'",
+                                        + " role='FRONT' AND status='BUSY'",
                                 Integer.class,
                                 s))
                 .isOne();
@@ -205,7 +214,7 @@ class SimulationIntegrationTests {
         assertThat(
                         sql.queryForList(
                                 "SELECT DISTINCT actor_type FROM hotel.domain_event_log WHERE"
-                                    + " sandbox_id=?",
+                                        + " sandbox_id=?",
                                 String.class,
                                 s))
                 .containsExactlyInAnyOrder("USER", "VIRTUAL_GUEST", "VIRTUAL_STAFF", "SYSTEM");
@@ -318,5 +327,159 @@ class SimulationIntegrationTests {
                 .isEqualTo(200);
         await().atMost(Duration.ofSeconds(5)).until(() -> boxes.get(s).virtualNow().isAfter(start));
         assertThat(boxes.get(s).virtualNow()).isBefore(start.plusMinutes(10));
+    }
+
+    HttpRequest.Builder stream(Session session) {
+        return request(session, "sandboxes/current/events/stream")
+                .GET()
+                .header("Accept", "text/event-stream");
+    }
+
+    BufferedReader open(HttpRequest.Builder stream) throws Exception {
+        var res = client.send(stream.build(), HttpResponse.BodyHandlers.ofInputStream());
+        assertThat(res.statusCode()).isEqualTo(200);
+        assertThat(res.headers().firstValue("Content-Type"))
+                .get()
+                .asString()
+                .startsWith("text/event-stream");
+        return new BufferedReader(new InputStreamReader(res.body(), StandardCharsets.UTF_8));
+    }
+
+    record Frame(String id, String name, JsonNode data) {}
+
+    Frame nextFrame(BufferedReader in) throws Exception {
+        String id = null, name = null;
+        for (String line; (line = in.readLine()) != null; ) {
+            if (line.startsWith("id:")) id = line.substring(3);
+            if (line.startsWith("event:")) name = line.substring(6);
+            if (line.startsWith("data:"))
+                return new Frame(id, name, json.readTree(line.substring(5)));
+        }
+        throw new EOFException("missing server event");
+    }
+
+    @Test
+    @Timeout(20)
+    void sseReplaysCommittedEventsWithoutGapsOrCrossSessionCursors() throws Exception {
+        var a = fixture(202L, 60);
+        var b = fixture(203L, 60);
+        var privateInput =
+                new Request(
+                        "STD-D", day, day.plusDays(1), 1, 101, null, "hidden-note", "hidden-name");
+        String cursor;
+        long seq;
+        try (var feed = open(stream(a))) {
+            Frame clock = nextFrame(feed);
+            assertThat(clock.name()).isEqualTo("clock");
+            assertThat(clock.data().path("actorType").asText()).isEqualTo("SYSTEM");
+            post(b, "operations/rooms/102/facility?broken=true", null);
+            var no = post(a, "walk-ins", privateInput).get("reservationNo").asText();
+            var first = nextFrame(feed);
+            assertThat(first.name()).isEqualTo("domain");
+            assertThat(first.data().get("actorType").asText()).isEqualTo("USER");
+            assertThat(first.data().toString()).doesNotContain("hidden-");
+            cursor = first.id();
+            seq = first.data().get("seq").asLong();
+            assertThat(cursor).endsWith("-" + seq);
+            post(a, "reservations/" + no + "/check-out", null);
+        }
+        post(a, "operations/rooms/101/facility?broken=true", null);
+        post(a, "simulation/advance", Map.of("minutes", 60));
+        var expected = ops.events(id(a), seq);
+        assertThat(expected)
+                .extracting(Trace::eventType)
+                .contains(
+                        "CHECK_OUT",
+                        "FACILITY_FAILURE",
+                        "CLEANING_QUEUED",
+                        "CLEANING_STARTED",
+                        "CLEANING_DONE");
+        try (var feed = open(stream(a).header("Last-Event-ID", cursor))) {
+            assertThat(nextFrame(feed).name()).isEqualTo("clock");
+            for (Trace trace : expected) {
+                var event = nextFrame(feed);
+                assertThat(event.name()).isEqualTo("domain");
+                assertThat(event.data().toString()).doesNotContain("hidden-");
+                assertThat(event.data().get("seq").asLong()).isEqualTo(trace.seq());
+                assertThat(event.data().get("actorType").asText())
+                        .isEqualTo(trace.actorType().name());
+                assertThat(event.data().get("eventType").asText()).isEqualTo(trace.eventType());
+            }
+            post(a, "simulation/reset", null);
+            assertThat(feed.lines().toList()).noneMatch(l -> l.startsWith("data:"));
+        }
+        var crossed =
+                client.send(
+                        stream(b).header("Last-Event-ID", cursor).build(),
+                        HttpResponse.BodyHandlers.ofString());
+        assertThat(crossed.statusCode()).isEqualTo(400);
+        assertThat(crossed.body()).contains("INVALID_CURSOR");
+    }
+
+    @Test
+    @Timeout(20)
+    void sseLimitsIpAcrossSessionsBeatsAndReleasesIdleSlots() throws Exception {
+        var a = fixture(202L, 60);
+        var b = fixture(203L, 60);
+        try (var feed = open(stream(a));
+                var other = open(stream(b))) {
+            assertThat(nextFrame(feed).name()).isEqualTo("clock");
+            assertThat(nextFrame(other).name()).isEqualTo("clock");
+            var blocked =
+                    client.send(
+                            stream(a).header("X-Forwarded-For", "192.0.2.15").build(),
+                            HttpResponse.BodyHandlers.ofString());
+            assertThat(blocked.statusCode()).isEqualTo(429);
+            assertThat(blocked.body()).contains("STREAM_LIMIT");
+            assertThat(feed.lines().toList()).contains(":heartbeat");
+            assertThat(other.lines().toList()).contains(":heartbeat");
+        }
+        try (var reopened = open(stream(a))) {
+            assertThat(nextFrame(reopened).name()).isEqualTo("clock");
+            post(a, "simulation/play", null);
+            var first = nextFrame(reopened);
+            if (first.name().equals("domain")) first = nextFrame(reopened);
+            assertThat(first.data().get("simState").asText()).isEqualTo("RUNNING");
+            Frame next;
+            do {
+                next = nextFrame(reopened);
+            } while (!next.name().equals("clock"));
+            assertThat(LocalDateTime.parse(next.data().get("virtualNow").asText()))
+                    .isAfter(a.sandbox().virtualNow());
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void ssePagesTheCompleteBottleneckTimelineIncludingFourActors() throws Exception {
+        var session = fixture(1234, 60);
+        post(session, "simulation/presets/cleaning-bottleneck", null);
+        post(session, "simulation/advance", Map.of("minutes", 3000));
+        String s = id(session);
+        long count =
+                sql.queryForObject(
+                        "SELECT next_event FROM hotel.sandbox WHERE sandbox_id=?", Long.class, s);
+        assertThat(count).isGreaterThan(200);
+        var actors = new HashSet<String>();
+        var events = new HashSet<String>();
+        try (var feed = open(stream(session))) {
+            assertThat(nextFrame(feed).name()).isEqualTo("clock");
+            for (long seq = 1; seq <= count; seq++) {
+                Frame next = nextFrame(feed);
+                assertThat(next.data().get("seq").asLong()).isEqualTo(seq);
+                actors.add(next.data().get("actorType").asText());
+                events.add(next.data().get("eventType").asText());
+            }
+        }
+        assertThat(actors)
+                .containsExactlyInAnyOrder("USER", "VIRTUAL_GUEST", "VIRTUAL_STAFF", "SYSTEM");
+        assertThat(events)
+                .contains(
+                        "READY_DELAYED",
+                        "CLEANING_DELAYED",
+                        "OVERDUE",
+                        "ROOM_READY",
+                        "CHECK_IN",
+                        "ARRIVED");
     }
 }

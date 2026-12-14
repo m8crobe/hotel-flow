@@ -60,6 +60,13 @@ hotel:
     auto: true
     guests: true
     tick-ms: 1000
+    stream:
+      per-ip: 4
+      total: 100
+      poll: 500ms
+      heartbeat: 10s
+      idle: 120s
+      lifetime: 30m
   initial-time: ${HOTEL_INITIAL_TIME:2026-06-18T15:00:00}
   seed-groups: ${HOTEL_SEED_GROUPS:1}
   housekeepers: ${HOTEL_HOUSEKEEPERS:2}

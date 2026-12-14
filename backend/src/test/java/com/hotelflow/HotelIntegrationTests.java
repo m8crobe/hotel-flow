@@ -1177,7 +1177,16 @@ class HotelIntegrationTests {
                 .andExpect(jsonPath("$.paths['/api/reservations'].post.responses['409']").exists())
                 .andExpect(jsonPath("$.paths['/api/rooms/availability'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/operations/summary'].get").exists())
-                .andExpect(jsonPath("$.paths['/api/operations/daily'].get").exists());
+                .andExpect(jsonPath("$.paths['/api/operations/daily'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/simulation/next-event'].post").exists())
+                .andExpect(
+                        jsonPath(
+                                        "$.paths['/api/sandboxes/current/events/stream'].get.responses['200'].content['text/event-stream']")
+                                .exists())
+                .andExpect(
+                        jsonPath(
+                                        "$.paths['/api/sandboxes/current/events/stream'].get.responses['429']")
+                                .exists());
     }
 
     @Test

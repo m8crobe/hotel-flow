@@ -96,7 +96,9 @@ class ApiSecurity {
                                         }))
                 .authorizeHttpRequests(
                         auth ->
-                                auth.requestMatchers(
+                                auth.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC)
+                                        .permitAll()
+                                        .requestMatchers(
                                                 HttpMethod.GET,
                                                 "/api/health",
                                                 "/v3/api-docs/**",
@@ -108,6 +110,7 @@ class ApiSecurity {
                                         .requestMatchers(
                                                 "/api/sandboxes/current",
                                                 "/api/sandboxes/current/reset",
+                                                "/api/sandboxes/current/events/stream",
                                                 "/api/reservations",
                                                 "/api/reservations/**",
                                                 "/api/walk-ins",

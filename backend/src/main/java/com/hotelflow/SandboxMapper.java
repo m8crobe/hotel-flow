@@ -50,6 +50,19 @@ interface SandboxMapper {
             affectData = true)
     String touch(String hash, long ttl);
 
+    @Update(
+            """
+            WITH active AS MATERIALIZED (
+              SELECT sandbox_id FROM hotel.sandbox WHERE sandbox_id=#{s} FOR UPDATE
+            ), beat AS MATERIALIZED (
+              SELECT sandbox_id,clock_timestamp() AS at_time FROM active
+            )
+            UPDATE hotel.sandbox s SET last_active_at=b.at_time,expires_at=b.at_time+#{ttl}*interval '1 second',
+              tick_at=coalesce(s.tick_at,b.at_time)
+            FROM beat b WHERE s.sandbox_id=b.sandbox_id AND s.expires_at>b.at_time
+            """)
+    int keepAlive(String s, long ttl);
+
     @Select(
             "SELECT "
                     + COLUMNS

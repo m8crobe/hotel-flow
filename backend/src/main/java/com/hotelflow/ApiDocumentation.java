@@ -38,6 +38,7 @@ class ApiDocumentation {
         if (op.getSecurity() == null || op.getSecurity().isEmpty()) return;
         add(responses, "401", "샌드박스 토큰 무효 또는 만료", "SANDBOX_INVALID_OR_EXPIRED");
         add(responses, "403", "샌드박스 토큰 누락", "SANDBOX_TOKEN_REQUIRED");
+        if (path.endsWith("/events/stream")) add(responses, "429", "동시 SSE 연결 초과", "STREAM_LIMIT");
         if (path.contains("{")
                 || path.equals("/api/reservations")
                 || path.equals("/api/walk-ins")) {
