@@ -1,5 +1,6 @@
 package com.hotelflow;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -102,7 +103,10 @@ public final class Hotel {
                             example = "STANDARD")
                     String policy,
             @Schema(description = "선택 입력. 실제 개인정보 입력 금지", maxLength = 500) String specialRequest,
-            @Schema(description = "선택 입력. 가상 고객명만 사용", maxLength = 40) String guestName) {
+            // Omit absent names to retain the request fingerprint of pre-upgrade clients.
+            @JsonInclude(JsonInclude.Include.NON_NULL)
+                    @Schema(description = "선택 입력. 가상 고객명만 사용", maxLength = 40)
+                    String guestName) {
         public Request {
             if (guestName != null) guestName = guestName.isBlank() ? null : guestName.strip();
         }

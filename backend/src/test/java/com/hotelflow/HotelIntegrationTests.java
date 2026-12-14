@@ -1203,4 +1203,30 @@ class HotelIntegrationTests {
         assertThat(sessions.authenticate(newest.token())).isEqualTo(newest.sandbox().sandboxId());
         assertThat(sessions.authenticate(session.token())).isNull();
     }
+
+    @Test
+    void legacyReservationFingerprintCanStillBeReplayed() {
+        var input = request("STD-D", 101, 0, 1, 1);
+        var r = book("existing", input);
+        record Legacy(
+                String product,
+                LocalDate arrival,
+                LocalDate departure,
+                int guestCount,
+                Integer roomNo,
+                String policy,
+                String specialRequest) {}
+        var legacy = new Legacy("STD-D", today, today.plusDays(1), 1, 101, "STANDARD", null);
+        String fingerprint =
+                History.hash(history.encode(Arrays.asList(USER, "BOOK", null, legacy)));
+        sql.update(
+                """
+                UPDATE hotel.command_receipt SET fingerprint=?,response=response-'roomProvisional'
+                WHERE sandbox_id=? AND request_key='existing'
+                """,
+                fingerprint,
+                s);
+        assertThat(book("existing", input)).isEqualTo(r);
+        assertThat(bookings.ledger(s)).hasSize(1);
+    }
 }
