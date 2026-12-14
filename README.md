@@ -38,7 +38,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V3을 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
+2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V4를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
 
 ```bash
 cd backend
@@ -81,6 +81,12 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 5. `POST /api/simulation/advance`에 키 `tick-1`과 `{"minutes":60}`을 보낸다. 해당 작업이 대기열에서 사라지고 이력에 가상 직원의 청소 시작과 완료가 남는다. 시간 전진은 해당 샌드박스의 다른 예약에도 적용된다.
 
 기본 상품·수수료는 [업무 규칙](docs/BUSINESS_RULES.md), 초기 시드 규모·TTL 설정은 [실행 설정](docs/DEPLOYMENT.md)을 참고한다.
+
+## 세션 복원과 초기화
+
+- 생성 응답의 `token`을 `X-Sandbox-Token` 헤더로 전송한다. 같은 토큰으로 `GET /api/sandboxes/current`를 호출하면 호텔명과 가상 시각을 복원한다. 마지막 인증 활동을 기준으로 실제 14일간 유지된다. 기본 상한 100개를 넘으면 가장 오래 사용하지 않은 체험부터 정리되어 더 일찍 종료될 수 있다.
+- 토큰이 누락되면 403, 만료·삭제·무효 토큰은 401이다. 401이면 기존 토큰을 버리고 새 샌드박스를 발급받는다.
+- `POST /api/sandboxes/current/reset`은 현재 샌드박스의 이력을 삭제하고 새 토큰과 초기 상태를 반환한다. 성공 후 Swagger의 Authorize에도 새 값을 입력한다.
 
 ## 문서 찾기
 

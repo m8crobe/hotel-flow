@@ -25,7 +25,12 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.*;
 
-@SpringBootTest(properties = {"hotel.seed-groups=0", "hotel.initial-time=2026-06-18T15:00:00"})
+@SpringBootTest(
+        properties = {
+            "hotel.sandbox.max-active=3",
+            "hotel.seed-groups=0",
+            "hotel.initial-time=2026-06-18T15:00:00"
+        })
 @AutoConfigureMockMvc
 @Testcontainers
 class HotelIntegrationTests {
@@ -418,7 +423,7 @@ class HotelIntegrationTests {
                 "UPDATE hotel.sandbox SET expires_at=now()-interval '1 second' WHERE sandbox_id=?",
                 s);
         mvc.perform(get("/api/sandboxes/current").header("Authorization", b))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
         sessions.purge();
         assertThat(bookings.all(s)).isEmpty();
         assertThat(ops.events(s, 0)).isEmpty();
@@ -491,7 +496,12 @@ class HotelIntegrationTests {
     void sameSeedBuildsConsistentInitialHistory() {
         SeedDataGenerator generator = new SeedDataGenerator(service, bookings, clock, boxes, 2);
         SandboxService seeded =
-                new SandboxService(boxes, generator, 1440, 2, "2026-06-18T15:00:00");
+                new SandboxService(
+                        boxes,
+                        generator,
+                        new SandboxPolicy(Duration.ofDays(14), 100),
+                        2,
+                        "2026-06-18T15:00:00");
         org.springframework.transaction.support.TransactionTemplate tx =
                 new org.springframework.transaction.support.TransactionTemplate(
                         Objects.requireNonNull(transactionManager));
@@ -645,7 +655,7 @@ class HotelIntegrationTests {
                         () ->
                                 sql.update(
                                         "UPDATE hotel.reservation SET guest_count=4 WHERE"
-                                            + " sandbox_id=? AND reservation_no=?",
+                                                + " sandbox_id=? AND reservation_no=?",
                                         s,
                                         r.reservationNo()))
                 .isInstanceOf(DataIntegrityViolationException.class);
@@ -653,7 +663,7 @@ class HotelIntegrationTests {
                         () ->
                                 sql.update(
                                         "UPDATE hotel.reservation SET extra_bed_applied=true WHERE"
-                                            + " sandbox_id=? AND reservation_no=?",
+                                                + " sandbox_id=? AND reservation_no=?",
                                         s,
                                         r.reservationNo()))
                 .isInstanceOf(DataIntegrityViolationException.class);
@@ -697,5 +707,171 @@ class HotelIntegrationTests {
                 c -> clock.facility(c, 101, false));
         assertThat(bookings.get(s, r.reservationNo()).readyDelayed()).isFalse();
         assertThat(enter(r).status()).isEqualTo(Status.CHECKED_IN);
+    }
+
+    @Test
+    void headerRestoresAndSlidesExactlyFourteenRealDays() throws Exception {
+        String token = session.token();
+        sql.update(
+                """
+                                UPDATE hotel.sandbox
+                                SET last_active_at = now() - interval '335 hours',
+                                    expires_at = now() + interval '1 hour'
+                                WHERE sandbox_id = ?
+                """,
+                s);
+        mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sandboxId").value(s))
+                .andExpect(jsonPath("$.token").doesNotExist());
+        assertThat(
+                        sql.queryForObject(
+                                """
+                                                                SELECT expires_at - last_active_at = interval '336 hours'
+                                                                    AND last_active_at >= now() - interval '1 minute'
+                                                                FROM hotel.sandbox WHERE sandbox_id = ?
+                                """,
+                                Boolean.class,
+                                s))
+                .isTrue();
+        advance(60 * 24 * 15);
+        mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sandboxId").value(s));
+    }
+
+    @Test
+    void invalidAndExpiredTokensDoNotReviveExpiredData() throws Exception {
+        sql.update(
+                """
+                                UPDATE hotel.sandbox SET last_active_at = now() - interval '336 hours',
+                                    expires_at = now() WHERE sandbox_id = ?
+                """,
+                s);
+        for (String token : List.of("not-an-issued-token", session.token())) {
+            mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", token))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("SANDBOX_INVALID_OR_EXPIRED"))
+                    .andExpect(jsonPath("$.message").isNotEmpty());
+        }
+        assertThat(
+                        sql.queryForObject(
+                                "SELECT expires_at <= now() FROM hotel.sandbox WHERE sandbox_id ="
+                                    + " ?",
+                                Boolean.class,
+                                s))
+                .isTrue();
+        sessions.purge();
+        assertThat(boxes.get(s)).isNull();
+    }
+
+    @Test
+    void resetRevokesOldTokenCascadesAndKeepsOtherSession() throws Exception {
+        Session other = sessions.create(new CreateSandbox("다른 호텔", 2L));
+        book("before-reset", request("STD-D", 101, 0, 1, 1));
+        var result =
+                mvc.perform(
+                                post("/api/sandboxes/current/reset")
+                                        .header("X-Sandbox-Token", session.token()))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        Session fresh =
+                history.decode(
+                        result.getResponse()
+                                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8),
+                        Session.class);
+        assertThat(fresh.sandbox().sandboxId()).isNotEqualTo(s);
+        assertThat(fresh.token()).isNotEqualTo(session.token());
+        assertThat(boxes.get(s)).isNull();
+        assertThat(bookings.all(s)).isEmpty();
+        assertThat(bookings.ledger(s)).isEmpty();
+        assertThat(ops.events(s, 0)).isEmpty();
+        assertThat(rooms.calendar(s)).isEmpty();
+        mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isUnauthorized());
+        for (Session valid : List.of(fresh, other)) {
+            mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", valid.token()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.sandboxId").value(valid.sandbox().sandboxId()));
+        }
+    }
+
+    @Test
+    void leastRecentlyActiveIsEvictedAfterRestoreAndExpiredGoesFirst() throws Exception {
+        var second = sessions.create(new CreateSandbox(null, 2L));
+        var third = sessions.create(new CreateSandbox(null, 3L));
+        sql.update(
+                "UPDATE hotel.sandbox SET last_active_at=now()-interval '2 days' WHERE"
+                    + " sandbox_id=?",
+                s);
+        sql.update(
+                "UPDATE hotel.sandbox SET last_active_at=now()-interval '1 day' WHERE sandbox_id=?",
+                second.sandbox().sandboxId());
+        mvc.perform(get("/api/sandboxes/current").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk());
+        var fourth = sessions.create(new CreateSandbox(null, 4L));
+        assertThat(boxes.count()).isEqualTo(3);
+        assertThat(boxes.get(second.sandbox().sandboxId())).isNull();
+        mvc.perform(
+                        get("/api/sandboxes/current")
+                                .header("X-Sandbox-Token", second.token())
+                                .header("Authorization", "Bearer " + session.token()))
+                .andExpect(status().isUnauthorized());
+        sql.update(
+                "UPDATE hotel.sandbox SET expires_at=now() WHERE sandbox_id=?",
+                fourth.sandbox().sandboxId());
+        sessions.create(new CreateSandbox(null, 5L));
+        assertThat(boxes.count()).isEqualTo(3);
+        assertThat(boxes.get(s)).isNotNull();
+        assertThat(boxes.get(third.sandbox().sandboxId())).isNotNull();
+    }
+
+    @Test
+    void concurrentAdmissionsCannotExceedTheConfiguredLimit() throws Exception {
+        var start = new CyclicBarrier(8);
+        try (var pool = Executors.newFixedThreadPool(8)) {
+            List<Future<Session>> results = new ArrayList<>();
+            for (int i = 0; i < 8; i++)
+                results.add(
+                        pool.submit(
+                                () -> {
+                                    start.await(5, TimeUnit.SECONDS);
+                                    return sessions.create(new CreateSandbox(null, null));
+                                }));
+            Set<String> tokens = new HashSet<>();
+            for (var future : results) tokens.add(future.get(10, TimeUnit.SECONDS).token());
+            assertThat(tokens).hasSize(8);
+            assertThat(boxes.count()).isEqualTo(3);
+            assertThat(tokens.stream().map(sessions::authenticate).filter(Objects::nonNull))
+                    .hasSize(3);
+        }
+    }
+
+    @Test
+    void failedSeedRollsBackResetAndSuccessfulResetStartsWithFreshSeed() {
+        var tx =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        var policy = new SandboxPolicy(Duration.ofDays(14), 3);
+        var failing = org.mockito.Mockito.mock(SeedDataGenerator.class);
+        org.mockito.Mockito.doThrow(new IllegalStateException("seed failed"))
+                .when(failing)
+                .generate(org.mockito.Mockito.any());
+        var broken = new SandboxService(boxes, failing, policy, 2, "2026-06-18T15:00:00");
+        book("before", request("STD-D", 101, 0, 1, 1));
+        assertThatThrownBy(() -> tx.execute(t -> broken.reset(s))).hasMessage("seed failed");
+        assertThat(sessions.authenticate(session.token())).isEqualTo(s);
+        assertThat(bookings.all(s)).hasSize(1);
+        var seeded =
+                new SandboxService(
+                        boxes,
+                        new SeedDataGenerator(service, bookings, clock, boxes, 1),
+                        policy,
+                        2,
+                        "2026-06-18T15:00:00");
+        var fresh = Objects.requireNonNull(tx.execute(t -> seeded.reset(s)));
+        assertThat(bookings.all(fresh.sandbox().sandboxId()))
+                .hasSize(7)
+                .allMatch(r -> r.actorType() == VIRTUAL_GUEST);
+        assertThat(sessions.authenticate(session.token())).isNull();
     }
 }

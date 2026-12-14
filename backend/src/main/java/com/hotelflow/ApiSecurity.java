@@ -1,6 +1,9 @@
 package com.hotelflow;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.annotations.enums.SecuritySchemeIn;
 import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
 import io.swagger.v3.oas.annotations.info.Info;
 import io.swagger.v3.oas.annotations.security.SecurityScheme;
@@ -22,20 +25,26 @@ import java.io.IOException;
 import java.util.List;
 
 @Configuration
-@SecurityScheme(name = "sandbox", type = SecuritySchemeType.HTTP, scheme = "bearer")
+@SecurityScheme(
+        name = "sandbox",
+        type = SecuritySchemeType.APIKEY,
+        in = SecuritySchemeIn.HEADER,
+        paramName = "X-Sandbox-Token")
 @OpenAPIDefinition(
         info =
                 @Info(
                         title = "HotelFlow AX",
                         version = "1",
                         description =
-                                "POST /api/sandboxes 실행 후 응답 token만 Authorize에 입력하세요. "
-                                        + "변경 요청마다 고유한 Idempotency-Key를 사용하고 재시도할 때만 같은 키를 사용하세요. "
-                                        + "기본 시각은 서울 2026-06-18 15:00입니다."))
+                                "POST /api/sandboxes 실행 후 응답 token을 Authorize에 입력하세요."
+                                    + " X-Sandbox-Token 헤더로 전송되며 마지막 활동 후 14일간 유지됩니다. 변경 요청마다 고유한"
+                                    + " Idempotency-Key를 사용하고 재시도할 때만 같은 키를 사용하세요. 기본 시각은 서울"
+                                    + " 2026-06-18 15:00입니다."))
 class ApiSecurity {
     @Bean
-    SecurityFilterChain security(HttpSecurity http, SandboxService sessions) throws Exception {
-        // Only explicit bearer headers authenticate these endpoints. Cookies are never accepted.
+    SecurityFilterChain security(HttpSecurity http, SandboxService sessions, ObjectMapper json)
+            throws Exception {
+        // Support old Bearer clients, but never fall back when an explicit token is invalid.
         return http.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
                 .addFilterBefore(
@@ -46,19 +55,45 @@ class ApiSecurity {
                                     HttpServletResponse res,
                                     FilterChain chain)
                                     throws ServletException, IOException {
+                                String token = req.getHeader("X-Sandbox-Token");
                                 String header = req.getHeader("Authorization");
-                                if (header != null && header.startsWith("Bearer ")) {
-                                    String s = sessions.authenticate(header.substring(7));
-                                    if (s != null)
+                                if (token == null
+                                        && header != null
+                                        && header.startsWith("Bearer ")) {
+                                    token = header.substring(7);
+                                }
+                                if (token != null
+                                        && req.getRequestURI().startsWith("/api/")
+                                        && !req.getRequestURI().equals("/api/sandboxes")) {
+                                    String s = sessions.authenticate(token);
+                                    if (s != null) {
                                         SecurityContextHolder.getContext()
                                                 .setAuthentication(
                                                         new UsernamePasswordAuthenticationToken(
                                                                 s, null, List.of()));
+                                    }
                                 }
                                 chain.doFilter(req, res);
                             }
                         },
                         UsernamePasswordAuthenticationFilter.class)
+                .exceptionHandling(
+                        errors ->
+                                errors.authenticationEntryPoint(
+                                        (req, res, ex) -> {
+                                            boolean missing =
+                                                    req.getHeader("X-Sandbox-Token") == null
+                                                            && req.getHeader("Authorization")
+                                                                    == null;
+                                            res.setStatus(missing ? 403 : 401);
+                                            res.setContentType("application/json;charset=UTF-8");
+                                            json.writeValue(
+                                                    res.getOutputStream(),
+                                                    ApiErrors.body(
+                                                            missing
+                                                                    ? "SANDBOX_TOKEN_REQUIRED"
+                                                                    : "SANDBOX_INVALID_OR_EXPIRED"));
+                                        }))
                 .authorizeHttpRequests(
                         auth ->
                                 auth.requestMatchers(
@@ -72,6 +107,7 @@ class ApiSecurity {
                                         .permitAll()
                                         .requestMatchers(
                                                 "/api/sandboxes/current",
+                                                "/api/sandboxes/current/reset",
                                                 "/api/reservations",
                                                 "/api/reservations/**",
                                                 "/api/walk-ins",

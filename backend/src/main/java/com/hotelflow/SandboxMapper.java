@@ -12,15 +12,15 @@ interface SandboxMapper {
 
     @Insert(
             """
-            INSERT INTO hotel.sandbox(sandbox_id,token_hash,hotel_name,virtual_now,seed,expires_at)
+            INSERT INTO hotel.sandbox(sandbox_id,token_hash,hotel_name,virtual_now,seed,last_active_at,expires_at)
             VALUES(#{box.sandboxId},#{hash},#{box.hotelName},#{box.virtualNow},#{box.seed},
-                   clock_timestamp()+#{ttl}*interval '1 minute')
+                   statement_timestamp(),statement_timestamp()+#{ttl}*interval '1 second')
             """)
     void create(Sandbox box, String hash, long ttl);
 
     @Insert(
             "INSERT INTO hotel.room_runtime_state(sandbox_id,room_no) SELECT #{s},room_no FROM"
-                + " hotel.room")
+                    + " hotel.room")
     void rooms(String s);
 
     @Insert(
@@ -33,8 +33,14 @@ interface SandboxMapper {
     @Select(
             value =
                     """
-                    UPDATE hotel.sandbox SET last_active_at=clock_timestamp(), expires_at=clock_timestamp()+#{ttl}*interval '1 minute'
-                    WHERE token_hash=#{hash} AND expires_at>clock_timestamp() RETURNING sandbox_id
+                    WITH locked AS (
+                        SELECT sandbox_id FROM hotel.sandbox WHERE token_hash=#{hash} FOR UPDATE
+                    ), activity AS MATERIALIZED (
+                        SELECT sandbox_id, clock_timestamp() AS at_time FROM locked
+                    )
+                    UPDATE hotel.sandbox s SET last_active_at=a.at_time, expires_at=a.at_time+#{ttl}*interval '1 second'
+                    FROM activity a WHERE s.sandbox_id=a.sandbox_id AND s.expires_at>a.at_time
+                    RETURNING s.sandbox_id
                     """,
             affectData = true)
     String touch(String hash, long ttl);
@@ -61,16 +67,36 @@ interface SandboxMapper {
     @Select(
             value =
                     "UPDATE hotel.sandbox SET next_reservation=next_reservation+1 WHERE"
-                        + " sandbox_id=#{s} RETURNING next_reservation",
+                            + " sandbox_id=#{s} RETURNING next_reservation",
             affectData = true)
     long nextNo(String s);
 
+    // Serialize admissions and cleanup across server instances. Separate statements give
+    // READ COMMITTED a fresh snapshot after the previous admission commits.
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(724319, 1)")
+    int lockAdmissions();
+
+    @Delete("DELETE FROM hotel.sandbox WHERE expires_at <= statement_timestamp()")
+    int purgeExpired();
+
+    @Delete(
+            "DELETE FROM hotel.sandbox WHERE sandbox_id=#{s} AND expires_at >"
+                + " statement_timestamp()")
+    int removeCurrent(String s);
+
+    @Select("SELECT count(*) FROM hotel.sandbox")
+    int count();
+
+    // Only lock the bounded population when over capacity. Re-sort after acquiring locks
+    // so a concurrent refresh cannot cause a recently used session to be evicted.
     @Delete(
             """
-            DELETE FROM hotel.sandbox WHERE sandbox_id IN (
-              SELECT sandbox_id FROM hotel.sandbox WHERE expires_at<=clock_timestamp()
-              ORDER BY expires_at LIMIT 50 FOR UPDATE SKIP LOCKED
-            ) AND expires_at<=clock_timestamp()
+            WITH locked AS MATERIALIZED (
+                SELECT sandbox_id,last_active_at FROM hotel.sandbox ORDER BY sandbox_id FOR UPDATE
+            ), victims AS (
+                SELECT sandbox_id FROM locked ORDER BY last_active_at DESC,sandbox_id DESC OFFSET #{keep}
+            )
+            DELETE FROM hotel.sandbox s USING victims v WHERE s.sandbox_id=v.sandbox_id
             """)
-    int purge();
+    int trimTo(int keep);
 }

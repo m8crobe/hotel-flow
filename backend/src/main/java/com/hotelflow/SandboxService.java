@@ -17,27 +17,43 @@ class SandboxService {
     private final SecureRandom random = new SecureRandom();
     private final SandboxMapper boxes;
     private final SeedDataGenerator generator;
-    private final long ttl;
+    private final SandboxPolicy policy;
     private final int workers;
     private final LocalDateTime initial;
 
     SandboxService(
             SandboxMapper boxes,
             SeedDataGenerator generator,
-            @Value("${hotel.ttl-minutes}") long ttl,
+            SandboxPolicy policy,
             @Value("${hotel.housekeepers}") int workers,
             @Value("${hotel.initial-time}") String initial) {
         this.boxes = boxes;
         this.generator = generator;
-        this.ttl = ttl;
+        this.policy = policy;
         this.workers = workers;
         this.initial = LocalDateTime.parse(initial);
-        if (workers < 1 || ttl < 1)
-            throw new IllegalArgumentException("Staff count and TTL must be positive");
+        if (workers < 1) throw new IllegalArgumentException("Staff count must be positive");
     }
 
     @Transactional
     public Session create(CreateSandbox input) {
+        boxes.lockAdmissions();
+        return initialize(input);
+    }
+
+    @Transactional
+    public Session reset(String s) {
+        boxes.lockAdmissions();
+        if (boxes.removeCurrent(s) != 1) throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
+        return initialize(new CreateSandbox(null, null));
+    }
+
+    private void prune(int keep) {
+        boxes.purgeExpired();
+        if (boxes.count() > keep) boxes.trimTo(keep);
+    }
+
+    private Session initialize(CreateSandbox input) {
         String id = UUID.randomUUID().toString();
         String token =
                 Base64.getUrlEncoder().withoutPadding().encodeToString(random.generateSeed(32));
@@ -47,7 +63,8 @@ class SandboxService {
                         input.hotelName() == null ? "호텔 플로우 서울" : validated(input.hotelName()),
                         initial,
                         input.seed() == null ? random.nextLong() : input.seed());
-        boxes.create(box, History.hash(token), ttl);
+        prune(policy.limitBeforeAdmission());
+        boxes.create(box, History.hash(token), policy.ttlSeconds());
         boxes.rooms(id);
         boxes.staff(id, workers);
         generator.generate(box);
@@ -55,7 +72,7 @@ class SandboxService {
     }
 
     String authenticate(String token) {
-        return boxes.touch(History.hash(token), ttl);
+        return boxes.touch(History.hash(token), policy.ttlSeconds());
     }
 
     @Transactional
@@ -73,7 +90,9 @@ class SandboxService {
     }
 
     @Scheduled(fixedDelayString = "${hotel.cleanup-ms}")
+    @Transactional
     public void purge() {
-        boxes.purge();
+        boxes.lockAdmissions();
+        prune(policy.maxActive());
     }
 }

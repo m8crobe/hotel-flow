@@ -4,10 +4,10 @@
 
 ## 현재 상태
 
-- Flyway V1~V3, MyBatis, 공유 상품 7종·객실 25실, 샌드박스 세션과 TTL, 결정적 초기 이력, 사전 예약·Walk-in·입퇴실·노쇼·지연·객실 변경·청소·시설·모의 원장·통계·추적을 구현했다. 기존 Phase 2~3 계획 중 도메인·조회·시드 부분을 이번 범위로 앞당겼다.
-- [README](../README.md)의 Swagger UI 순서를 따른다. `POST /api/sandboxes`의 token을 Bearer로 전달한다. 모든 업무 명령은 사용자·가상 고객에 동일한 검증을 적용한다. 호실 배정은 예약 확정 시 내부에서 확보한다.
+- Flyway V1~V4, MyBatis, 공유 상품 7종·객실 25실, 샌드박스 세션과 TTL, 결정적 초기 이력, 사전 예약·Walk-in·입퇴실·노쇼·지연·객실 변경·청소·시설·모의 원장·통계·추적을 구현했다. 기존 Phase 2~3 계획 중 도메인·조회·시드 부분을 이번 범위로 앞당겼다.
+- [README](../README.md)의 Swagger UI 순서를 따른다. `POST /api/sandboxes`의 token을 `X-Sandbox-Token`으로 전달한다. 마지막 활동 기준 14일, 기본 상한 100개이며 초기화 시 새 토큰으로 교체한다. 모든 업무 명령은 사용자·가상 고객에 동일한 검증을 적용한다. 호실 배정은 예약 확정 시 내부에서 확보한다.
 - 가상 시간은 기본 2026-06-18 15:00 서울 시각이다. `POST /api/simulation/advance`로 전진할 때 노쇼·무단 지연·청소 사건을 처리한다. 인증 만료는 실제 서버 시각 기준이다. 시드와 초기 설정은 [배포 가이드](DEPLOYMENT.md)에 있다.
-- JUnit 29건 및 두 빌드 통과. [검수 결과](TEST_REPORT.md)와 [기술 선택](DEVELOPMENT_LOG.md)을 참고한다. 테스트 시 Docker 소켓, PostgreSQL 이미지, Testcontainers 정리용 이미지가 필요하다.
+- JUnit 37건 및 두 빌드 통과. [검수 결과](TEST_REPORT.md)와 [기술 선택](DEVELOPMENT_LOG.md)을 참고한다. 테스트 시 Docker 소켓, PostgreSQL 이미지, Testcontainers 정리용 이미지가 필요하다.
 - React는 기존 연결 확인 화면이다. 고객·운영 탭, 연속 자동 운영과 SSE, 외부 AI·관리자 API 및 외부 배포는 아직 없다.
 
 ## Phase 체크리스트

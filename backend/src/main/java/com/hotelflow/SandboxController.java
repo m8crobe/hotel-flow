@@ -33,6 +33,15 @@ class SandboxController {
         return Problem.found(boxes.get(principal.getName()));
     }
 
+    @PostMapping("/current/reset")
+    @SecurityRequirement(name = "sandbox")
+    @Operation(
+            summary = "현재 체험 초기화",
+            description = "기존 토큰과 데이터를 폐기하고 기본 호텔명, 새 시드와 토큰을 발급합니다. Authorize에 새 토큰을 입력하세요.")
+    Session reset(Principal principal) {
+        return service.reset(principal.getName());
+    }
+
     @PatchMapping("/current")
     @SecurityRequirement(name = "sandbox")
     @Operation(summary = "가상 호텔명 변경")

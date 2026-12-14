@@ -15,8 +15,9 @@
 | HOTEL_INITIAL_TIME | 2026-06-18T15:00:00 | 새 샌드박스의 서울 가상 시각. Swagger 기본 예시는 이 날짜를 사용한다 |
 | HOTEL_SEED_GROUPS | 1 | 0~3. 그룹당 예약 이력 7건. 0이면 운영 이력과 초기 판매 중지 없음 |
 | HOTEL_HOUSEKEEPERS | 2 | 청소 직원 수(1 이상). 프런트 1명 별도 |
-| HOTEL_TTL_MINUTES | 1440 | 실제 서버 시간 기준 비활성 만료 분 |
-| HOTEL_CLEANUP_MS | 600000 | 만료 정리 주기(ms). 실행당 최대 50개 삭제 |
+| hotel.sandbox.ttl | 14d | application.yml의 슬라이딩 만료 기간. 기존 HOTEL_TTL_MINUTES 설정은 더 이상 사용하지 않는다 |
+| HOTEL_MAX_ACTIVE_SANDBOXES | 100 | hotel.sandbox.max-active. 1 이상이며 모든 인스턴스에서 같은 값을 사용한다 |
+| HOTEL_CLEANUP_MS | 600000 | 만료 및 상한 초과 정리 주기(ms). 발급·초기화 때도 정리 |
 | GEMINI_PAID_API_KEY, GEMINI_PAID_MODEL | 비어 있음 | Phase 4 유료 프로젝트 전용 키와 허용 모델 코드 |
 | GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS, GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS | 비어 있음 | 유료 모델의 입력·출력 100만 토큰당 보수적 USD 단가. 둘 다 양수여야 한다 |
 | GEMINI_FREE_API_KEY, GEMINI_FREE_MODEL | 비어 있음 | Phase 4 무료 프로젝트 전용 키와 허용 모델 코드 |
