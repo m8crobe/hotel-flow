@@ -22,6 +22,8 @@ class ReservationController {
     private final OperationsMapper ops;
     private final BookingService service;
     private final Pricing pricing;
+    private final InventoryMapper inventory;
+    private final GuestEvents customer;
     private final CommandBus bus;
 
     ReservationController(
@@ -30,7 +32,11 @@ class ReservationController {
             OperationsMapper ops,
             BookingService service,
             Pricing pricing,
-            CommandBus bus) {
+            CommandBus bus,
+            InventoryMapper inventory,
+            GuestEvents customer) {
+        this.inventory = inventory;
+        this.customer = customer;
         this.boxes = boxes;
         this.bookings = bookings;
         this.ops = ops;
@@ -49,23 +55,42 @@ class ReservationController {
         return pricing.search(found(boxes.get(p.getName())), arrival, departure, guestCount);
     }
 
-    @PostMapping("/reservations")
-    @Operation(
-            summary = "사전 예약 확정과 자동 모의결제",
-            description = "roomNo 생략 시 재고를 확보하고 입실 시 호실을 확정합니다. guestName은 가상 이름만 입력하세요.")
-    Reservation book(
+    @GetMapping("/rooms/products")
+    @Operation(summary = "수용 인원 초과 상품을 포함한 전체 객실 상품")
+    List<Product> products() {
+        return inventory.products();
+    }
+
+    private Reservation create(
             Principal p,
-            @RequestHeader("Idempotency-Key") String key,
-            @RequestBody Request request) {
+            String key,
+            Request request,
+            boolean walk,
+            Set<GuestEvents.Option> events) {
+        Set<GuestEvents.Option> options =
+                events == null || events.isEmpty() ? Set.of() : EnumSet.copyOf(events);
+        Object input = options.isEmpty() ? request : List.of(request, options);
         return bus.execute(
                 p.getName(),
                 Actor.USER,
                 key,
-                "BOOK",
+                walk ? "WALK_IN" : "BOOK",
                 null,
-                request,
+                input,
                 Reservation.class,
-                c -> service.book(c, request, false, null));
+                c -> customer.book(c, request, walk, options));
+    }
+
+    @PostMapping("/reservations")
+    @Operation(
+            summary = "사전 예약 확정과 자동 모의결제",
+            description = "roomNo 생략 시 입실 시 호실을 확정합니다. events 선택 시 09시(얼리) 또는 15시부터 자동 입실합니다.")
+    Reservation book(
+            Principal p,
+            @RequestHeader("Idempotency-Key") String key,
+            @RequestBody Request request,
+            @RequestParam(required = false) Set<GuestEvents.Option> events) {
+        return create(p, key, request, false, events);
     }
 
     @PostMapping("/walk-ins")
@@ -73,16 +98,9 @@ class ReservationController {
     Reservation walkIn(
             Principal p,
             @RequestHeader("Idempotency-Key") String key,
-            @RequestBody Request request) {
-        return bus.execute(
-                p.getName(),
-                Actor.USER,
-                key,
-                "WALK_IN",
-                null,
-                request,
-                Reservation.class,
-                c -> service.book(c, request, true, null));
+            @RequestBody Request request,
+            @RequestParam(required = false) Set<GuestEvents.Option> events) {
+        return create(p, key, request, true, events);
     }
 
     @GetMapping("/reservations")
@@ -167,12 +185,7 @@ class ReservationController {
             @PathVariable String reservationNo,
             @RequestParam(defaultValue = "false") boolean early) {
         return run(
-                p,
-                key,
-                reservationNo,
-                "CHECK_IN",
-                early,
-                (c, r) -> service.enter(c, r, early, false));
+                p, key, reservationNo, "CHECK_IN", early, (c, r) -> customer.checkIn(c, r, early));
     }
 
     @PostMapping("/reservations/{reservationNo}/check-out")

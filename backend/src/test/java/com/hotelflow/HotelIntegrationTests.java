@@ -1408,10 +1408,78 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
         assertThat(booking.extraBedApplied()).isTrue();
         assertThat(booking.cleaningMinutes()).isEqualTo(30);
         for (Actor actor : List.of(USER, VIRTUAL_GUEST))
-            assertThatThrownBy(() -> reserve(actor, actor.name(), request("STD-D", 102, 0, 1, 4), true))
+            assertThatThrownBy(
+                            () ->
+                                    reserve(
+                                            actor,
+                                            actor.name(),
+                                            request("STD-D", 102, 0, 1, 4),
+                                            true))
                     .hasMessage("CAPACITY_EXCEEDED");
         assertThat(pricing.search(boxes.get(s), today, today.plusDays(1), 4))
                 .noneMatch(o -> o.product().code().equals("STD-D"));
         assertThat(pricing.search(boxes.get(s), today, today.plusDays(1), 5)).isEmpty();
+    }
+
+    private Reservation customerPlan(String path, String key, Request input) throws Exception {
+        var response =
+                mvc.perform(
+                                post("/api/" + path)
+                                        .header("X-Sandbox-Token", session.token())
+                                        .header("Idempotency-Key", key)
+                                        .contentType("application/json")
+                                        .content(history.encode(input)))
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse();
+        return history.decode(
+                response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8),
+                Reservation.class);
+    }
+
+    @Test
+    void plannedUserArrivalAndDepartureRunThroughTheSameBillingAndCleaningRules() throws Exception {
+        var input = request("STD-D", 101, 1, 1, 3);
+        var path = "reservations?events=EARLY,LATE,EXTEND,OVERDUE";
+        var r = customerPlan(path, "group", input);
+        String no = r.reservationNo();
+        assertThat(customerPlan(path, "group", input).reservationNo()).isEqualTo(no);
+        assertThat(r.status()).isEqualTo(Status.CONFIRMED);
+        advance(18 * 60);
+        var entered = bookings.get(s, no);
+        assertThat(entered.enteredAt()).isEqualTo(today.plusDays(1).atTime(9, 0));
+        assertThat(entered.dueAt()).isEqualTo(today.plusDays(3).atTime(13, 0));
+        assertThat(entered.bill()).isGreaterThan(r.bill());
+        advance(52 * 60);
+        assertThat(bookings.get(s, no).overdue()).isTrue();
+        assertThat(ops.tasks(s)).isEmpty();
+        advance(60);
+        assertThat(bookings.get(s, no).status()).isEqualTo(Status.COMPLETED);
+        assertThat(ops.tasks(s)).extracting(Task::reservationNo).containsExactly(no);
+        assertThat(ops.trace(s, no))
+                .filteredOn(t -> t.actorType() == USER)
+                .extracting(Trace::eventType)
+                .contains("USER_PLAN", "EARLY_CHECK_IN", "EXTENDED", "LATE_CHECK_OUT", "CHECK_OUT");
+        assertThat(bookings.balance(s, no)).isEqualTo(bookings.get(s, no).bill());
+    }
+
+    @Test
+    void explicitPlansFollowRevisedDueTimesAndAreClearedOnCancellationOrCheckout()
+            throws Exception {
+        var r =
+                customerPlan(
+                        "reservations?events=EARLY", "planned", request("STD-D", 101, 1, 1, 2));
+        cancel(r);
+        assertThat(ops.hasPlan(s, "user/" + r.reservationNo())).isFalse();
+        var walk =
+                customerPlan(
+                        "walk-ins?events=OVERDUE", "immediate", request("STD-D", 101, 0, 1, 2));
+        var updated = apply(walk, "late", (c, b) -> service.late(c, b, 13));
+        advance(21 * 60);
+        assertThat(bookings.get(s, walk.reservationNo()).overdue()).isFalse();
+        apply(updated, "leave", service::checkout);
+        assertThat(ops.hasPlan(s, "user/" + walk.reservationNo())).isFalse();
+        advance(4 * 60);
+        assertThat(bookings.get(s, r.reservationNo()).status()).isEqualTo(Status.CANCELLED);
     }
 }

@@ -19,6 +19,7 @@ class HotelClock {
     private final Housekeeping housekeeping;
     private final VirtualStaffSimulator staff;
     private final VirtualGuestSimulator guests;
+    private final GuestEvents customer;
 
     HotelClock(
             OperationsMapper ops,
@@ -29,7 +30,9 @@ class HotelClock {
             History history,
             Housekeeping housekeeping,
             VirtualStaffSimulator staff,
-            VirtualGuestSimulator guests) {
+            VirtualGuestSimulator guests,
+            GuestEvents customer) {
+        this.customer = customer;
         this.guests = guests;
         this.staff = staff;
         this.ops = ops;
@@ -101,6 +104,7 @@ class HotelClock {
                 }
             }
             case "CLEAN_DONE", "DISPATCH", "FRONT", "FRONT_DONE" -> staff.process(event, due);
+            case "USER_ARRIVAL", "USER_EXIT" -> customer.process(event, due);
             default -> guests.process(event, due, seed);
         }
     }

@@ -88,6 +88,10 @@ class BookingService {
     }
 
     Reservation book(Context c, Request r, boolean walkIn, String recoveredFrom) {
+        return book(c, r, walkIn, recoveredFrom, false);
+    }
+
+    Reservation book(Context c, Request r, boolean walkIn, String recoveredFrom, boolean early) {
         Quote q = pricing.price(r);
         LocalDate today = c.now().toLocalDate();
         require(
@@ -121,7 +125,7 @@ class BookingService {
                 q.cleaningMinutes(),
                 made.roomProvisional());
         settle(c, no, q.total(), "BOOK");
-        if (walkIn) return enter(c, made, false, true);
+        if (walkIn) return enter(c, made, early, true);
         ops.schedule(c.s(), no, "NO_SHOW", made.guaranteeUntil());
         return made;
     }
@@ -185,6 +189,7 @@ class BookingService {
         check(r.status() == Status.CONFIRMED, "NOT_CONFIRMED");
         String no = r.reservationNo();
         inventory.release(c.s(), no);
+        ops.clearUserPlan(c.s(), no);
         ops.unschedule(c.s(), no);
         bookings.close(c.s(), no, noShow ? Status.NO_SHOW : Status.CANCELLED);
         Reservation updated = bookings.get(c.s(), no);
@@ -204,11 +209,17 @@ class BookingService {
         Quote q = pricing.price(request);
         int room = select(c, request, q, r.reservationNo(), false);
         if (effect.penalty() > 0) {
-            history.record(c, r.reservationNo(), "CHANGE_PENALTY", Map.of(),
-                    Map.of("penalty", effect.penalty()), "LEDGER");
+            history.record(
+                    c,
+                    r.reservationNo(),
+                    "CHANGE_PENALTY",
+                    Map.of(),
+                    Map.of("penalty", effect.penalty()),
+                    "LEDGER");
             bookings.delay(
                     c.s(), r.reservationNo(), r.dueAt(), Math.toIntExact(effect.penalty()), false);
         }
+        ops.clearUserPlan(c.s(), r.reservationNo());
         return revise(c, r, request, room, q, request.arrival().atTime(15, 0), "CHANGED");
     }
 
@@ -234,7 +245,10 @@ class BookingService {
         assign(c, no, room, start, updated.dueAt(), q.cleaningMinutes(), updated.roomProvisional());
         if (r.status() == Status.CONFIRMED)
             ops.schedule(c.s(), no, "NO_SHOW", updated.guaranteeUntil());
-        else ops.schedule(c.s(), no, "OVERDUE", updated.dueAt());
+        else {
+            ops.schedule(c.s(), no, "OVERDUE", updated.dueAt());
+            ops.moveExit(c.s(), no, updated.dueAt().plusHours(1));
+        }
         settle(c, no, updated.bill(), operation);
         history.record(c, no, operation, state(r), state(updated), "RESERVATIONS");
         return updated;
@@ -266,7 +280,7 @@ class BookingService {
                 now.isBefore(r.dueAt())
                         && (now.isBefore(r.guaranteeUntil()) || r.arrivedAt() != null),
                 "EXPIRED");
-        if (!walkIn) {
+        if (!walkIn || early) {
             check(
                     early
                             ? !now.isBefore(r.arrivalDate().atTime(9, 0)) && now.isBefore(standard)
@@ -310,6 +324,7 @@ class BookingService {
         check(r.status() == Status.CHECKED_IN, "NOT_IN_HOUSE");
         String no = r.reservationNo();
         bookings.exit(c.s(), no, c.now());
+        ops.clearUserPlan(c.s(), no);
         ops.unschedule(c.s(), no);
         inventory.release(c.s(), no);
         Reservation done = bookings.get(c.s(), no);
@@ -348,6 +363,7 @@ class BookingService {
                 false);
         bookings.delay(c.s(), no, due, (hour - 11) * inventory.rule().lateHour(), false);
         ops.schedule(c.s(), no, "OVERDUE", due);
+        ops.moveExit(c.s(), no, due.plusHours(1));
         Reservation updated = bookings.get(c.s(), no);
         settle(c, no, updated.bill(), "LATE");
         history.record(c, no, "LATE_CHECK_OUT", state(r), state(updated), "CALENDAR");

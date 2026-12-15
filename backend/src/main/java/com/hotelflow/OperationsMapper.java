@@ -29,6 +29,23 @@ interface OperationsMapper {
         plan(s, at, 20, "policy/" + no, kind, no, null);
     }
 
+    @Update(
+            "UPDATE hotel.simulation_event SET due_at=#{at} WHERE sandbox_id=#{s} AND"
+                + " event_key='user/'||#{no} AND kind='USER_EXIT'")
+    void moveExit(String s, String no, LocalDateTime at);
+
+    default void delayedExit(String s, String no, LocalDateTime due) {
+        plan(s, due.plusHours(1), 40, "user/" + no, "USER_EXIT", no, null);
+    }
+
+    @Select(
+            "SELECT argument FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
+                    + " event_key='user/'||#{no} AND kind='USER_ARRIVAL'")
+    String arrivalOptions(String s, String no);
+
+    @Delete("DELETE FROM hotel.simulation_event WHERE sandbox_id=#{s} AND event_key='user/'||#{no}")
+    int clearUserPlan(String s, String no);
+
     @Delete(
             "DELETE FROM hotel.simulation_event WHERE sandbox_id=#{s} AND"
                     + " event_key='policy/'||#{no}")
