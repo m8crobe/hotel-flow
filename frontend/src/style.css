@@ -1494,3 +1494,239 @@ dd {
     display: none;
   }
 }
+.tabs {
+  gap: clamp(10px, 1.25vw, 24px);
+}
+.tabs a {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.purpose {
+  color: #50637b;
+  margin-bottom: 18px;
+  line-height: 1.6;
+}
+.criteria,
+.booking,
+.graphs,
+.ends {
+  display: flex;
+  gap: 14px;
+  padding: 18px 20px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.criteria {
+  padding-top: 0;
+}
+.criteria label,
+.review label {
+  flex: 1;
+  display: grid;
+  gap: 7px;
+  min-width: 130px;
+  color: #50637b;
+  font-size: 13px;
+  font-weight: 580;
+}
+.criteria label:nth-last-child(-n + 2) {
+  flex: 1.5;
+}
+.guest tr {
+  cursor: default;
+}
+.guest td,
+.guest th {
+  padding-inline: 12px;
+}
+.guest td:last-child,
+.guest th:last-child {
+  width: auto;
+}
+.guest td .row {
+  flex-wrap: nowrap;
+}
+.guest td button {
+  font-size: 12px;
+  padding-inline: 8px;
+}
+.guest button:disabled,
+.foot button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+.booking {
+  border-top: 1px solid var(--border);
+  align-items: center;
+}
+.booking p {
+  color: var(--muted);
+  margin-top: 6px;
+  font-size: 13px;
+}
+.booking fieldset,
+.review {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.review {
+  display: grid;
+  gap: 12px;
+}
+.review .seg button {
+  flex: 1;
+}
+.actors button {
+  border-radius: 6px;
+  padding: 2px;
+  border: 1px solid transparent;
+}
+.actors button[aria-pressed='true'] {
+  border-color: #089f8b;
+}
+.truncate {
+  max-width: 250px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.graphs > div {
+  flex: 1;
+  min-width: min(260px, 100%);
+  padding: 16px;
+  border-radius: 10px;
+  background: #f6f9fc;
+}
+.graphs h3 {
+  font-size: 15px;
+}
+.bars {
+  display: flex;
+  gap: 3px;
+  position: relative;
+  height: 140px;
+}
+.bars:before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  border-top: 1px solid #cad7e3;
+}
+.bars button {
+  flex: 1;
+  position: relative;
+}
+.bars button:hover {
+  background: #d7e6f4;
+}
+.bars i {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  background: #0ab49d;
+  border-radius: 3px;
+}
+.graphs > div:nth-child(2) i {
+  background: #4a7cec;
+}
+.graphs > div:nth-child(3) i {
+  background: #e69130;
+}
+.ends {
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .criteria {
+    gap: 10px;
+    padding-inline: 13px;
+  }
+  .criteria label {
+    min-width: 130px;
+  }
+  .booking {
+    padding: 12px;
+  }
+  .guest td .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+.tabs {
+  gap: clamp(8px, 0.9vw, 20px);
+}
+.guest .criteria input {
+  min-width: 0;
+  width: 100%;
+}
+.guest table tr {
+  cursor: default;
+}
+@media (max-width: 900px) {
+  .guest table,
+  .guest tbody {
+    display: block;
+  }
+  .guest thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .guest tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 12px;
+    border-top: 1px solid var(--border);
+    gap: 6px;
+  }
+  .guest tbody td {
+    border: 0;
+    padding: 2px 0;
+    white-space: normal;
+  }
+  .guest tbody td:first-child,
+  .guest tbody td:last-child {
+    grid-column: 1/-1;
+    font-size: 15px;
+  }
+  .guest tbody td:before {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 3px;
+  }
+  .guest tbody td:nth-child(2):before {
+    content: '기준 / 최대';
+  }
+  .guest tbody td:nth-child(3):before {
+    content: '잔여 · 즉시';
+  }
+  .guest tbody td:nth-child(4):before {
+    content: '주말 / 시즌';
+  }
+  .guest tbody td:nth-child(5):before {
+    content: '엑스트라 베드';
+  }
+  .guest tbody td:nth-child(6) {
+    grid-column: 1/-1;
+    color: var(--teal);
+    font-size: 15px;
+  }
+  .guest tbody td:nth-child(6):before {
+    content: '총액';
+    display: inline;
+    margin-right: 8px;
+  }
+  .guest td .row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  }
+  .guest td button {
+    padding: 0 4px;
+  }
+}

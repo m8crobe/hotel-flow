@@ -87,7 +87,7 @@ export const shift = (day: string, n: number) =>
 export const dateText = (s: string) => s.slice(5, 10).replace('-', '.')
 export const time = (s?: string | null) => (s ? dateText(s) + ' ' + s.slice(11, 16) : '—')
 const key = 'sandbox_token'
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
@@ -95,7 +95,7 @@ class ApiError extends Error {
     super(message)
   }
 }
-async function api<T>(
+export async function api<T>(
   token: string,
   path: string,
   method = 'GET',
@@ -104,7 +104,7 @@ async function api<T>(
 ): Promise<T> {
   const headers = new Headers()
   if (token) headers.set('X-Sandbox-Token', token)
-  if (method === 'POST') headers.set('Idempotency-Key', crypto.randomUUID())
+  if (method !== 'GET') headers.set('Idempotency-Key', crypto.randomUUID())
   if (body) headers.set('Content-Type', 'application/json')
   const res = await fetch('/api/' + path, {
     method,

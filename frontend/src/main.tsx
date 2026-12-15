@@ -1,3 +1,5 @@
+import { Guest } from './guest'
+import { Reservations, Payments, Stats, Events } from './reports'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -63,8 +65,8 @@ const groups = [
   [
     '데이터 조회',
     [
-      ['reservations', '예약 관리', ClipboardList],
-      ['payments', '결제 내역', CreditCard],
+      ['reservations', '예약 & 투숙 조회', ClipboardList],
+      ['payments', '결제 및 환불 내역', CreditCard],
       ['stats', '운영 통계', BarChart3],
       ['events', '이벤트 로그', Files],
     ],
@@ -122,7 +124,7 @@ function Sidebar({ active, close }: { active: string; close: () => void }) {
                 <a key={id} href={'#' + id} onClick={close} className={active === id ? 'active' : ''}>
                   <Icon />
                   {title}
-                  {!tabs.some((t) => t[0] === id) && <small>예정</small>}
+                  {['chat', 'usage', 'ax'].includes(id) && <small>예정</small>}
                 </a>
               ))}
           </div>
@@ -336,6 +338,11 @@ function Layout() {
     return () => window.removeEventListener('hashchange', move)
   }, [])
   const pages: Record<string, ReactNode> = {
+    guest: <Guest />,
+    reservations: <Reservations />,
+    payments: <Payments />,
+    stats: <Stats />,
+    events: <Events />,
     overview: <Overview summary={summary} />,
     rooms: <Rooms />,
     calendar: <Calendar />,
@@ -381,7 +388,7 @@ function Layout() {
         </header>
         <Controls />
         <div className="tabs">
-          {tabs.map(([path, name, Icon]) => (
+          {[...groups[0][1], ...tabs, ...groups[2][1]].map(([path, name, Icon]) => (
             <a href={'#' + path} key={path} className={id === path ? 'selected' : ''}>
               <Icon />
               {name}

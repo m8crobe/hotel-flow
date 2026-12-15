@@ -2,6 +2,12 @@ import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { ArrowDownUp, ArrowDown, ArrowUp, X, Search, ChevronRight, Route, Inbox } from 'lucide-react'
 import { useWorkspace, useData, type Stay, type Room, type Trace, time } from './api'
 export const names: Record<string, string> = {
+  ARRIVAL: '오늘 입실 예정',
+  DEPARTURE: '오늘 퇴실 예정',
+  IN_HOUSE: '투숙 중',
+  PENALTY: '위약금',
+  CHANGE_PENALTY: '변경 위약금',
+  penalty: '위약금',
   'STD-D': '스탠다드 더블',
   'STD-T': '스탠다드 트윈',
   'DLX-D': '디럭스 더블',
