@@ -320,7 +320,10 @@ export function Cleaning({ alerts }: { alerts: Alert[] }) {
     [staffId, choose] = useState<number>()
   if (!active.value || !done.value || !staff.value || !slots.value)
     return <Pending error={active.error || done.error || staff.error || slots.error} />
-  const all = [...active.value, ...done.value]
+  // A job may complete between the two responses. Prefer its final state.
+  const completedIds = new Set(done.value.map((task) => task.taskId))
+  const openTasks = active.value.filter((task) => !completedIds.has(task.taskId))
+  const all = [...openTasks, ...done.value]
   const task = all.find((t) => t.taskId === taskId)
   const person = staff.value.find((s) => s.staffId === staffId)
   const risks = slots.value.filter(
@@ -332,7 +335,7 @@ export function Cleaning({ alerts }: { alerts: Alert[] }) {
           (a) =>
             a.roomNo === s.roomNo && ['OVERDUE', 'OUT_OF_ORDER', 'CLEANING_DELAYED'].includes(a.code),
         ) ||
-        active.value!.some((t) => t.roomNo === s.roomNo && t.expectedEnd > day + 'T15:00:00')),
+        openTasks.some((t) => t.roomNo === s.roomNo && t.expectedEnd > day + 'T15:00:00')),
   )
   const job = (p: Staff) =>
     p.status === 'IDLE' ? '배정 가능' : p.role === 'FRONT' ? '도착 고객 접수' : p.roomNo + '호 청소'

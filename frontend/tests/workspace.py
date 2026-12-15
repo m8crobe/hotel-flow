@@ -116,6 +116,9 @@ def verify(page):
     print("Calendar and process timeline OK")
 
     control("처음부터 초기화")
+    page.get_by_text("취소", exact=True).click()
+    assert token() == original
+    control("처음부터 초기화")
     page.get_by_text("초기화 확인", exact=True).click()
     expect(page.locator(".hotel")).to_contain_text("호텔 플로우 서울")
     assert token() != original
@@ -127,6 +130,9 @@ def verify(page):
     page.locator("input[type=datetime-local]").fill("2026-06-20T15:00")
     page.locator("dialog button.primary").click()
     expect(clock).to_contain_text("06.20 15:00", timeout=30000)
+    tab("cleaning")
+    page.locator(".warning a").first.click()
+    page.locator(".timeline button").first.wait_for()
     tab("cleaning")
     page.locator(".warning").wait_for()
     expect(page.locator(".workers button")).to_have_count(3)

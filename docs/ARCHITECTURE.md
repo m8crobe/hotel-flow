@@ -1,8 +1,10 @@
 # 아키텍처와 데이터 경계
 
-Step 2-A의 HTTP 실행 경로는 Swagger UI 또는 HTTP → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React 통합 화면과 AI는 후속 설계다.
+Step 2-B의 HTTP 실행 경로는 React 또는 Swagger UI → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React는 운영 관찰 5개 화면을 제공한다. 고객 체험과 보조 조회, AI는 후속 설계다.
 
 ## 통합 워크스페이스
+
+워크스페이스는 샌드박스별로 마운트한다. 세션 교체 시 필터·열린 상세·업무 이력·SSE 커서를 폐기한다. 인증된 fetch 스트림에서 `clock`으로 공용 시계를 갱신하고 `domain`은 최근 60건까지 유지한다. 180ms 안의 업무 변경들을 묶어 활성 화면과 헤더 요약을 다시 읽는다. 재연결 간격은 1초부터 최대 15초이며 마지막 ID를 헤더로 보낸다. 서버 데이터는 시간이나 상태를 클라이언트에서 임의로 전진시키지 않고 표시한다.
 
 React의 단일 진입점에서 공통 상단 헤더 아래에 `[고객 체험]`과 운영 관찰 메뉴를 탭으로 배치한다. 별도 B2C 홍보 홈페이지, 랜딩 페이지, 객실 갤러리, 다단계 결제 라우트는 만들지 않는다. 탭을 바꿔도 같은 세션과 가상 시계를 사용한다. 최초 접속 시 모달 없이 기본 호텔명 ‘호텔 플로우 서울’로 즉시 진입한다. 헤더의 호텔명을 한 번 클릭하면 인라인 편집이 시작된다. `PATCH /api/sandboxes/current`로 저장한 `sandbox.hotel_name`을 공통 헤더·예약 확인서·AI 응답에 반영한다.
 
@@ -121,6 +123,9 @@ erDiagram
 | GET /reservations/{reservationNo}/trace | 프로세스 추적 |
 | GET /operations/summary | 같은 시점의 가상 시각, 지표, 오늘의 입퇴실, 청소 작업량, 누적 노쇼·현재 지연·판매 중지와 미해결 경보 |
 | GET /operations/rooms | 4축 상태와 확보 여부. floor와 grade로 필터링 |
+| GET /operations/schedule | from·to 필수. 활성 배정과 투숙·준비 지연·무단 지연을 결합한다. 예정 구간이 지난 미퇴실도 조회한다 |
+| GET /operations/reservations/{reservationNo} | 운영용 예약 상세. 선택 메모와 이름은 제외 |
+| GET /operations/cleaning/completed | 완료 시각 역순으로 최근 100건 |
 | GET /operations/calendar | 임시 확보를 포함한 활성 배정. from과 to를 함께 지정하면 해당 날짜 구간과 겹치는 배정만 반환 |
 | GET /operations/reservations | 예약·투숙 목록. actorType(USER·VIRTUAL_GUEST), status, view, date, limit(기본 100, 최대 200), offset |
 | GET /operations/cleaning, GET /operations/staff | 청소 대기·진행, 가상 직원의 상태·담당 호실·작업·예상 가용 시각 |
