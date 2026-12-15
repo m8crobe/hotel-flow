@@ -1765,7 +1765,7 @@ dialog[aria-label='고객 체험'] > div > .modalTitle {
   margin: 18px 0;
   justify-content: flex-end;
 }
-.guestSubmit span {
+.guestSubmit > span:first-child {
   margin-right: auto;
   color: var(--muted);
   font-size: 13px;
@@ -1828,7 +1828,7 @@ dialog[aria-label='고객 체험'] > div > .modalTitle {
     width: 100%;
   }
   .eventChips strong,
-  .guestSubmit span {
+  .guestSubmit > span:first-child {
     width: 100%;
   }
   .eventChips {
@@ -1840,10 +1840,48 @@ dialog[aria-label='고객 체험'] > div > .modalTitle {
   .extras {
     grid-template-columns: 1fr 1.4fr;
   }
+  .guestAction,
   .guestSubmit button {
     flex: 1;
   }
   .booking {
     padding: 12px;
+  }
+}
+
+.guestAction {
+  position: relative;
+  display: inline-flex;
+}
+.guestAction:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.guestAction [role='tooltip'] {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 2;
+  width: max-content;
+  max-width: min(260px, 72vw);
+  padding: 9px 12px;
+  border-radius: 7px;
+  color: white;
+  background: #162a42;
+  box-shadow: 0 4px 14px #12284126;
+  pointer-events: none;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.guestAction:is(:hover, :focus-visible) [role='tooltip'] {
+  display: block;
+}
+@media (max-width: 590px) {
+  .guestAction:not(:last-child) [role='tooltip'] {
+    right: auto;
+    left: 0;
   }
 }

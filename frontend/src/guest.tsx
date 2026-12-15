@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useId, type ComponentProps } from 'react'
 import { Clock3, CalendarDays, Route, Check } from 'lucide-react'
 import { api, ApiError, shift, time, useWorkspace, useData, type Stay } from './api'
 import { Modal, Badge, Facts, Pending, Empty, label } from './ui'
@@ -64,6 +64,29 @@ function useProduct(count: number, initial = '', offers?: Offer[]) {
     </label>
   )
   return { code, field, exceeded, error: catalog.error }
+}
+
+// Disabled native controls cannot receive keyboard focus. Focus their wrapper to read the reason.
+function GuestAction({ reason, children, ...props }: ComponentProps<'button'> & { reason: string }) {
+  const hint = useId()
+  return (
+    <span
+      className="guestAction"
+      tabIndex={reason ? 0 : undefined}
+      role={reason ? 'group' : undefined}
+      aria-label={reason && typeof children === 'string' ? children : undefined}
+      aria-describedby={reason ? hint : undefined}
+    >
+      <button {...props} disabled={!!reason} aria-describedby={reason ? hint : undefined}>
+        {children}
+      </button>
+      {reason && (
+        <span role="tooltip" id={hint}>
+          {reason}
+        </span>
+      )}
+    </span>
+  )
 }
 
 function Estimate({ offer, today }: { offer: Offer; today: boolean }) {
@@ -406,28 +429,18 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
             </label>
           </div>
           {reason && (
-            <p className="bookingReason" id="booking-reason" role="alert">
+            <p className="bookingReason" role="alert">
               {reason}
             </p>
           )}
           <div className="guestSubmit">
             <span>1예약 1객실 · 자동 모의결제</span>
-            <button
-              className="btn"
-              disabled={!!walkReason}
-              aria-describedby={walkReason ? 'booking-reason' : undefined}
-              onClick={() => book(true)}
-            >
+            <GuestAction className="btn" reason={walkReason} onClick={() => book(true)}>
               현장 방문
-            </button>
-            <button
-              className="btn primary"
-              disabled={!!bookingReason}
-              aria-describedby={bookingReason ? 'booking-reason' : undefined}
-              onClick={() => book(false)}
-            >
+            </GuestAction>
+            <GuestAction className="btn primary" reason={bookingReason} onClick={() => book(false)}>
               예약
-            </button>
+            </GuestAction>
           </div>
         </fieldset>
         <section>
@@ -486,7 +499,11 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
                       <>
                         <button
                           className="btn"
-                          title="현재 객실에서 1박 연장"
+                          title={
+                            r.overdue
+                              ? '무단 퇴실 지연 중에는 연장할 수 없습니다'
+                              : '현재 객실에서 1박 연장'
+                          }
                           disabled={r.overdue}
                           onClick={() =>
                             submit(path + 'extend', '1박 연장', { departure: shift(r.dueAt, 1) })
@@ -496,7 +513,13 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
                         </button>
                         <button
                           className="btn"
-                          title="정규 퇴실 전 13시로 변경 신청"
+                          title={
+                            r.overdue
+                              ? '이미 퇴실 예정 시각이 지났습니다'
+                              : r.dueAt.slice(11, 13) !== '11'
+                                ? '이미 레이트 체크아웃이 적용됐습니다'
+                                : '정규 퇴실 전 13시로 변경 신청'
+                          }
                           disabled={r.overdue || r.dueAt.slice(11, 13) !== '11'}
                           onClick={() =>
                             submit(path + 'late-checkout', '레이트 체크아웃 승인', { hour: 13 })
