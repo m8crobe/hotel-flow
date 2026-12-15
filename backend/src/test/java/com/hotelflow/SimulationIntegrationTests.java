@@ -139,9 +139,9 @@ class SimulationIntegrationTests {
     List<String> actions(String s) {
         return sql.queryForList(
                 """
-                SELECT concat_ws('|',virtual_at,reservation_no,actor_type,event_type,result,after_data)
-                FROM hotel.domain_event_log WHERE sandbox_id=? AND event_type<>'CLOCK_CHANGED' ORDER BY seq
-                """,
+SELECT concat_ws('|',virtual_at,reservation_no,actor_type,event_type,result,after_data)
+FROM hotel.domain_event_log WHERE sandbox_id=? AND event_type<>'CLOCK_CHANGED' ORDER BY seq
+""",
                 String.class,
                 s);
     }
@@ -249,8 +249,10 @@ class SimulationIntegrationTests {
                             return created;
                         });
         String s = id(a);
+        // The first tick can be shorter than one virtual second. Wait through the planned demand.
+        var firstDemand = a.sandbox().virtualNow().plusSeconds(1);
         await().atMost(Duration.ofSeconds(6))
-                .until(() -> boxes.get(s).virtualNow().isAfter(a.sandbox().virtualNow()));
+                .until(() -> !boxes.get(s).virtualNow().isBefore(firstDemand));
         assertThat(actions(s)).anyMatch(e -> e.contains("VIRTUAL_GUEST"));
         var toEnter =
                 post(a, "reservations", room("STD-D", 101, 0, 1)).get("reservationNo").asText();
@@ -293,11 +295,11 @@ class SimulationIntegrationTests {
         assertThat(
                         sql.queryForObject(
                                 """
-                                SELECT count(*) FROM hotel.room_runtime_state st
-                                WHERE sandbox_id=? AND (occupancy_status='OCCUPIED') IS DISTINCT FROM
-                                EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
-                                    AND r.room_no=st.room_no AND r.status='CHECKED_IN')
-                                """,
+SELECT count(*) FROM hotel.room_runtime_state st
+WHERE sandbox_id=? AND (occupancy_status='OCCUPIED') IS DISTINCT FROM
+EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
+    AND r.room_no=st.room_no AND r.status='CHECKED_IN')
+""",
                                 Integer.class,
                                 s))
                 .isZero();

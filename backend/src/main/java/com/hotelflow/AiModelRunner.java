@@ -73,7 +73,7 @@ class AiModelRunner {
         if (question.equals(AiSafety.REDACTED)) {
             usage.reason = "INPUT_BLOCKED";
             ai.audit(request, usage.reason);
-        } else
+        } else {
             for (Route route : routing.candidates(pref.mode())) {
                 String q = route == FREE ? safety.freeIntent(question) : question;
                 if (route == FREE && (!notice || q == null)) {
@@ -102,11 +102,17 @@ class AiModelRunner {
                             result.summary() + " " + summary(base),
                             result.risks(),
                             result.recommendations(),
-                            tools.sources(),
+                            tools.sources().stream()
+                                    .filter(
+                                            e ->
+                                                    e.id().equals("S1")
+                                                            || result.sourceIds().contains(e.id()))
+                                    .toList(),
                             metadata);
                 }
                 if (usage.reason.startsWith("AI_") || usage.calls >= MAX_TOOLS + 1) break;
             }
+        }
         guard.fallback(request, usage.reason, elapsed(start));
         var w = base.overview().workload();
         List<String> risks = new ArrayList<>();
@@ -153,7 +159,8 @@ class AiModelRunner {
             if (bound > MAX_INPUT_BYTES) return blocked(request, usage, "AI_INPUT_LIMIT");
             var attempt = guard.reserve(context.id(), request, pref, route, bound);
             if (attempt.ticket() == null) {
-                usage.reason = attempt.reason();
+                if (usage.calls == 0 || !attempt.reason().equals("UNAVAILABLE"))
+                    usage.reason = attempt.reason();
                 return null;
             }
             var ticket = attempt.ticket();
@@ -249,7 +256,7 @@ class AiModelRunner {
             long start,
             Usage usage,
             String reason) {
-        var cost = usd(usage.micros);
+        var cost = usd(route == PAID ? usage.micros : 0);
         return new Metadata(
                 request,
                 base.virtualAt(),
@@ -262,6 +269,7 @@ class AiModelRunner {
                 usage.output,
                 cost,
                 cost.multiply(settings.krwPerUsd()).setScale(6, RoundingMode.UP),
+                usd(route == PAID ? 0 : usage.micros),
                 usage.uncertain,
                 reason);
     }

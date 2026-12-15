@@ -49,15 +49,15 @@ record AiSettings(
         }
     }
 
-    private static BigDecimal rate(String raw) {
+    private static BigDecimal decimal(String raw) {
         if (raw == null || !raw.matches("[0-9]{1,6}(\\.[0-9]{1,12})?"))
             throw new NumberFormatException();
-        return new BigDecimal(raw).setScale(6, RoundingMode.UP);
+        return new BigDecimal(raw);
     }
 
     long limit() {
         try {
-            return rate(paidSwitchThresholdUsd)
+            return decimal(paidSwitchThresholdUsd)
                     .movePointRight(6)
                     .setScale(0, RoundingMode.DOWN)
                     .longValueExact();
@@ -74,8 +74,8 @@ record AiSettings(
         if (m == null || m.model() == null || !m.model().matches("[A-Za-z0-9._-]{1,100}"))
             return null;
         try {
-            var input = rate(m.inputUsdPerMillionTokens());
-            var output = rate(m.outputUsdPerMillionTokens());
+            var input = decimal(m.inputUsdPerMillionTokens()).setScale(6, RoundingMode.UP);
+            var output = decimal(m.outputUsdPerMillionTokens()).setScale(6, RoundingMode.UP);
             int expected = route == Route.PAID ? 1 : 0;
             if (input.signum() != expected || output.signum() != expected) return null;
             return new Price(m.model(), input, output);

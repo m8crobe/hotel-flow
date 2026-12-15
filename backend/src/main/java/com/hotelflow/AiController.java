@@ -76,14 +76,16 @@ class AiController {
 
     @Operation(summary = "내 AI 모드와 모델 별칭 수정")
     @PatchMapping("/sandboxes/current/ai-preference")
-    @Transactional
+    @Transactional(noRollbackFor = Problem.class)
     AiStatus update(Principal user, @RequestBody Preference input) {
         String s = user.getName();
         var previous = preference(s);
         require(input.mode() != null || input.model() != null, "INVALID_INPUT");
         String model = input.model() == null ? previous.model() : input.model();
-        if (!settings.modelAllowlist().containsKey(model))
+        if (!settings.modelAllowlist().containsKey(model)) {
+            ai.audit(null, "AI_MODEL_DENIED");
             throw new Problem(400, "AI_MODEL_DENIED");
+        }
         ai.prefer(s, new Preference(input.mode() == null ? previous.mode() : input.mode(), model));
         ai.audit(null, "PREFERENCE_UPDATED");
         return status(user);

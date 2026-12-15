@@ -23,6 +23,7 @@ final class HotelAiReadTools {
     private final AiReadService.Snapshot base;
     private final String allowedReservation;
     private final ObjectMapper json;
+    private java.time.LocalDateTime at;
     private final List<Source> evidence = new ArrayList<>();
 
     HotelAiReadTools(
@@ -38,6 +39,7 @@ final class HotelAiReadTools {
         this.base = base;
         this.allowedReservation = allowedReservation;
         this.json = json;
+        at = base.virtualAt();
         getOperationsSummary();
     }
 
@@ -84,30 +86,33 @@ final class HotelAiReadTools {
                         type.equals("string") && value.isTextual() && value.asText().length() <= 60,
                         "AI_TOOL_ARGUMENT");
         }
-        callback.call(args.toString());
+        reads.inSnapshot(
+                context,
+                now -> {
+                    at = now;
+                    callback.call(args.toString());
+                });
     }
 
     private String add(String name, String section, Object data) {
         var source =
-                new Source(
-                        "S" + (evidence.size() + 1),
-                        name,
-                        section,
-                        base.virtualAt(),
-                        json.valueToTree(data));
+                new Source("S" + (evidence.size() + 1), name, section, at, json.valueToTree(data));
         evidence.add(source);
         return source.data().toString();
     }
 
     @Tool(description = "현재 점유율, 1인 1박 즉시 입실 가능 수, 입퇴실, 누적 매출과 청소 현황")
     public String getOperationsSummary() {
-        return add("getOperationsSummary", "운영 현황", base.overview());
+        return add(
+                "getOperationsSummary",
+                "운영 현황",
+                at.equals(base.virtualAt()) ? base.overview() : reads.summary(context).overview());
     }
 
     @Tool(
             description =
                     "가상 오늘부터 1년 내 arrival, departure(YYYY-MM-DD), 1~31박, guestCount 1~4명 상품별 가용 객실과"
-                        + " 총액")
+                            + " 총액")
     public String getRoomAvailability(String arrival, String departure, int guestCount) {
         var rows = reads.capacity(context, date(arrival), date(departure), guestCount);
         return add(
@@ -128,7 +133,7 @@ final class HotelAiReadTools {
 
     @Tool(description = "내일 1박 guestCount 1~4명 기준 수용 가능 객실과 확보분")
     public String getTomorrowCapacityCheck(int guestCount) {
-        LocalDate day = base.virtualAt().toLocalDate().plusDays(1);
+        LocalDate day = at.toLocalDate().plusDays(1);
         var rows = reads.capacity(context, day, day.plusDays(1), guestCount);
         return add("getTomorrowCapacityCheck", day + " · " + guestCount + "인", rows);
     }

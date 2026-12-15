@@ -33,6 +33,11 @@ class AiReadService {
         this.ai = ai;
     }
 
+    // Bind each callback to its own read-only snapshot. DES can advance between rounds.
+    void inSnapshot(SandboxContext context, java.util.function.Consumer<LocalDateTime> query) {
+        query.accept(found(boxes.get(context.id())).virtualNow());
+    }
+
     record Overview(Hotel.Metrics metrics, Dashboard.Workload workload, long readyNow) {}
 
     record Snapshot(String hotelName, LocalDateTime virtualAt, Overview overview) {}

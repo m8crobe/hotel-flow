@@ -31,6 +31,7 @@ public record AiAnalysisResponse(
             int outputTokens,
             BigDecimal estimatedUsd,
             BigDecimal estimatedKrw,
+            BigDecimal priorAttemptUsd,
             boolean usageUncertain,
             String reason) {}
 }

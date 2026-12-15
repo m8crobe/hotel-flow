@@ -47,14 +47,14 @@ interface AiMapper {
     record Counts(long total, long byIp) {}
 
     @Select(
-            "SELECT count(*),count(*) FILTER(WHERE ip_hash=#{ip}) FROM hotel.ai_request WHERE"
-                + " created_at>="
+            "SELECT count(*) AS total,count(*) FILTER(WHERE ip_hash=#{ip}) AS by_ip FROM"
+                + " hotel.ai_request WHERE created_at>="
                     + TODAY)
     Counts requests(String ip);
 
     @Select(
             """
-SELECT count(*),count(*) FILTER(WHERE r.ip_hash=(SELECT ip_hash FROM hotel.ai_request WHERE id=#{request}))
+SELECT count(*) AS total,count(*) FILTER(WHERE r.ip_hash=(SELECT ip_hash FROM hotel.ai_request WHERE id=#{request})) AS by_ip
 FROM hotel.ai_usage_log u JOIN hotel.ai_request r ON r.id=u.request_id
 WHERE u.api_type<>'FALLBACK' AND u.state<>'VOID' AND u.created_at>=
 """
@@ -95,14 +95,16 @@ SELECT sandbox_id,id,#{q},CAST(#{json} AS jsonb) FROM hotel.ai_request WHERE id=
 
     @Select(
             """
-            SELECT count(*) FILTER(WHERE api_type<>'FALLBACK'),count(*) FILTER(WHERE result='OK'),
-              count(*) FILTER(WHERE result='HTTP_429'),count(*) FILTER(WHERE api_type='FALLBACK'),
-              coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0),
-              coalesce(sum(cost_usd),0),coalesce(sum(cost_krw),0),
-              coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms),0)
-            FROM hotel.ai_usage_log u JOIN hotel.ai_request r ON r.id=u.request_id
-            WHERE r.sandbox_id=#{s} AND u.created_at>=
-            """
+SELECT count(*) FILTER(WHERE api_type<>'FALLBACK' AND state<>'VOID') AS calls,
+  count(*) FILTER(WHERE result IN ('OK','TOOL')) AS success,
+  count(*) FILTER(WHERE result='HTTP_429') AS throttled,
+  count(*) FILTER(WHERE api_type='FALLBACK') AS fallbacks,
+  coalesce(sum(input_tokens),0) AS input_tokens,coalesce(sum(output_tokens),0) AS output_tokens,
+  coalesce(sum(cost_usd),0) AS usd,coalesce(sum(cost_krw),0) AS krw,
+  coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms),0) AS p95_ms
+FROM hotel.ai_usage_log u JOIN hotel.ai_request r ON r.id=u.request_id
+WHERE r.sandbox_id=#{s} AND u.created_at>=
+"""
                     + TODAY)
     Stats stats(String s);
 

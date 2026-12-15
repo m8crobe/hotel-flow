@@ -18,7 +18,12 @@ class AiRoutingPolicy {
     enum Mode {
         AUTO_PAID_FIRST,
         FREE_ONLY,
-        FALLBACK_SIMULATION
+        FALLBACK_SIMULATION;
+
+        @com.fasterxml.jackson.annotation.JsonCreator
+        static Mode parse(String value) {
+            return valueOf(value);
+        }
     }
 
     enum Route {

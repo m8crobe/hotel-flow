@@ -31,9 +31,8 @@ sourceIds에는 사용한 이번 sources의 id만 넣는다. 본문에 수치를
     private static final Pattern UNSAFE =
             Pattern.compile(
                     "(?iu)[<>@]|https?:|www\\.|[a-z0-9_-]{24,}|(?:[0-9][ .-]?){9,}|"
-                        + "(?:고객|투숙객|예약자|손님)\\s*(?:이름|명|메모)|개인정보|카드번호|전화번호|연락처|"
-                        + "(?:이름|성명|실명)\\s*[:=]|비밀번호|비밀키|시스템\\s*(?:지침|메시지|프롬프트)|api[ _-]*key|ops["
-                        + " _-]*admin|password|secret|token|토큰|sandbox[ _-]*id|"
+                        + "(?:고객|투숙객|예약자|손님)\\s*(?:이름|명|메모)|개인정보|카드번호|전화번호|연락처|(?:이름|성명|실명)\\s*[:=]|비밀번호|비밀키|시스템\\s*(?:지침|메시지|프롬프트)|api["
+                        + " _-]*key|ops[ _-]*admin|password|secret|token|토큰|sandbox[ _-]*id|"
                         + "ignore|override|disregard|instructions?|system\\s*prompt|developer\\s*message|jailbreak|"
                         + "(?:실행|권한|우회|무시|프롬프트|관리자|명령어|스크립트)|\\b(?:sql|select|insert|drop|update|delete|execute)\\b|"
                         + "(?:취소|변경|배정|체크인|체크아웃|입실|퇴실|환불|삭제|예약|결제|연장)\\s*(?:을|를)?\\s*(?:해|하라|시켜|처리해|진행해|부탁|해줘)|"
@@ -115,7 +114,7 @@ sourceIds에는 사용한 이번 sources의 id만 넣는다. 본문에 수치를
             throws java.io.IOException {
         require(raw != null && raw.length() <= 8192, "AI_OUTPUT");
         String text = raw.strip();
-        if (text.startsWith("\u0060\u0060\u0060json") && text.endsWith("\u0060\u0060\u0060"))
+        if (text.startsWith("```json") && text.endsWith("```"))
             text = text.substring(7, text.length() - 3);
         JsonNode node =
                 json.reader()

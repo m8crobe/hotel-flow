@@ -28,6 +28,9 @@ import java.util.function.*;
 @SpringBootTest(
         properties = {
             "hotel.sandbox.max-active=3",
+            "GEMINI_PAID_API_KEY=",
+            "GEMINI_FREE_API_KEY=",
+            "OPS_ADMIN_KEY=",
             "hotel.simulation.auto=false",
             "hotel.simulation.guests=false",
             "hotel.seed-groups=0",
@@ -1367,9 +1370,30 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
         observe("reservations/" + stay.reservationNo()).andExpect(jsonPath("$.walkIn").value(true));
         var r = book("book", request("STD-T", 201, 0, 1, 1));
         observe("reservations/" + r.reservationNo()).andExpect(jsonPath("$.walkIn").value(false));
-        var changed = apply(r, "edit", (c,b) -> service.change(c,b,request("STD-T",201,0,2,1)));
-        apply(changed, "cancel", (c,b) -> service.cancel(c,b,false));
-        observe("penalties").andExpect(jsonPath("$.length()").value(2))
+        var changed =
+                apply(r, "edit", (c, b) -> service.change(c, b, request("STD-T", 201, 0, 2, 1)));
+        apply(changed, "cancel", (c, b) -> service.cancel(c, b, false));
+        observe("penalties")
+                .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].amount").value(55000));
+    }
+
+    @Test
+    void noModelKeysReturnsLocalSummaryAndRestoresChat() throws Exception {
+        mvc.perform(
+                        post("/api/ai/chat")
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content(
+                                        "{\"question\":\"운영 현황\",\"freeNoticeAcknowledged\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.metadata.apiType").value("FALLBACK"))
+                .andExpect(jsonPath("$.metadata.estimatedUsd").value(0.0))
+                .andExpect(jsonPath("$.hotelName").value(session.sandbox().hotelName()));
+        mvc.perform(get("/api/ai/chat/history").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].response.metadata.model").value("rules"));
+        mvc.perform(get("/api/ops-admin/ai/status").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isForbidden());
     }
 }
