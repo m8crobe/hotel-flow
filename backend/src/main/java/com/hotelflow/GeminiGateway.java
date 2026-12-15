@@ -59,7 +59,12 @@ class GeminiGateway {
     }
 
     boolean enabled(Route route) {
-        return projects.containsKey(route);
+        return client(route) != null;
+    }
+
+    ChatClient client(Route route) {
+        var project = projects.get(route);
+        return project == null ? null : project.chat();
     }
 
     // Exactly one SDK request. No recursive/automatic tool calls outside the budget guard.
@@ -75,8 +80,7 @@ class GeminiGateway {
                         .includeThoughts(false)
                         .toolCallbacks(tools)
                         .build();
-        return projects.get(route)
-                .chat()
+        return client(route)
                 .prompt()
                 .messages(new SystemMessage(system), new UserMessage(data))
                 .options(options)
