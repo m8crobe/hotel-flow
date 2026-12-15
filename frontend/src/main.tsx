@@ -1,49 +1,454 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import {
+  Activity,
+  BarChart3,
+  BedDouble,
+  Bell,
+  Building2,
+  CalendarDays,
+  CalendarRange,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Clock3,
+  CreditCard,
+  Files,
+  FlaskConical,
+  LayoutDashboard,
+  ListChecks,
+  MessagesSquare,
+  Network,
+  Pause,
+  Pencil,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Route,
+  SkipForward,
+  Sparkles,
+  Sunrise,
+  Users,
+  X,
+  Check,
+  PanelLeft,
+  ClipboardList,
+} from 'lucide-react'
+import {
+  Hotel,
+  useHotel,
+  useSession,
+  useWorkspace,
+  useData,
+  type Summary,
+  type Session,
+  shift,
+} from './api'
+import { Modal } from './ui'
+import { Overview } from './overview'
+import { Rooms, Calendar, Cleaning, Process } from './operations'
+import '@fontsource-variable/pretendard/dynamic-subset.css'
 import './style.css'
 
-const messages = {
-  checking: '연결 확인 중…',
-  up: 'API와 데이터베이스가 연결되었습니다.',
-  down: '연결할 수 없습니다. 서버와 DB 상태를 확인하세요.',
+const tabs = [
+  ['overview', '운영 현황', LayoutDashboard],
+  ['rooms', '객실 현황', BedDouble],
+  ['calendar', '배정 캘린더', CalendarRange],
+  ['cleaning', '청소 & 가상 직원', ListChecks],
+  ['trace', '프로세스 추적', Route],
+] as const
+const groups = [
+  ['체험', [['guest', '고객 체험', Users]]],
+  ['운영 관리', tabs],
+  [
+    '데이터 조회',
+    [
+      ['reservations', '예약 관리', ClipboardList],
+      ['payments', '결제 내역', CreditCard],
+      ['stats', '운영 통계', BarChart3],
+      ['events', '이벤트 로그', Files],
+    ],
+  ],
+  [
+    'AI 분석',
+    [
+      ['chat', 'AI 분석 챗봇', MessagesSquare],
+      ['usage', 'AI API 현황', Activity],
+      ['ax', 'AX 비교', Network],
+    ],
+  ],
+] as const
+const routes = groups.flatMap(
+  ([, items]) => [...items] as readonly (readonly [string, string, typeof Users])[],
+)
+function route() {
+  const [id, no] = location.hash.slice(1).split('/')
+  return { id: routes.some((t) => t[0] === id) ? id : 'overview', no: /^R\d+$/.test(no) ? no : '' }
 }
-
-function App() {
-  const [status, setStatus] = useState<keyof typeof messages>('checking')
-
-  useEffect(() => {
-    if (status !== 'checking') return
-
-    async function check() {
-      try {
-        const response = await fetch('/api/health', {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(8000),
-        })
-        setStatus(response.ok && (await response.json()).status === 'UP' ? 'up' : 'down')
-      } catch {
-        setStatus('down')
-      }
-    }
-    void check()
-  }, [status])
-
+function Brand() {
   return (
-    <main>
-      <header><span aria-hidden="true">✦</span> HotelFlow AX</header>
-      <section>
-        <img src="/hotel.svg" alt="" />
-        <div className="content">
-          <small>PHASE 0 &nbsp; / &nbsp; SYSTEM CHECK</small>
-          <h1>호텔 플로우 서울</h1>
-          <p role="status" className={status}>{messages[status]}</p>
-          <button disabled={status === 'checking'} onClick={() => setStatus('checking')}>
-            <span aria-hidden="true">↻</span> 연결 다시 확인
-          </button>
-        </div>
-      </section>
-    </main>
+    <div className="brand">
+      <svg width="32" height="34" viewBox="0 0 32 34" fill="currentColor">
+        <path d="M1 8 9 4v12l6-3v8l-6 3v6l-8 4zM17 4l8-4v25l-8 4z" />
+        <path opacity=".58" d="m26 1 5 3v25l-5-4zM10 5l5 3v4l-5 2z" />
+      </svg>
+      HotelFlow <small>AX</small>
+    </div>
   )
 }
-
-createRoot(document.getElementById('root')!).render(<App />)
+function Sidebar({ active, close }: { active: string; close: () => void }) {
+  const [collapsed, fold] = useState<string[]>([])
+  return (
+    <aside>
+      <Brand />
+      <nav>
+        {groups.map(([group, items]) => (
+          <div key={group}>
+            <button
+              className="group"
+              onClick={() =>
+                fold(
+                  collapsed.includes(group)
+                    ? collapsed.filter((v) => v !== group)
+                    : [...collapsed, group],
+                )
+              }
+            >
+              {group}
+              {collapsed.includes(group) ? <ChevronRight /> : <ChevronDown />}
+            </button>
+            {!collapsed.includes(group) &&
+              items.map(([id, title, Icon]) => (
+                <a key={id} href={'#' + id} onClick={close} className={active === id ? 'active' : ''}>
+                  <Icon />
+                  {title}
+                  {!tabs.some((t) => t[0] === id) && <small>예정</small>}
+                </a>
+              ))}
+          </div>
+        ))}
+      </nav>
+      <img className="skyline" src="/skyline.svg" alt="" />
+    </aside>
+  )
+}
+function HotelName() {
+  const { box, busy, command } = useWorkspace()
+  const [name, edit] = useState<string | null>(null)
+  if (name !== null)
+    return (
+      <form
+        className="rename"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (name.trim() && (await command('rename', { hotelName: name.trim() }))) edit(null)
+        }}
+      >
+        <input
+          aria-label="호텔명"
+          maxLength={40}
+          value={name}
+          autoFocus
+          onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') edit(null)
+          }}
+          onChange={(e) => edit(e.target.value)}
+        />
+        <button className="icon" aria-label="저장" disabled={busy || !name.trim()}>
+          <Check />
+        </button>
+        <button type="button" className="icon" aria-label="취소" onClick={() => edit(null)}>
+          <X />
+        </button>
+      </form>
+    )
+  return (
+    <button className="hotel" onClick={() => edit(box.hotelName)} title="호텔명 편집">
+      <Building2 />
+      <strong>{box.hotelName}</strong>
+      <Pencil size={14} />
+    </button>
+  )
+}
+function Controls() {
+  const { box, day, busy, command } = useWorkspace()
+  const [modal, open] = useState(''),
+    [target, date] = useState('')
+  const running = box.simState === 'RUNNING'
+  const close = () => open('')
+  const run = (path: string, body?: unknown) => {
+    close()
+    command(path, body)
+  }
+  return (
+    <>
+      <fieldset disabled={busy} className="controls">
+        <div className="clock">
+          <Clock3 />
+          <div>
+            <span>가상 시간</span>
+            <b>
+              {day.replaceAll('-', '.')} <strong>{box.virtualNow.slice(11, 19)}</strong>
+            </b>
+          </div>
+        </div>
+        <button
+          className="play"
+          title={running ? '일시정지' : '재생'}
+          onClick={() => run(running ? 'pause' : 'play')}
+        >
+          {running ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+        </button>
+        <div className="seg">
+          {[1, 10, 60, 360].map((n) => (
+            <button key={n} aria-pressed={box.simSpeed === n} onClick={() => run('speed', { speed: n })}>
+              {n}x
+            </button>
+          ))}
+        </div>
+        <i />
+        <div className="seg">
+          {[1, 3, 6].map((n) => (
+            <button key={n} onClick={() => run('advance', { minutes: n * 60 })}>
+              +{n}h
+            </button>
+          ))}
+        </div>
+        <button
+          className="tool"
+          title="지정 시각 이동"
+          onClick={() => {
+            date(shift(day, 1) + 'T09:00')
+            open('지정 시각 이동')
+          }}
+        >
+          <CalendarDays />
+          <span>시간 이동</span>
+        </button>
+        <button className="tool" title="다음 이벤트" onClick={() => run('next-event')}>
+          <SkipForward />
+          <span>다음 이벤트</span>
+        </button>
+        <button className="tool" title="다음 날 09시" onClick={() => run('next-day')}>
+          <Sunrise />
+          <span>다음 날</span>
+        </button>
+        <button className="tool scenario" title="시나리오" onClick={() => open('시나리오 실행')}>
+          <FlaskConical />
+          시나리오
+          <ChevronDown size={14} />
+        </button>
+        <button
+          className="tool"
+          title="처음부터 초기화"
+          aria-label="처음부터 초기화"
+          onClick={() => open('처음부터 초기화')}
+        >
+          <RotateCcw />
+          <span>처음부터 초기화</span>
+        </button>
+      </fieldset>
+      {modal && (
+        <Modal title={modal} close={close}>
+          {modal === '지정 시각 이동' ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                run('advance', { target })
+              }}
+            >
+              <p>현재 가상 시각부터 최대 7일 후까지 이동할 수 있습니다.</p>
+              <input
+                aria-label="지정 시각"
+                type="datetime-local"
+                required
+                value={target}
+                min={box.virtualNow.slice(0, 16)}
+                max={shift(day, 7) + box.virtualNow.slice(10, 16)}
+                onChange={(e) => date(e.target.value)}
+              />
+              <button className="btn primary">이동</button>
+            </form>
+          ) : modal === '시나리오 실행' ? (
+            <>
+              <h3>체크아웃 지연 & 청소 병목</h3>
+              <p>
+                연속 숙박 예약을 생성합니다. {dateLabel(shift(day, 2))} 14:50 퇴실과 15:00 입실이 겹치는
+                상황을 관찰하세요.
+              </p>
+              <button className="btn primary" onClick={() => run('preset')}>
+                시나리오 실행
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                현재 호텔명, 예약과 운영 이력이 삭제됩니다. 새 샌드박스로 시작할까요? 되돌릴 수 없습니다.
+              </p>
+              <div className="row">
+                <button className="btn" onClick={close}>
+                  취소
+                </button>
+                <button className="btn danger" onClick={() => run('reset')}>
+                  초기화 확인
+                </button>
+              </div>
+            </>
+          )}
+        </Modal>
+      )}
+    </>
+  )
+}
+function dateLabel(s: string) {
+  return s.replaceAll('-', '.')
+}
+function App({
+  session,
+  expire,
+  reset,
+}: {
+  session: Session
+  expire: () => void
+  reset: (s: Session) => void
+}) {
+  const hotel = useHotel(session, expire, reset)
+  return (
+    <Hotel.Provider value={hotel}>
+      <Layout />
+    </Hotel.Provider>
+  )
+}
+function Layout() {
+  const [{ id, no }, navigate] = useState(route)
+  const [menu, toggle] = useState(false),
+    [help, show] = useState(false)
+  const { stream, refresh, notice, tell, busy, box } = useWorkspace()
+  const summary = useData<Summary>('operations/summary')
+  const alerts = summary.value?.alerts.length
+  useEffect(() => {
+    const move = () => {
+      navigate(route())
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', move)
+    return () => window.removeEventListener('hashchange', move)
+  }, [])
+  const pages: Record<string, ReactNode> = {
+    overview: <Overview summary={summary} />,
+    rooms: <Rooms />,
+    calendar: <Calendar />,
+    cleaning: <Cleaning alerts={summary.value?.alerts ?? []} />,
+    trace: <Process key={no} no={no} />,
+  }
+  return (
+    <div className={menu ? 'shell toggled' : 'shell'}>
+      <Sidebar
+        active={id}
+        close={() => {
+          if (innerWidth <= 960) toggle(false)
+        }}
+      />
+      <div className="veil" onClick={() => toggle(false)} />
+      <main>
+        <header>
+          <button className="icon menu" title="메뉴" onClick={() => toggle(!menu)}>
+            <PanelLeft />
+          </button>
+          <HotelName />
+          <span className={'connection ' + (stream === '실시간 연결' ? 'live' : '')} role="status">
+            <i />
+            {stream}
+          </span>
+          <button
+            className="icon bell"
+            title="운영 경보"
+            onClick={() => {
+              location.hash = 'overview'
+              setTimeout(
+                () => document.getElementById('alerts')?.scrollIntoView({ behavior: 'smooth' }),
+                120,
+              )
+            }}
+          >
+            <Bell />
+            {!!alerts && <b>{alerts}</b>}
+          </button>
+          <button title="도움말" className="icon" onClick={() => show(true)}>
+            <CircleHelp />
+          </button>
+        </header>
+        <Controls />
+        <div className="tabs">
+          {tabs.map(([path, name, Icon]) => (
+            <a href={'#' + path} key={path} className={id === path ? 'selected' : ''}>
+              <Icon />
+              {name}
+            </a>
+          ))}
+        </div>
+        <div className="content">
+          <div className="heading">
+            <h1>{routes.find((t) => t[0] === id)?.[1]}</h1>
+            <span className={box.simState === 'RUNNING' ? 'updated running' : 'updated'}>
+              {busy ? '처리 중…' : box.simState === 'RUNNING' ? '시뮬레이션 진행 중' : '일시정지'}
+            </span>
+            <button
+              onClick={() => {
+                refresh()
+                tell('최신 데이터를 요청했습니다.')
+              }}
+              className="btn"
+            >
+              <RefreshCw />
+              새로고침
+            </button>
+          </div>
+          {pages[id] ?? (
+            <section className="empty">
+              <Sparkles />이 메뉴는 {['chat', 'usage', 'ax'].includes(id) ? 'AI 분석 단계' : 'Step 2-C'}
+              에서 연결됩니다.<a href="#overview">운영 현황으로 이동</a>
+            </section>
+          )}
+        </div>
+      </main>
+      {help && (
+        <Modal title="시뮬레이션 도움말" close={() => show(false)}>
+          <p>60x에서는 실제 1초가 가상 1분입니다. 시간 이동을 해도 중간 업무는 순서대로 처리됩니다.</p>
+          <p>
+            시나리오에서 청소 병목을 만든 뒤, 이틀 뒤 15시로 이동해 청소 대기열을 확인해 보세요.
+            예약번호를 누르면 처리 과정을 추적할 수 있습니다.
+          </p>
+          <p>
+            마지막 활동부터 최대 14일간 이 브라우저에서 복원할 수 있습니다. 초기화하면 이전 데이터가
+            삭제됩니다.
+          </p>
+        </Modal>
+      )}
+      {notice && (
+        <button role="status" className="toast" onClick={() => tell('')}>
+          {notice}
+          <X />
+        </button>
+      )}
+    </div>
+  )
+}
+function Root() {
+  const { session, error, load, reset } = useSession()
+  return session ? (
+    <App key={session.sandbox.sandboxId} session={session} reset={reset} expire={load} />
+  ) : (
+    <div className="splash">
+      <Brand />
+      {error || '호텔 운영 정보를 불러오고 있습니다…'}
+      {error && (
+        <button className="btn" onClick={load}>
+          다시 연결
+        </button>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<Root />)
