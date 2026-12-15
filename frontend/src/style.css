@@ -1526,14 +1526,86 @@ dd {
   border-radius: 10px;
   background: #f6f9fc;
 }
-.graphs h3 {
-  font-size: 15px;
+.stats .range,
+.statsTable .sectionHead span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.stats .range {
+  margin: 0 20px;
+}
+.stats .sectionHead {
+  padding-bottom: 10px;
+}
+.stats .seg button {
+  font-size: 13px;
+  min-width: 58px;
+}
+.statsTable td:not(:first-child),
+.statsTable th:not(:first-child) {
+  text-align: right;
+  padding-inline: 10px;
+}
+.statsTable th:not(:first-child) button {
+  margin-left: auto;
+}
+.chartHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.chartHead select {
+  border: 0;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 0;
+  background: transparent;
+  min-height: 30px;
+}
+.chartHead small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.graphs strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.graphs .ends {
+  margin-top: 9px;
+}
+.ends.single {
+  justify-content: center;
+}
+@media (max-width: 590px) {
+  .graphs {
+    padding: 14px 12px;
+  }
+  .stats .sectionHead {
+    padding-inline: 12px;
+  }
+  .stats .range {
+    margin-inline: 12px;
+  }
+  .stats .seg {
+    width: 100%;
+  }
+  .stats .seg button {
+    flex: 1;
+    min-width: 0;
+    padding: 0 2px;
+    font-size: 12px;
+  }
 }
 .bars {
   display: flex;
   gap: 3px;
   position: relative;
-  height: 140px;
+  height: 120px;
 }
 .bars .baseline {
   position: absolute;
@@ -1550,8 +1622,9 @@ dd {
 }
 .bars i {
   position: absolute;
-  left: 10%;
-  right: 10%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(80%, 46px);
   background: #0ab49d;
   border-radius: 3px;
 }

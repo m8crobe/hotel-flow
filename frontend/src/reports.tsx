@@ -1,20 +1,12 @@
 import { useState } from 'react'
-import {
-  useData,
-  useWorkspace,
-  useFilter,
-  time,
-  shift,
-  dateText,
-  type Stay,
-  type Trace,
-  type Daily,
-} from './api'
+import { useData, useWorkspace, useFilter, time, shift, type Stay, type Trace, type Daily } from './api'
 import {
   Badge,
   Filter,
   Find,
   Grid,
+  type Column,
+  Empty,
   StayModal,
   TraceModal,
   Modal,
@@ -199,97 +191,173 @@ export function Payments() {
     </>
   )
 }
-type Day = Daily & { cancellationRate: number; occupied: number; cancelled: number }
+type Period = Daily & {
+  period: string
+  endDate: string
+  cancellationRate: number
+  cancelled: number
+  payments: number
+  refunds: number
+  noShows: number
+}
 const pct = (v: number) => Number((v * 100).toFixed(1)) + '%'
+const count = (v: number) => v.toLocaleString('ko-KR') + '건'
+const units = [
+  ['DAILY', '일별'],
+  ['MONTHLY', '월별'],
+  ['QUARTERLY', '분기별'],
+  ['YEARLY', '연도별'],
+] as const
+const indicators = [
+  ['occupancyRate', '평균 점유율', pct],
+  ['payments', '총 결제액', money],
+  ['refunds', '환불액', money],
+  ['revenue', '순매출', money],
+  ['reservations', '예약', count],
+  ['cancelled', '취소', count],
+  ['cancellationRate', '취소율', pct],
+  ['noShows', '노쇼', count],
+] as const
+
+function PeriodChart({
+  rows,
+  initial,
+  open,
+}: {
+  rows: Period[]
+  initial: number
+  open: (row: Period) => void
+}) {
+  const [index, setIndex] = useState(initial)
+  const [key, title, format] = indicators[index]
+  const max = Math.max(0.01, ...rows.map((d) => Math.abs(d[key])))
+  const negative = rows.some((d) => d[key] < 0)
+  const zero = negative ? '50%' : '0%'
+  const latest = rows[rows.length - 1]
+  const single = rows.length === 1
+  return (
+    <div>
+      <div className="chartHead">
+        <select
+          aria-label={title + ' 차트 지표'}
+          value={index}
+          onChange={(e) => setIndex(Number(e.target.value))}
+        >
+          {indicators.map(([, name], i) => (
+            <option key={name} value={i}>
+              {name}
+            </option>
+          ))}
+        </select>
+        <small>{latest.period}</small>
+      </div>
+      <strong>{format(latest[key])}</strong>
+      <div className="bars">
+        <span className="baseline" style={{ bottom: zero }} />
+        {rows.map((d) => (
+          <button
+            key={d.period}
+            onClick={() => open(d)}
+            title={d.period + ' · ' + title + ' ' + format(d[key])}
+          >
+            <i
+              style={{
+                height: Math.max(1, (Math.abs(d[key]) * (negative ? 52 : 104)) / max) + 'px',
+                top: d[key] >= 0 ? 'auto' : '50%',
+                bottom: d[key] >= 0 ? zero : 'auto',
+              }}
+            />
+          </button>
+        ))}
+      </div>
+      <div className={single ? 'ends single' : 'ends'}>
+        {rows[0].period}
+        {!single && <span>{latest.period}</span>}
+      </div>
+    </div>
+  )
+}
+
 export function Stats() {
   const { day } = useWorkspace()
-  const [period, set] = useState(7),
-    [detail, open] = useState<Day>()
-  const { value, error } = useData<Day[]>(
-    'operations/daily?from=' + shift(day, 1 - period) + '&to=' + day,
+  const [unit, setUnit] = useState<(typeof units)[number][0]>('DAILY')
+  const [dailyDays, setDaily] = useState(7)
+  const [longDays, setLong] = useState(30)
+  const [detail, open] = useState<Period>()
+  const daily = unit === 'DAILY'
+  const days = daily ? dailyDays : longDays
+  const from = shift(day, 1 - days)
+  const { value, error } = useData<Period[]>(
+    'operations/statistics?granularity=' + unit + '&from=' + from + '&to=' + day,
   )
-  const series = [
-    ['occupancyRate', '점유율'],
-    ['revenue', '순매출'],
-    ['cancellationRate', '취소율'],
-  ] as const
   return (
     <>
-      <section>
+      <section className="stats">
         <div className="sectionHead">
-          <h2>일별 운영 지표</h2>
-          <div className="seg">
-            {[7, 14, 30].map((n) => (
-              <button key={n} aria-pressed={period === n} onClick={() => set(n)}>
+          <div className="seg" role="group" aria-label="집계 단위">
+            {units.map(([key, title]) => (
+              <button key={key} aria-pressed={unit === key} onClick={() => setUnit(key)}>
+                {title}
+              </button>
+            ))}
+          </div>
+          <div className="seg" role="group" aria-label="조회 기간">
+            {(daily ? [7, 14, 30] : [30, 90, 180, 365]).map((n) => (
+              <button
+                key={n}
+                aria-pressed={days === n}
+                onClick={() => (daily ? setDaily(n) : setLong(n))}
+              >
                 최근 {n}일
               </button>
             ))}
           </div>
         </div>
+        <p className="range">
+          {from} ~ {day} · 선택한 기간에 포함된 날짜만 집계합니다.
+        </p>
         {!value ? (
           <Pending error={error} />
+        ) : !value.length ? (
+          <Empty />
         ) : (
           <div className="graphs">
-            {series.map(([k, title]) => {
-              const max = Math.max(0.01, ...value.map((d) => Math.abs(d[k])))
-              const negative = value.some((d) => d[k] < 0)
-              const zero = negative ? '50%' : '0%'
-              const format = k === 'revenue' ? money : pct
-              return (
-                <div key={k}>
-                  <h3>
-                    {title} · 오늘 {format(value.at(-1)![k])}
-                  </h3>
-                  <div className="bars">
-                    <span className="baseline" style={{ bottom: zero }} />
-                    {value.map((d) => (
-                      <button key={d.date} onClick={() => open(d)} title={d.date + ' ' + format(d[k])}>
-                        <i
-                          style={{
-                            height: Math.max(1, (Math.abs(d[k]) * (negative ? 60 : 120)) / max) + 'px',
-                            top: d[k] >= 0 ? 'auto' : '50%',
-                            bottom: d[k] >= 0 ? zero : 'auto',
-                          }}
-                        />
-                      </button>
-                    ))}
-                  </div>
-                  <div className="ends">
-                    {dateText(value[0].date)}
-                    <span>{dateText(day)}</span>
-                  </div>
-                </div>
-              )
-            })}
+            {[0, 3, 6].map((i) => (
+              <PeriodChart key={i} rows={value} initial={i} open={open} />
+            ))}
           </div>
         )}
       </section>
-      {value && (
-        <section>
-          <Grid
+      {value && value.length > 0 && (
+        <section className="statsTable">
+          <div className="sectionHead">
+            <h2>{units.find(([key]) => key === unit)?.[1]} 운영 지표</h2>
+            <span>결제·환불은 거래일, 예약·취소는 예약 생성일, 노쇼는 확정일 기준</span>
+          </div>
+          <Grid<Period>
             rows={value}
-            id={(d) => d.date}
+            id={(d) => d.period}
             onRow={open}
             columns={[
-              ['영업일', (d) => d.date, (d) => d.date],
-              ['점유율', (d) => d.occupancyRate, (d) => pct(d.occupancyRate)],
-              ['순매출', (d) => d.revenue, (d) => money(d.revenue)],
-              ['예약', (d) => d.reservations, (d) => d.reservations],
-              ['취소율', (d) => d.cancellationRate, (d) => pct(d.cancellationRate)],
+              ['기간', (d) => d.period, (d) => <b>{d.period}</b>],
+              ...indicators.map(([key, title, format]): Column<Period> => [
+                title,
+                (d) => d[key],
+                (d) => format(d[key]),
+              ]),
             ]}
           />
         </section>
       )}
       {detail && (
-        <Modal title={detail.date} close={() => open(undefined)}>
+        <Modal title={detail.period + ' 운영 지표'} close={() => open(undefined)}>
+          <p>
+            {detail.date} ~ {detail.endDate}
+          </p>
           <Facts
-            items={{
-              점유: detail.occupied + '실',
-              순매출: money(detail.revenue),
-              예약: detail.reservations,
-              취소: detail.cancelled,
-              취소율: pct(detail.cancellationRate),
-            }}
+            items={Object.fromEntries(
+              indicators.map(([key, title, format]) => [title, format(detail[key])]),
+            )}
           />
         </Modal>
       )}
