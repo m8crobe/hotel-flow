@@ -1,6 +1,6 @@
 # 아키텍처와 데이터 경계
 
-Step 3-A의 HTTP 실행 경로는 React 또는 Swagger UI → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React는 고객 체험 모달과 운영 관찰 화면 8종을 제공한다. V7은 AI 분석과 전역 비용 원장, 관리자 인증 실패 기록, 예약 메모 제한을 추가한다. V8은 기존 세션의 가상 시각·재생 상태를 보존하고 배속을 새 기준 1x로 이관한다. STD-D 정원과 베드 요금은 새 견적부터 적용한다.
+Step 3-A의 HTTP 실행 경로는 React 또는 Swagger UI → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React는 고객 체험 모달과 운영 관찰 화면 8종을 제공한다. V7은 AI 분석과 전역 비용 원장, 관리자 인증 실패 기록, 예약 메모 제한을 추가한다. V8은 기존 세션의 가상 시각·재생 상태를 보존하고 배속을 새 기준 1x로 이관한다. STD-D 정원과 베드 요금은 새 견적부터 적용한다. V9는 AI 감사 로그에 도구 이름 배열과 요청별 순서 조회 인덱스를 추가한다.
 
 ## 통합 워크스페이스
 
@@ -102,7 +102,7 @@ erDiagram
 
 - 인증된 Principal에서 `SandboxContext`를 만든다. `AiReadService`는 도구별로 짧은 읽기 전용 REPEATABLE READ 트랜잭션에서 업무 집계를 얻는다. `hotel.ai_trace`는 예약 추적의 허용 열만 투영한다. 가상 시계는 외부 모델 응답 중에도 계속 진행하므로 각 근거에 조회 가상 시각을 붙인다.
 - 샌드박스마다 `ai_preference` 한 행과 `ai_chat_message`의 질문·구조화 답변 쌍을 보관한다. 삭제 시 둘 다 CASCADE 처리한다. `ai_request`의 세션과 요청 키 해시는 한 쌍만 허용한다. 샌드박스 삭제 시 세션 참조가 NULL이 되고 일일 카운터와 전역 정산 근거는 유지된다.
-- 전역 `ai_budget_state`를 잠근 짧은 트랜잭션으로 요청 접수와 매 회차의 비용 예약·정산을 처리한다. `ai_usage_log`는 요청별 복수 호출, `ai_switch_history`는 경로 결정과 주기 전환, `ai_security_audit_log`는 원문 없는 사유 코드, `ops_admin_attempt`는 직접 접속 IP 해시별 관리자 인증 실패를 보존한다. 외부 HTTP 호출은 잠금 밖에서 실행한다.
+- 전역 `ai_budget_state`를 잠근 짧은 트랜잭션으로 요청 접수와 매 회차의 비용 예약·정산을 처리한다. `ai_usage_log`는 요청별 복수 호출, `ai_switch_history`는 경로 결정과 주기 전환, `ai_security_audit_log`는 사유 코드와 서버가 허용한 도구 이름만 담은 `tool_names`, `ops_admin_attempt`는 직접 접속 IP 해시별 관리자 인증 실패를 보존한다. 외부 HTTP 호출은 잠금 밖에서 실행한다.
 - [AI 설계](AI_DESIGN.md)의 수동 월 전환, 사전 고지, 호출 상한을 적용한다. 새 예약과 메모 변경에는 앱 검증과 V7 트리거를 적용한다. 이전 200자 초과 메모를 소급 절단하지 않는다.
 
 ## 격리와 동시성
