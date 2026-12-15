@@ -2,7 +2,7 @@
 
 HotelFlow AX는 가상 고객과 가상 직원이 자율 운영하는 호텔에 실제 사용자가 개입하면 어떤 일이 생기는지 관찰하는 이산사건 시뮬레이션(DES) 프로젝트다. `[고객 체험]` 탭에서 사용자는 1~2클릭으로 시뮬레이터가 예측할 수 없는 외부 이벤트를 발생시킨다. 독립적인 호텔 예약 서비스는 범위에서 제외한다. AI는 해당 체험자의 업무 데이터를 조회해 근거와 함께 설명한다.
 
-**Phase 2 완료** · 호텔 업무 API와 자율 고객·직원, 가상 시간 제어, SSE, 고객 체험 및 운영 관찰 화면 9종을 제공한다. 첫 접속부터 60배속으로 진행한다. AI와 관리자 기능은 [이후 단계](docs/HANDOFF.md)에 연결한다.
+**Step 3-A 백엔드 완료** · 호텔 업무 API와 자율 고객·직원, 가상 시간 제어, SSE, 고객 체험 및 운영 관찰 화면 9종을 제공한다. 첫 접속부터 60배속으로 진행한다. 읽기 전용 운영 분석과 비용·관리자 제어는 API로 제공한다. 채팅 화면은 Step 3-C에서 연결한다.
 
 ## 운영 워크스페이스 사용법
 
@@ -29,7 +29,7 @@ HotelFlow AX는 가상 고객과 가상 직원이 자율 운영하는 호텔에 
 ## 구성
 
 - `frontend/` — React 19, TypeScript, Vite. 개발 서버가 같은 출처의 `/api` 요청을 백엔드로 전달한다.
-- `backend/` — Java 21, Maven Wrapper, Spring Boot 3.5.x, Spring Security, MyBatis 3.0.x, Flyway. Springdoc OpenAPI와 Swagger UI를 제공한다. Spring AI 1.1.x Google GenAI 모델 호출은 꺼져 있다.
+- `backend/` — Java 21, Maven Wrapper, Spring Boot 3.5.x, Spring Security, MyBatis 3.0.x, Flyway. Springdoc OpenAPI와 Swagger UI를 제공한다. Spring AI 1.1.8 Google GenAI는 키와 모델·단가 설정이 없으면 로컬 요약으로 동작한다.
 - `docker-compose.yml` — 로컬 PostgreSQL 17 한 개. 기준정보는 공유하고 업무 행은 `sandbox_id`로 격리한다. 가상 고객과 실제 사용자는 같은 업무 서비스를 거친다.
 
 ## 로컬 실행
@@ -118,6 +118,15 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 | 직원별 작업과 가용 시각 | `/api/operations/staff` |
 | 일별 점유율·순매출·취소율 | `/api/operations/daily?from=2026-06-15&to=2026-06-18` |
 | 가상 직원의 업무 이력 | `/api/operations/events?actorType=VIRTUAL_STAFF&after=0` |
+
+## 운영 분석 API 사용법
+
+1. Swagger UI에서 샌드박스 토큰으로 인증한 후 `GET /api/ai/status`에서 내 모드·허용 모델 별칭·현재 경로·제한 사유를 확인한다. 무료 API 모드는 가상 데이터 전용이다. 개인정보를 입력하지 않는다.
+2. 외부 호출 없이 확인하려면 `PATCH /api/sandboxes/current/ai-preference`로 `{"mode":"FALLBACK_SIMULATION","model":"standard"}`를 보낸다. 모드와 별칭 중 하나만 바꿔도 된다.
+3. `POST /api/ai/chat`으로 `{"question":"오늘 객실 점유율과 청소 대기는 어때?"}`를 보낸다. 재시도할 때는 같은 `Idempotency-Key`를 사용한다. 응답에 호텔명, 요약, 위험 요인, 추천 조치, 근거와 비용이 담긴다.
+4. `GET /api/ai/chat/history`에서 질문과 답변을 시간순으로 확인한다. 체험 초기화 시 해당 대화가 지워지고 서버의 전역 비용은 유지된다.
+
+유료·무료 호출을 열기 전에 [프로젝트와 지출 한도 설정](docs/DEPLOYMENT.md#유료-경로를-열기-전)과 [무료 전송 조건](docs/AI_DESIGN.md)을 확인한다. 운영자 키는 Swagger나 브라우저에 입력하지 않는다.
 
 ## 문서 찾기
 

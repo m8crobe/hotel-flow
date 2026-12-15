@@ -1,6 +1,6 @@
 # 아키텍처와 데이터 경계
 
-Step 2-C의 HTTP 실행 경로는 React 또는 Swagger UI → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React는 고객 체험과 운영 관찰 화면 9종을 제공한다. AI는 후속 설계다.
+Step 3-A의 HTTP 실행 경로는 React 또는 Swagger UI → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React는 고객 체험과 운영 관찰 화면 9종을 제공한다. V7은 AI 분석과 전역 비용 원장, 관리자 인증 실패 기록, 예약 메모 제한을 추가한다.
 
 ## 통합 워크스페이스
 
@@ -94,7 +94,14 @@ erDiagram
 - `reservation`의 입퇴실 시각과 상태가 투숙 이력이다. `room_assignment`는 변경 전 배정을 비활성화해 이력을 보존한다. `payment_transaction`은 양수 금액과 PAYMENT·ADDITIONAL·REFUND를 사용한다. 매출은 결제 합계에서 환불 합계를 뺀다.
 - `simulation_event`는 `(sandbox_id, due_at, priority, seq)` 순서로 처리한다. `(sandbox_id, event_key)`가 유일하며 예약번호 없는 수요 사건도 포함한다. `HotelClock`이 한 건씩 소비하면서 후속 사건을 다시 조회한다. `cleaning_task`는 작업 상태를 보관하고 직원·객실별 부분 유일 인덱스로 중복 작업을 차단한다.
 
-선택 입력 `guestName`은 40자 이내의 가명으로 `guest`와 `reservation.guest_name`에 함께 저장한다. 생략한 경우 생성 시 자동 부여하며 변경 시에는 기존 이름을 유지한다. 실제 이름 입력을 요구하지 않는다. `reservation.special_request`는 선택 입력 예약 메모로, 생략하거나 공백만 입력하면 NULL을 저장한다. 두 필드는 업무 명령으로 해석하지 않는다. AI 조회용 뷰와 `reservationTrace` 응답에서 두 원문을 제외한다. 저장된 텍스트가 모델에 유입되지 않는지 [예약 데이터 검증](SECURITY.md#예약-데이터의-간접-프롬프트-인젝션-검증)에서 확인한다.
+선택 입력 `guestName`은 40자 이내의 가명으로 `guest`와 `reservation.guest_name`에 함께 저장한다. 생략한 경우 생성 시 자동 부여하며 변경 시에는 기존 이름을 유지한다. 실제 이름 입력을 요구하지 않는다. `reservation.special_request`는 최대 200자 선택 입력 예약 메모로, 생략하거나 공백만 입력하면 NULL을 저장한다. 두 필드는 업무 명령으로 해석하지 않는다. AI 조회용 뷰와 `getReservationProcessTrace` 응답에서 두 원문을 제외한다. 저장된 텍스트가 모델에 유입되지 않는지 [예약 데이터 검증](SECURITY.md#예약-데이터의-간접-프롬프트-인젝션-검증)에서 확인한다.
+
+### AI 분석과 전역 원장
+
+- 인증된 Principal에서 `SandboxContext`를 만든다. `AiReadService`는 도구별로 짧은 읽기 전용 REPEATABLE READ 트랜잭션에서 업무 집계를 얻는다. `hotel.ai_trace`는 예약 추적의 허용 열만 투영한다. 가상 시계는 외부 모델 응답 중에도 계속 진행하므로 각 근거에 조회 가상 시각을 붙인다.
+- 샌드박스마다 `ai_preference` 한 행과 `ai_chat_message`의 질문·구조화 답변 쌍을 보관한다. 삭제 시 둘 다 CASCADE 처리한다. `ai_request`의 세션과 요청 키 해시는 한 쌍만 허용한다. 샌드박스 삭제 시 세션 참조가 NULL이 되고 일일 카운터와 전역 정산 근거는 유지된다.
+- 전역 `ai_budget_state`를 잠근 짧은 트랜잭션으로 요청 접수와 매 회차의 비용 예약·정산을 처리한다. `ai_usage_log`는 요청별 복수 호출, `ai_switch_history`는 경로 결정과 주기 전환, `ai_security_audit_log`는 원문 없는 사유 코드, `ops_admin_attempt`는 직접 접속 IP 해시별 관리자 인증 실패를 보존한다. 외부 HTTP 호출은 잠금 밖에서 실행한다.
+- [AI 설계](AI_DESIGN.md)의 수동 월 전환, 사전 고지, 호출 상한을 적용한다. 새 예약과 메모 변경에는 앱 검증과 V7 트리거를 적용한다. 이전 200자 초과 메모를 소급 절단하지 않는다.
 
 ## 격리와 동시성
 
@@ -141,6 +148,12 @@ erDiagram
 | POST /simulation/presets/cleaning-bottleneck | 이틀 연속 예약을 생성해 지연 퇴실과 청소 대기를 유발 |
 | POST /simulation/reset | 새 토큰 발급. 호텔명은 유지하고 `sameSeed=false`로 새 시드 선택 |
 | GET /sandboxes/current/events/stream | `text/event-stream`. 인증 필요. 재접속은 `Last-Event-ID` 또는 `after`, 연결 초과 시 429 |
+| PATCH /sandboxes/current/ai-preference | 체험별 mode 및 model 별칭 선택 |
+| GET /ai/status | 현재 후보 경로·제한 사유와 본인 사용량, 무료 전송 고지 |
+| POST /ai/chat | question과 선택 freeNoticeAcknowledged로 읽기 전용 분석 요청 |
+| GET /ai/chat/history | 본인 질문과 답변 쌍을 시간순으로 조회 |
+
+운영자 전용 경로는 공개 OpenAPI에서 제외한다. [운영자 절차](DEPLOYMENT.md#유료-경로를-열기-전)를 따른다.
 
 오류 응답에는 안정적인 `code`와 사용자에게 보여 줄 한국어 `message`를 함께 담는다. 예를 들어 `ROOM_NOT_READY`이면 도착 기록을 보존하고 입실을 대기한다. `SANDBOX_INVALID_OR_EXPIRED`이면 새 세션을 발급받는다. 서버는 만료된 토큰으로 들어온 업무 요청을 새 체험에 자동 재실행하지 않는다.
 

@@ -22,15 +22,19 @@
 | hotel.sandbox.ttl | 14d | application.yml의 슬라이딩 만료 기간. 기존 HOTEL_TTL_MINUTES 설정은 더 이상 사용하지 않는다 |
 | HOTEL_MAX_ACTIVE_SANDBOXES | 100 | hotel.sandbox.max-active. 1 이상이며 모든 인스턴스에서 같은 값을 사용한다 |
 | HOTEL_CLEANUP_MS | 600000 | 만료 및 상한 초과 정리 주기(ms). 발급·초기화 때도 정리 |
-| GEMINI_PAID_API_KEY, GEMINI_PAID_MODEL | 비어 있음 | Phase 4 유료 프로젝트 전용 키와 허용 모델 코드 |
+| GEMINI_PAID_API_KEY, GEMINI_PAID_MODEL | 비어 있음 | 유료 프로젝트 전용 키와 허용 모델 코드 |
 | GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS, GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS | 비어 있음 | 유료 모델의 입력·출력 100만 토큰당 보수적 USD 단가. 둘 다 양수여야 한다 |
-| GEMINI_FREE_API_KEY, GEMINI_FREE_MODEL | 비어 있음 | Phase 4 무료 프로젝트 전용 키와 허용 모델 코드 |
+| GEMINI_FREE_API_KEY, GEMINI_FREE_MODEL | 비어 있음 | 무료 프로젝트 전용 키와 허용 모델 코드 |
 | GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS, GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS | 비어 있음 | 무료 모델의 입력·출력 100만 토큰당 USD 단가. 무료 조건 확인 후 각각 0을 명시한다 |
-| AI_ROUTING_MODE | PAID_FIRST | Phase 4. FREE_FIRST, PAID_ONLY도 허용 |
-| AI_PAID_SWITCH_THRESHOLD_USD | 8.00 | Phase 4 서버 전체 전환 기준. 값이 유효하지 않으면 유료 차단 |
-| OPS_ADMIN_KEY | 비어 있음 | Phase 4 서버 전용 고강도 비밀. 미설정 시 관리자 접근 차단 |
+| AI_ROUTING_MODE | PAID_FIRST | FREE_FIRST, PAID_ONLY도 허용 |
+| AI_PAID_SWITCH_THRESHOLD_USD | 8.00 | 서버 전체 전환 기준. 값이 유효하지 않으면 유료 차단 |
+| AI_KRW_PER_USD | 1500 | 원화 표시용 추정 환율, 실시간 환율이 아님 |
+| AI_SESSION_LIMIT | 20 | 샌드박스별 질문 상한 |
+| AI_IP_DAILY_LIMIT, AI_DAILY_LIMIT | 100, 1000 | UTC 일별 IP·전체 상한. 질문과 외부 호출 수에 각각 적용 |
+| AI_MAX_OUTPUT_TOKENS | 1024 | 회차당 최대 출력, 1~8192 |
+| OPS_ADMIN_KEY | 비어 있음 | 서버 전용 고강도 비밀. 미설정 시 관리자 접근 차단 |
 
-Step 2-A에서 AI 및 관리자 설정은 예약된 이름이다. 값을 넣어도 API가 활성화되지 않는다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
+키와 모델 코드, 경로별 입력·출력 단가가 모두 유효해야 해당 외부 경로가 활성화된다. 빈 값이면 규칙 기반 요약을 사용할 수 있다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
 
 ## 0원 목표 배포안 (미배포)
 
@@ -48,5 +52,6 @@ SSE 경로는 프록시 버퍼링을 끄고 10초 하트비트가 통과하도�
 1. Google AI Studio에서 유료 `hotel-flow`와 무료 `hotel-flow-free`의 프로젝트 ID, 결제 연결 여부와 키 소속을 분리해 확인한다. 각각 필요한 API에만 키 사용을 제한하고 서버 비밀 저장소에 넣는다. 무료 프로젝트에 유료 키를 재사용하지 않는다.
 2. 유료 프로젝트의 AI Studio 결제·사용량 설정에서 프로젝트 지출 한도(Project Spend Cap) 지원 여부, 통화, 기간과 최소 설정액을 확인한다. 지원하면 월 **USD 9.00**으로 저장한 후 해당 프로젝트를 다시 열어 적용값을 확인한다. 메뉴가 없거나 이 금액을 적용할 수 없으면 유료 경로를 열지 않는다. Cloud Billing 예산 알림은 강제 차단 기능이 없다.
 3. 월 $10 크레딧의 실제 지급·만료일과 적용 대상 모델을 확인한다. 앱 한도를 $8.00으로 두고 단가표와 동시 비용 예약 검증 후에만 연다. 공급자 지연, 타 서비스 사용, 단가 변경에 따라 선불 8,000원이 차감될 수 있다. 실시간 잔액 조회나 완전한 지출 방지를 약속하지 않는다.
-4. 긴급 중단은 인증된 `POST /api/ops-admin/ai/stop`으로 외부 송신을 막는다. 진행 중인 요청과 UNKNOWN을 대조한다. 월초에는 자동 리셋하지 않는다. 실제 크레딧 지급, 한도, 미정산분을 재확인한 뒤 `POST /api/ops-admin/ai/resume`에 기간 식별자와 사유를 전달한다. 같은 기간 재개는 기존 사용액을 유지하고 중복 기간 생성을 막는다.
-5. 두 명령은 Phase 4에서 `X-Ops-Admin-Key`로 보호한다. 채팅, 명령 이력, 로그, 저장소, 브라우저에 키를 넣지 않는다. [비용 계산](AI_DESIGN.md)과 [보안 검수](SECURITY.md)를 함께 따른다.
+4. 긴급 중단은 인증된 `POST /api/ops-admin/ai/stop`으로 외부 송신을 막는다. 진행 중인 요청과 UNKNOWN을 대조한다. 월초에는 자동 리셋하지 않는다. `POST /api/ops-admin/ai/resume`은 긴급 중단만 해제한다. 두 요청에는 선택적으로 `reason`에 INCIDENT, MAINTENANCE, BUDGET_REVIEW 또는 VERIFIED를 지정한다.
+5. `GET /api/ops-admin/ai/status`에서 실제 UTC 월, 적용 기간, 사용액·예약액·미결 건수·중단 상태를 확인한다. 실제 크레딧 지급과 미정산분을 대조한 뒤 `POST /api/ops-admin/ai/credits`로 `{"period":"YYYY-MM","creditsConfirmed":true,"reconciled":true}`를 보낸다. period에는 현재 UTC 월을 지정한다. 이전 주기보다 늦어야 하며 처리 중인 호출이 없어야 한다. 사용액과 예약액을 새 주기로 넘기지 않고 이전 기간 원장과 마감 수치를 보존한다. 긴급 중단 상태는 유지한다.
+6. 모든 운영자 경로는 서버의 `X-Ops-Admin-Key`로 보호한다. 채팅, 명령 이력, 로그, 저장소, 브라우저에 키를 넣지 않는다. [비용 계산](AI_DESIGN.md)과 [보안 검수](SECURITY.md)를 함께 따른다.
