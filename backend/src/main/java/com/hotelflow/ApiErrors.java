@@ -31,7 +31,7 @@ class ApiErrors {
                     case "INVALID_SEARCH" -> "오늘 이후의 입실일과 1명 이상의 투숙 인원을 입력해 주세요.";
                     case "INVALID_ARRIVAL" -> "지난 날짜에 예약할 수 없습니다. 현장 방문은 오늘만 가능합니다.";
                     case "PRODUCT_REQUIRED" -> "객실 상품을 선택해 주세요.";
-                    case "MEMO_TOO_LONG" -> "예약 메모는 500자 이내로 입력해 주세요.";
+                    case "MEMO_TOO_LONG" -> "예약 메모는 200자 이내로 입력해 주세요.";
                     case "POLICY_IMMUTABLE" -> "예약 당시의 취소 정책은 변경할 수 없습니다.";
                     case "NON_REFUNDABLE" -> "환불 불가 상품은 예약 조건 변경이 제한됩니다.";
                     case "INVALID_BALANCE", "UNPAID" -> "결제 금액과 예약 정산 금액을 확인해 주세요.";

@@ -74,7 +74,7 @@ class Pricing {
 
     Quote price(Request r) {
         require(r != null && r.product() != null, "PRODUCT_REQUIRED");
-        require(r.specialRequest() == null || r.specialRequest().length() <= 500, "MEMO_TOO_LONG");
+        require(r.specialRequest() == null || r.specialRequest().length() <= 200, "MEMO_TOO_LONG");
         require(r.specialRequest() == null || r.specialRequest().indexOf(0) < 0, "INVALID_INPUT");
         require(
                 r.guestName() == null

@@ -108,7 +108,7 @@ public final class Hotel {
                             allowableValues = {"STANDARD", "NON_REFUNDABLE"},
                             example = "STANDARD")
                     String policy,
-            @Schema(description = "선택 입력. 실제 개인정보 입력 금지", maxLength = 500) String specialRequest,
+            @Schema(description = "선택 입력. 실제 개인정보 입력 금지", maxLength = 200) String specialRequest,
             // Omit absent names to retain the request fingerprint of pre-upgrade clients.
             @JsonInclude(JsonInclude.Include.NON_NULL)
                     @Schema(description = "선택 입력. 가상 고객명만 사용", maxLength = 40)

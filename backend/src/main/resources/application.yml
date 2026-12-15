@@ -24,12 +24,17 @@ spring:
     model:
       chat: none
 
-# Phase 4 routing settings. Blank entries do not authorize a model.
+# Blank entries do not authorize a model.
 hotel-flow:
   ai:
     routing-mode: ${AI_ROUTING_MODE:PAID_FIRST}
     paid-switch-threshold-usd: ${AI_PAID_SWITCH_THRESHOLD_USD:8.00}
     default-user-mode: AUTO_PAID_FIRST
+    krw-per-usd: ${AI_KRW_PER_USD:1500}
+    session-limit: ${AI_SESSION_LIMIT:20}
+    ip-daily-limit: ${AI_IP_DAILY_LIMIT:100}
+    daily-limit: ${AI_DAILY_LIMIT:1000}
+    max-output-tokens: ${AI_MAX_OUTPUT_TOKENS:1024}
     model-allowlist:
       standard:
         paid:

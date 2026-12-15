@@ -277,7 +277,7 @@ export function Guest() {
             예약 메모 · 선택
             <input
               placeholder="요청 사항 (개인정보 제외)"
-              maxLength={500}
+              maxLength={200}
               value={specialRequest}
               onChange={(e) => note(e.target.value)}
             />
