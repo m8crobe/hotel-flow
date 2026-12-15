@@ -67,4 +67,14 @@ final class Dashboard {
             long reservations,
             long cancelled,
             double cancellationRate) {}
+
+    record Slot(
+            String reservationNo,
+            int roomNo,
+            LocalDateTime startsAt,
+            LocalDateTime endsAt,
+            Status status,
+            boolean overdue,
+            boolean readyDelayed,
+            boolean roomProvisional) {}
 }

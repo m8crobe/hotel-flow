@@ -13,19 +13,19 @@ import java.util.List;
 interface DashboardMapper {
     @Select(
             """
-            SELECT count(*) FILTER (WHERE status='CONFIRMED' AND arrival_date=#{today}) AS arrivals_today,
-                   count(*) FILTER (WHERE status='CHECKED_IN' AND due_at::date=#{today}) AS departures_today,
-                   count(*) FILTER (WHERE entered_at::date=#{today}) AS checked_in_today,
-                   count(*) FILTER (WHERE exited_at::date=#{today}) AS checked_out_today,
-                   count(*) FILTER (WHERE status='NO_SHOW') AS no_shows,
-                   count(*) FILTER (WHERE status='CHECKED_IN' AND overdue) AS overdue,
-                   (SELECT count(*) FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='WAITING') AS waiting,
-                   (SELECT count(*) FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='IN_PROGRESS') AS in_progress,
-                   (SELECT count(*) FROM hotel.room_runtime_state WHERE sandbox_id=#{s} AND sale_status='STOPPED') AS stopped,
-                   (SELECT coalesce(avg(extract(epoch FROM expected_start-queued_at)/60),0)::float8
-                    FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status<>'WAITING') AS average_cleaning_wait_minutes
-            FROM hotel.reservation WHERE sandbox_id=#{s}
-            """)
+SELECT count(*) FILTER (WHERE status='CONFIRMED' AND arrival_date=#{today}) AS arrivals_today,
+       count(*) FILTER (WHERE status='CHECKED_IN' AND due_at::date=#{today}) AS departures_today,
+       count(*) FILTER (WHERE entered_at::date=#{today}) AS checked_in_today,
+       count(*) FILTER (WHERE exited_at::date=#{today}) AS checked_out_today,
+       count(*) FILTER (WHERE status='NO_SHOW') AS no_shows,
+       count(*) FILTER (WHERE status='CHECKED_IN' AND overdue) AS overdue,
+       (SELECT count(*) FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='WAITING') AS waiting,
+       (SELECT count(*) FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='IN_PROGRESS') AS in_progress,
+       (SELECT count(*) FROM hotel.room_runtime_state WHERE sandbox_id=#{s} AND sale_status='STOPPED') AS stopped,
+       (SELECT coalesce(avg(extract(epoch FROM expected_start-queued_at)/60),0)::float8
+        FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status<>'WAITING') AS average_cleaning_wait_minutes
+FROM hotel.reservation WHERE sandbox_id=#{s}
+""")
     Workload workload(String s, LocalDate today);
 
     @Select(
@@ -72,45 +72,72 @@ interface DashboardMapper {
 
     @Select(
             """
-            SELECT v.staff_id,v.role,v.status,t.room_no,t.task_id,coalesce(t.expected_end,f.due_at,b.virtual_now) AS available_at
-            FROM hotel.virtual_staff v JOIN hotel.sandbox b ON b.sandbox_id=v.sandbox_id
-            LEFT JOIN hotel.cleaning_task t ON t.sandbox_id=v.sandbox_id AND t.staff_id=v.staff_id AND t.status='IN_PROGRESS'
-            LEFT JOIN hotel.simulation_event f ON f.sandbox_id=v.sandbox_id AND f.kind='FRONT_DONE' AND f.argument=v.staff_id::text
-            WHERE v.sandbox_id=#{s} ORDER BY v.staff_id
-            """)
+SELECT v.staff_id,v.role,v.status,t.room_no,t.task_id,coalesce(t.expected_end,f.due_at,b.virtual_now) AS available_at
+FROM hotel.virtual_staff v JOIN hotel.sandbox b ON b.sandbox_id=v.sandbox_id
+LEFT JOIN hotel.cleaning_task t ON t.sandbox_id=v.sandbox_id AND t.staff_id=v.staff_id AND t.status='IN_PROGRESS'
+LEFT JOIN hotel.simulation_event f ON f.sandbox_id=v.sandbox_id AND f.kind='FRONT_DONE' AND f.argument=v.staff_id::text
+WHERE v.sandbox_id=#{s} ORDER BY v.staff_id
+""")
     List<Staff> staff(String s);
 
     // Past occupancy is the state immediately before the next midnight. For the current
     // day all entries and exits up to the virtual clock are reflected in the stay rows.
     @Select(
             """
-            WITH days AS (
-                SELECT d::date AS day,d+interval '1 day' AS boundary
-                FROM generate_series(#{from}::timestamp,#{to}::timestamp,interval '1 day') d
-            ), inventory AS (
-                SELECT count(*) AS rooms FROM hotel.room_runtime_state WHERE sandbox_id=#{s}
-            ), stays AS (
-                SELECT d.day,count(r.reservation_no) AS occupied
-                FROM days d LEFT JOIN hotel.reservation r ON r.sandbox_id=#{s}
-                    AND r.entered_at < d.boundary AND (r.exited_at IS NULL OR r.exited_at >= d.boundary)
-                GROUP BY d.day
-            ), sales AS (
-                SELECT paid_at::date AS day,sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END)::bigint AS net
-                FROM hotel.payment_transaction WHERE sandbox_id=#{s}
-                  AND paid_at>=#{from} AND paid_at<#{to}::date+1 GROUP BY paid_at::date
-            ), cohorts AS (
-                SELECT e.virtual_at::date AS day,count(*) AS total,
-                       count(*) FILTER (WHERE r.status='CANCELLED') AS cancelled
-                FROM hotel.domain_event_log e JOIN hotel.reservation r
-                  ON r.sandbox_id=e.sandbox_id AND r.reservation_no=e.reservation_no
-                WHERE e.sandbox_id=#{s} AND e.result='SUCCESS' AND e.event_type IN ('RESERVED','WALK_IN')
-                  AND e.virtual_at>=#{from} AND e.virtual_at<#{to}::date+1 GROUP BY e.virtual_at::date
-            )
-            SELECT a.day AS date,a.occupied,coalesce(a.occupied::float8/nullif(i.rooms,0),0) AS occupancy_rate,
-                   coalesce(b.net,0) AS revenue,coalesce(c.total,0) AS reservations,coalesce(c.cancelled,0) AS cancelled,
-                   coalesce(c.cancelled::float8/nullif(c.total,0),0) AS cancellation_rate
-            FROM stays a CROSS JOIN inventory i LEFT JOIN sales b USING(day) LEFT JOIN cohorts c USING(day)
-            ORDER BY a.day
-            """)
+WITH days AS (
+    SELECT d::date AS day,d+interval '1 day' AS boundary
+    FROM generate_series(#{from}::timestamp,#{to}::timestamp,interval '1 day') d
+), inventory AS (
+    SELECT count(*) AS rooms FROM hotel.room_runtime_state WHERE sandbox_id=#{s}
+), stays AS (
+    SELECT d.day,count(r.reservation_no) AS occupied
+    FROM days d LEFT JOIN hotel.reservation r ON r.sandbox_id=#{s}
+        AND r.entered_at < d.boundary AND (r.exited_at IS NULL OR r.exited_at >= d.boundary)
+    GROUP BY d.day
+), sales AS (
+    SELECT paid_at::date AS day,sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END)::bigint AS net
+    FROM hotel.payment_transaction WHERE sandbox_id=#{s}
+      AND paid_at>=#{from} AND paid_at<#{to}::date+1 GROUP BY paid_at::date
+), cohorts AS (
+    SELECT e.virtual_at::date AS day,count(*) AS total,
+           count(*) FILTER (WHERE r.status='CANCELLED') AS cancelled
+    FROM hotel.domain_event_log e JOIN hotel.reservation r
+      ON r.sandbox_id=e.sandbox_id AND r.reservation_no=e.reservation_no
+    WHERE e.sandbox_id=#{s} AND e.result='SUCCESS' AND e.event_type IN ('RESERVED','WALK_IN')
+      AND e.virtual_at>=#{from} AND e.virtual_at<#{to}::date+1 GROUP BY e.virtual_at::date
+)
+SELECT a.day AS date,a.occupied,coalesce(a.occupied::float8/nullif(i.rooms,0),0) AS occupancy_rate,
+       coalesce(b.net,0) AS revenue,coalesce(c.total,0) AS reservations,coalesce(c.cancelled,0) AS cancelled,
+       coalesce(c.cancelled::float8/nullif(c.total,0),0) AS cancellation_rate
+FROM stays a CROSS JOIN inventory i LEFT JOIN sales b USING(day) LEFT JOIN cohorts c USING(day)
+ORDER BY a.day
+""")
     List<Daily> daily(String s, LocalDate from, LocalDate to);
+
+    @Select(
+            """
+            SELECT a.reservation_no,a.room_no,a.starts_at,a.ends_at,r.status,r.overdue,
+                   r.ready_delayed,r.room_provisional
+            FROM hotel.room_assignment a JOIN hotel.reservation r USING (sandbox_id,reservation_no)
+            WHERE a.sandbox_id=#{s} AND a.active AND a.starts_at<#{to}::date+1
+                AND (a.ends_at>#{from} OR r.overdue)
+            ORDER BY a.room_no,a.starts_at
+            """)
+    List<Slot> schedule(String s, LocalDate from, LocalDate to);
+
+    @Select(
+            """
+            SELECT reservation_no,actor_type,status,product,room_no,room_provisional,guest_count,
+                   arrival_date,due_at,entered_at,exited_at,overdue,ready_delayed
+            FROM hotel.reservation WHERE sandbox_id=#{s} AND reservation_no=#{no}
+            """)
+    Stay stay(String s, String no);
+
+    @Select(
+            """
+SELECT task_id,reservation_no,room_no,staff_id,status,priority,minutes,queued_at,expected_start,expected_end
+FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='DONE'
+ORDER BY expected_end DESC,task_id DESC LIMIT 100
+""")
+    List<Task> completed(String s);
 }

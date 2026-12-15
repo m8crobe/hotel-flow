@@ -193,4 +193,23 @@ class OperationsController {
                 Room.class,
                 c -> clock.facility(c, roomNo, broken));
     }
+
+    @GetMapping("/operations/schedule")
+    @Operation(summary = "기간별 활성 배정과 미퇴실 지연 객실의 운영 상태")
+    List<Slot> schedule(Principal p, @RequestParam LocalDate from, @RequestParam LocalDate to) {
+        checkPeriod(from, to);
+        return dashboard.schedule(p.getName(), from, to);
+    }
+
+    @GetMapping("/operations/reservations/{reservationNo}")
+    @Operation(summary = "운영용 예약 상세 (성명·메모 제외)")
+    Stay stay(Principal p, @PathVariable String reservationNo) {
+        return found(dashboard.stay(p.getName(), reservationNo));
+    }
+
+    @GetMapping("/operations/cleaning/completed")
+    @Operation(summary = "최근 청소 완료 100건")
+    List<Task> completed(Principal p) {
+        return dashboard.completed(p.getName());
+    }
 }

@@ -1195,9 +1195,9 @@ class HotelIntegrationTests {
         assertThat(
                         sql.queryForObject(
                                 """
-                                SELECT token_hash=? AND expires_at-last_active_at=interval '336 hours'
-                                FROM hotel.sandbox WHERE sandbox_id=?
-                                """,
+SELECT token_hash=? AND expires_at-last_active_at=interval '336 hours'
+FROM hotel.sandbox WHERE sandbox_id=?
+""",
                                 Boolean.class,
                                 History.hash(session.token()),
                                 s))
@@ -1322,9 +1322,9 @@ class HotelIntegrationTests {
     void oversizedBatchRollsBackWithoutLosingEvents() throws Exception {
         sql.update(
                 """
-                INSERT INTO hotel.simulation_event(sandbox_id,due_at,priority,event_key,kind)
-                SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_series(1,5001) n
-                """,
+INSERT INTO hotel.simulation_event(sandbox_id,due_at,priority,event_key,kind)
+SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_series(1,5001) n
+""",
                 s);
         control("advance", Map.of("minutes", 60))
                 .andExpect(status().isConflict())
@@ -1336,5 +1336,28 @@ class HotelIntegrationTests {
                                 Integer.class,
                                 s))
                 .isEqualTo(5001);
+    }
+
+    @Test
+    void workspaceReadsAreScopedAndIncludeDelayedStaysAndCompletedCleaning() throws Exception {
+        var stay = reserve(USER, "walk", request("STD-D", 101, 0, 1, 1), true);
+        String path = "reservations/" + stay.reservationNo();
+        observe(path)
+                .andExpect(jsonPath("$.roomNo").value(101))
+                .andExpect(jsonPath("$.specialRequest").doesNotExist())
+                .andExpect(jsonPath("$.guestName").doesNotExist());
+        var other = sessions.create(new CreateSandbox(null, 32L));
+        mvc.perform(get("/api/operations/" + path).header("X-Sandbox-Token", other.token()))
+                .andExpect(status().isNotFound());
+        advance(2880);
+        observe("schedule?from=2026-06-20&to=2026-06-21")
+                .andExpect(jsonPath("$[0].overdue").value(true));
+        apply(stay, "exit", service::checkout);
+        advance(30);
+        observe("cleaning/completed").andExpect(jsonPath("$[0].roomNo").value(101));
+        mvc.perform(
+                        get("/api/operations/cleaning/completed")
+                                .header("X-Sandbox-Token", other.token()))
+                .andExpect(jsonPath("$").isEmpty());
     }
 }
