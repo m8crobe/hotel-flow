@@ -1,6 +1,7 @@
 """Run against a dedicated local Vite + Spring stack with the default simulation seed groups."""
 import os
 import uuid
+from datetime import datetime, timedelta
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -69,10 +70,14 @@ def verify(page):
         option = page.get_by_role("button", name=str(speed) + "x", exact=True)
         option.click()
         expect(option).to_have_attribute("aria-pressed", "true")
-    for hours in [1, 3, 6]:
-        before = clock.inner_text()
-        page.get_by_text("+" + str(hours) + "h", exact=True).click()
-        expect(clock).not_to_have_text(before)
+    clock_format = "%Y.%m.%d %H:%M:%S"
+    for hours in [6, 12, 24]:
+        before = datetime.strptime(clock.inner_text(), clock_format)
+        with page.expect_response("**/api/simulation/advance") as result:
+            page.get_by_text("+" + str(hours) + "h", exact=True).click()
+        assert result.value.ok
+        assert result.value.request.post_data_json == {"minutes": hours * 60}
+        expect(clock).to_have_text((before + timedelta(hours=hours)).strftime(clock_format))
     control("다음 날 09시")
     expect(clock).to_contain_text("09:00:00")
     control("다음 이벤트")

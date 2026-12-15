@@ -150,7 +150,8 @@ FROM hotel.domain_event_log WHERE sandbox_id=? AND event_type<>'CLOCK_CHANGED' O
     void sameSeedSameActionsAcrossClockPartitionsAndUserStayIsPreserved() throws Exception {
         var a = fixture(191L, 1);
         var b = fixture(191L, 3);
-        for (var session : List.of(a, b)) {
+        var buttons = fixture(191L, 1);
+        for (var session : List.of(a, b, buttons)) {
             post(session, "walk-ins", room("STE-F", 701, 0, 1));
             post(session, "reservations", room("STD-T", 201, 0, 2));
         }
@@ -158,6 +159,13 @@ FROM hotel.domain_event_log WHERE sandbox_id=? AND event_type<>'CLOCK_CHANGED' O
         post(b, "simulation/next-day", null);
         post(b, "simulation/advance", Map.of("minutes", 1440));
         post(b, "simulation/advance", Map.of("minutes", 360));
+        for (int hours : List.of(6, 12, 24, 6)) {
+            var before = boxes.get(id(buttons)).virtualNow();
+            post(buttons, "simulation/advance", Map.of("minutes", hours * 60));
+            assertThat(boxes.get(id(buttons)).virtualNow()).isEqualTo(before.plusHours(hours));
+            assertThat(ops.next(id(buttons))).isAfter(before.plusHours(hours));
+        }
+        assertThat(actions(id(a))).containsExactlyElementsOf(actions(id(buttons)));
         assertThat(actions(id(a))).containsExactlyElementsOf(actions(id(b)));
         assertThat(bookings.all(id(a))).containsExactlyElementsOf(bookings.all(id(b)));
         var own = bookings.all(id(a)).stream().filter(r -> r.actorType() == Actor.USER).toList();

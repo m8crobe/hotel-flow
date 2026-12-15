@@ -229,7 +229,7 @@ function Controls() {
         </div>
         <i />
         <div className="seg">
-          {[1, 3, 6].map((n) => (
+          {[6, 12, 24].map((n) => (
             <button key={n} onClick={() => run('advance', { minutes: n * 60 })}>
               +{n}h
             </button>
