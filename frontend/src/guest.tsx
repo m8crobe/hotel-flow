@@ -257,8 +257,10 @@ export function Guest() {
             departure={departure}
             count={people}
             change={(x, y, z) => {
-              start(x)
-              end(y)
+              if (x !== arrival || y !== departure) {
+                start(x)
+                end(y)
+              }
               count(z)
             }}
           />

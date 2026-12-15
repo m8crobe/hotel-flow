@@ -231,7 +231,9 @@ export function Stats() {
         ) : (
           <div className="graphs">
             {series.map(([k, title]) => {
-              const max = Math.max(1, ...value.map((d) => Math.abs(d[k])))
+              const max = Math.max(0.01, ...value.map((d) => Math.abs(d[k])))
+              const negative = value.some((d) => d[k] < 0)
+              const zero = negative ? '50%' : '0%'
               const format = k === 'revenue' ? money : pct
               return (
                 <div key={k}>
@@ -239,13 +241,14 @@ export function Stats() {
                     {title} · 오늘 {format(value.at(-1)![k])}
                   </h3>
                   <div className="bars">
+                    <span className="baseline" style={{ bottom: zero }} />
                     {value.map((d) => (
                       <button key={d.date} onClick={() => open(d)} title={d.date + ' ' + format(d[k])}>
                         <i
                           style={{
-                            height: Math.max(1, (Math.abs(d[k]) * 60) / max) + 'px',
+                            height: Math.max(1, (Math.abs(d[k]) * (negative ? 60 : 120)) / max) + 'px',
                             top: d[k] >= 0 ? 'auto' : '50%',
-                            bottom: d[k] >= 0 ? '50%' : 'auto',
+                            bottom: d[k] >= 0 ? zero : 'auto',
                           }}
                         />
                       </button>

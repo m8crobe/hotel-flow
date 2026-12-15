@@ -72,4 +72,22 @@ with sync_playwright() as driver:
     expect(p.locator(".clock b")).not_to_have_text(start)
     assert not errors, errors
     print("Guest actions, trace, cleaning and all four reports OK with clock running")
+    # A second real client secures the only presidential suite between search and submit.
+    tab("guest")
+    got = []
+
+    def race(route):
+        if route.request.method == "POST" and not got:
+            headers = {**route.request.headers, "idempotency-key": "competing-reservation"}
+            got.append(route.fetch(headers=headers).status)
+        route.continue_()
+
+    p.route("**/api/reservations", race)
+    p.locator(".guest tbody tr").filter(has_text="프레지덴셜").locator(".primary").click()
+    expect(p.locator(".toast")).to_contain_text("객실이 없습니다")
+    assert got == [200] and errors == [409]
+    expect(p.locator(".play")).to_have_attribute("title", "일시정지")
+    tab("events")
+    expect(p.locator("tbody")).to_contain_text("거절")
+    print("Competing booking, HTTP 409 toast and live rejection OK")
     browser.close()

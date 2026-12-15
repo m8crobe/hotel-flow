@@ -1606,10 +1606,8 @@ dd {
   position: relative;
   height: 140px;
 }
-.bars:before {
-  content: '';
+.bars .baseline {
   position: absolute;
-  top: 50%;
   left: 0;
   right: 0;
   border-top: 1px solid #cad7e3;
