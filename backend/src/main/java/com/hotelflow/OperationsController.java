@@ -212,4 +212,10 @@ class OperationsController {
     List<Task> completed(Principal p) {
         return dashboard.completed(p.getName());
     }
+
+    @GetMapping("/operations/penalties")
+    @Operation(summary = "변경·취소·노쇼 정산에 포함된 위약금 (순매출에 중복 합산하지 않음)")
+    List<Payment> penalties(Principal p) {
+        return dashboard.penalties(p.getName());
+    }
 }

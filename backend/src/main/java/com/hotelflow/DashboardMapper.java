@@ -24,7 +24,7 @@ SELECT count(*) FILTER (WHERE status='CONFIRMED' AND arrival_date=#{today}) AS a
        (SELECT count(*) FROM hotel.room_runtime_state WHERE sandbox_id=#{s} AND sale_status='STOPPED') AS stopped,
        (SELECT coalesce(avg(extract(epoch FROM expected_start-queued_at)/60),0)::float8
         FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status<>'WAITING') AS average_cleaning_wait_minutes
-FROM hotel.reservation WHERE sandbox_id=#{s}
+FROM hotel.reservation r WHERE sandbox_id=#{s}
 """)
     Workload workload(String s, LocalDate today);
 
@@ -53,8 +53,12 @@ FROM hotel.reservation WHERE sandbox_id=#{s}
     @Select(
             """
             SELECT reservation_no,actor_type,status,product,room_no,room_provisional,guest_count,
-                   arrival_date,due_at,entered_at,exited_at,overdue,ready_delayed
-            FROM hotel.reservation WHERE sandbox_id=#{s}
+                   arrival_date,due_at,entered_at,exited_at,arrived_at,
+                   EXISTS (SELECT 1 FROM hotel.domain_event_log e
+                           WHERE e.sandbox_id=r.sandbox_id AND e.reservation_no=r.reservation_no
+                           AND e.event_type='WALK_IN' AND e.result='SUCCESS') AS walk_in,
+                   overdue,ready_delayed
+            FROM hotel.reservation r WHERE sandbox_id=#{s}
               AND (CAST(#{actor} AS text) IS NULL OR actor_type=#{actor})
               AND (CAST(#{status} AS text) IS NULL OR status=#{status})
               AND CASE #{view}
@@ -128,8 +132,12 @@ ORDER BY a.day
     @Select(
             """
             SELECT reservation_no,actor_type,status,product,room_no,room_provisional,guest_count,
-                   arrival_date,due_at,entered_at,exited_at,overdue,ready_delayed
-            FROM hotel.reservation WHERE sandbox_id=#{s} AND reservation_no=#{no}
+                   arrival_date,due_at,entered_at,exited_at,arrived_at,
+                   EXISTS (SELECT 1 FROM hotel.domain_event_log e
+                           WHERE e.sandbox_id=r.sandbox_id AND e.reservation_no=r.reservation_no
+                           AND e.event_type='WALK_IN' AND e.result='SUCCESS') AS walk_in,
+                   overdue,ready_delayed
+            FROM hotel.reservation r WHERE sandbox_id=#{s} AND reservation_no=#{no}
             """)
     Stay stay(String s, String no);
 
@@ -140,4 +148,13 @@ FROM hotel.cleaning_task WHERE sandbox_id=#{s} AND status='DONE'
 ORDER BY expected_end DESC,task_id DESC LIMIT 100
 """)
     List<Task> completed(String s);
+
+    @Select(
+            """
+            SELECT reservation_no,'PENALTY' AS kind,(after_data->>'penalty')::bigint AS amount,virtual_at AS paid_at
+            FROM hotel.domain_event_log WHERE sandbox_id=#{s} AND result='SUCCESS'
+                AND event_type IN ('CANCELLED','NO_SHOW','CHANGE_PENALTY')
+                AND (after_data->>'penalty')::bigint>0 ORDER BY seq
+            """)
+    List<Hotel.Payment> penalties(String s);
 }

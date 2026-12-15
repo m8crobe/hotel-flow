@@ -48,6 +48,8 @@ final class Dashboard {
             LocalDateTime dueAt,
             LocalDateTime enteredAt,
             LocalDateTime exitedAt,
+            LocalDateTime arrivedAt,
+            boolean walkIn,
             boolean overdue,
             boolean readyDelayed) {}
 

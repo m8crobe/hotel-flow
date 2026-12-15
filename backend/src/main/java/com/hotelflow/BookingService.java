@@ -203,9 +203,12 @@ class BookingService {
         Effect effect = preview(c, r, request);
         Quote q = pricing.price(request);
         int room = select(c, request, q, r.reservationNo(), false);
-        if (effect.penalty() > 0)
+        if (effect.penalty() > 0) {
+            history.record(c, r.reservationNo(), "CHANGE_PENALTY", Map.of(),
+                    Map.of("penalty", effect.penalty()), "LEDGER");
             bookings.delay(
                     c.s(), r.reservationNo(), r.dueAt(), Math.toIntExact(effect.penalty()), false);
+        }
         return revise(c, r, request, room, q, request.arrival().atTime(15, 0), "CHANGED");
     }
 

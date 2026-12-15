@@ -1360,4 +1360,16 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
                                 .header("X-Sandbox-Token", other.token()))
                 .andExpect(jsonPath("$").isEmpty());
     }
+
+    @Test
+    void reportsSeparateRetainedFeesAndWalkIns() throws Exception {
+        var stay = reserve(USER, "walk", request("STD-D", 101, 0, 1, 1), true);
+        observe("reservations/" + stay.reservationNo()).andExpect(jsonPath("$.walkIn").value(true));
+        var r = book("book", request("STD-T", 201, 0, 1, 1));
+        observe("reservations/" + r.reservationNo()).andExpect(jsonPath("$.walkIn").value(false));
+        var changed = apply(r, "edit", (c,b) -> service.change(c,b,request("STD-T",201,0,2,1)));
+        apply(changed, "cancel", (c,b) -> service.cancel(c,b,false));
+        observe("penalties").andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].amount").value(55000));
+    }
 }
