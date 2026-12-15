@@ -74,6 +74,12 @@ with sync_playwright() as driver:
     people.select_option("2")
     arrival.fill(tomorrow)
     expect(walk).to_be_disabled()
+    expect(reserve).to_be_enabled()
+    expect(p.locator(".bookingReason")).to_contain_text("가상 오늘")
+    departure.fill(tomorrow)
+    expect(reserve).to_be_disabled()
+    expect(walk).to_be_disabled()
+    expect(p.locator(".bookingReason")).to_contain_text("체크아웃 날짜")
     click("현재 날짜")
     expect(arrival).to_have_value(today.isoformat())
     expect(departure).to_have_value(tomorrow)
@@ -171,4 +177,46 @@ with sync_playwright() as driver:
     expect(p.locator("tbody")).to_contain_text("고객 이벤트 신청")
     assert errors == [409], errors
     print("Explicit linked actions and preservation of manual pause OK")
+    # A fresh, paused sandbox isolates sell-out and dirty-room conditions from random demand.
+    origin = p.evaluate("location.origin")
+    new_token = p.request.post(origin + "/api/sandboxes", data={"seed": 12}).json()["token"]
+    def command(path, key, data=None):
+        result = p.request.post(origin + "/api/" + path, data=data, headers={
+            "X-Sandbox-Token": new_token, "Idempotency-Key": key})
+        assert result.ok, (path, result.status)
+        return result.json()
+
+    now = command("simulation/pause", "pause")["virtualNow"][:10]
+    end = (date.fromisoformat(now) + timedelta(days=1)).isoformat()
+    request = {"product": "STD-D", "arrival": now, "departure": end, "guestCount": 2}
+    def inventory():
+        result = p.request.get(origin + "/api/rooms/availability",
+            params={"arrival": now, "departure": end, "guestCount": 2},
+            headers={"X-Sandbox-Token": new_token})
+        return next(x for x in result.json() if x["product"]["code"] == "STD-D")
+
+    ready = inventory()["readyNow"]
+    assert ready > 0
+    for i in range(ready):
+        no = command("walk-ins", f"visit-{i}", request)["reservationNo"]
+        command(f"reservations/{no}/check-out", f"leave-{i}")
+    remaining = inventory()["available"]
+    assert remaining > 0 and inventory()["readyNow"] == 0
+    p.evaluate("token => localStorage.setItem('sandbox_token', token)", new_token)
+    p.reload()
+    guest()
+    expect(product).to_have_value("STD-D")
+    expect(reserve).to_be_enabled()
+    expect(walk).to_be_disabled()
+    expect(p.locator(".bookingReason")).to_contain_text("청소 완료 공실 없음")
+    p.keyboard.press("Escape")
+    for i in range(remaining):
+        command("reservations", f"sold-{i}", request)
+    guest()
+    expect(product).to_have_value("STD-T")
+    expect(reserve).to_be_enabled()
+    product.select_option("STD-D")
+    expect(reserve).to_be_disabled()
+    expect(p.locator(".bookingReason")).to_have_text("선택 기간 잔여 객실 없음")
+    print("Same-day booking, dirty-room walk-in refusal, initial selection and sold-out reason OK")
     browser.close()

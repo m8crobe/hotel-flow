@@ -3,7 +3,13 @@ import { Clock3, CalendarDays, Route, Check } from 'lucide-react'
 import { api, ApiError, shift, time, useWorkspace, useData, type Stay } from './api'
 import { Modal, Badge, Facts, Pending, Empty, label } from './ui'
 type Offer = {
-  product: { code: string; name: string; standardOccupancy: number; maxOccupancy: number }
+  product: {
+    code: string
+    name: string
+    basePrice: number
+    standardOccupancy: number
+    maxOccupancy: number
+  }
   available: number
   readyNow: number
   quote: {
@@ -28,12 +34,13 @@ const events = [
 ] as const
 type Product = Offer['product']
 
-function useProduct(count: number, initial = 'STD-D') {
+function useProduct(count: number, initial = '', offers?: Offer[]) {
   const catalog = useData<Product[]>('rooms/products')
   const [choice, pick] = useState(initial)
-  const products = catalog.value ?? []
+  const products = [...(catalog.value ?? [])].sort((a, b) => a.basePrice - b.basePrice)
   const fits = products.filter((p) => p.maxOccupancy >= count)
-  const code = fits.find((p) => p.code === choice)?.code ?? fits[0]?.code ?? ''
+  const available = fits.find((p) => offers?.some((o) => o.product.code === p.code && o.available > 0))
+  const code = fits.find((p) => p.code === choice)?.code ?? available?.code ?? fits[0]?.code ?? ''
   const exceeded = products.length > 0 && !code
   const field = (
     <label>
@@ -253,18 +260,37 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
     [busy, set] = useState(false),
     [options, choose] = useState<string[]>([])
   const guard = useRef(false)
-  const product = useProduct(Number(people))
   const today = arrival === day
   const hour = Number(box.virtualNow.slice(11, 13))
   const earlyAllowed = !today || hour < 15
   const selected = options.filter((o) => o !== 'EARLY' || earlyAllowed)
   const valid = arrival >= day && departure > arrival
   const list = useData<Offer[]>(
-    valid && !product.exceeded
+    valid
       ? 'rooms/availability?arrival=' + arrival + '&departure=' + departure + '&guestCount=' + people
       : '',
   )
+  const product = useProduct(Number(people), '', list.value)
   const offer = list.value?.find((o) => o.product.code === product.code)
+  const invalid = product.exceeded
+    ? capacityMessage
+    : arrival < day
+      ? '입실 날짜는 가상 오늘부터 선택해 주세요.'
+      : !valid
+        ? '체크아웃 날짜는 입실 날짜보다 늦어야 합니다.'
+        : product.error || list.error
+  const bookingReason =
+    invalid || (!offer ? '객실 조회 중…' : offer.available <= 0 ? '선택 기간 잔여 객실 없음' : '')
+  const walkReason =
+    bookingReason ||
+    (!today
+      ? '입실 날짜가 가상 오늘인 경우에만 가능'
+      : !offer?.readyNow
+        ? '즉시 입실 가능한 청소 완료 공실 없음'
+        : hour < 9 && selected.includes('EARLY')
+          ? '얼리 체크인은 09시부터 가능'
+          : '')
+  const reason = bookingReason || (walkReason && '현장 방문 · ' + walkReason)
   const mine = useData<Booking[]>('reservations')
   const submit: Submit = async (path, msg, body, method = 'POST') => {
     if (guard.current) return false
@@ -284,7 +310,7 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
     }
   }
   function book(walk: boolean) {
-    if (!offer || product.exceeded) return
+    if (!offer || (walk ? walkReason : bookingReason)) return
     const query = selected.length ? '?events=' + selected.join(',') : ''
     const msg = (walk ? '현장 입실' : '예약') + ' 및 모의결제' + (query ? ' · 연계 이벤트 신청' : '')
     void submit((walk ? 'walk-ins' : 'reservations') + query, msg, {
@@ -328,15 +354,7 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
             </button>
             {product.field}
           </div>
-          {product.exceeded ? (
-            <p role="alert">{capacityMessage}</p>
-          ) : !valid ? (
-            <p role="alert">오늘 이후의 입실 날짜와 그 이후의 체크아웃 날짜를 선택하세요.</p>
-          ) : !offer ? (
-            <Pending error={product.error || list.error} />
-          ) : (
-            <Estimate offer={offer} today={today} />
-          )}
+          {offer && <Estimate offer={offer} today={today} />}
           <div className="eventChips" role="group" aria-label="연계 이벤트">
             <strong>연계 이벤트</strong>
             {events.map(([key, title]) => (
@@ -387,23 +405,27 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
               />
             </label>
           </div>
+          {reason && (
+            <p className="bookingReason" id="booking-reason" role="alert">
+              {reason}
+            </p>
+          )}
           <div className="guestSubmit">
             <span>1예약 1객실 · 자동 모의결제</span>
             <button
               className="btn"
-              disabled={!today || !offer?.readyNow || (hour < 9 && selected.includes('EARLY'))}
+              disabled={!!walkReason}
+              aria-describedby={walkReason ? 'booking-reason' : undefined}
               onClick={() => book(true)}
-              title={
-                !today
-                  ? '현장 방문은 오늘만 가능합니다'
-                  : hour < 9 && selected.includes('EARLY')
-                    ? '얼리 체크인은 09시부터 가능합니다'
-                    : '오늘 입실할 수 있는 객실에 즉시 체크인합니다'
-              }
             >
               현장 방문
             </button>
-            <button className="btn primary" disabled={!offer?.available} onClick={() => book(false)}>
+            <button
+              className="btn primary"
+              disabled={!!bookingReason}
+              aria-describedby={bookingReason ? 'booking-reason' : undefined}
+              onClick={() => book(false)}
+            >
               예약
             </button>
           </div>

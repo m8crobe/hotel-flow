@@ -1750,6 +1750,17 @@ dialog[aria-label='고객 체험'] > div > .modalTitle {
   font-size: 12px;
   color: #62748a;
 }
+.guestForm .eventChips {
+  margin-top: 16px;
+}
+.guestForm p.bookingReason[role='alert'] {
+  margin: 14px 0 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.bookingReason + .guestSubmit {
+  margin-top: 8px;
+}
 .guestSubmit {
   margin: 18px 0;
   justify-content: flex-end;
