@@ -1,5 +1,26 @@
 # 검수 기록
 
+## Step 2-C · 2026-12-15 · Phase 2 최종 완료
+
+| 항목 | 실제 검증 결과 |
+|---|---|
+| 백엔드 | PostgreSQL 17, Testcontainers, Java 21에서 `./mvnw clean verify` 67건 통과, 실패·오류·건너뜀 0건. 방문 방식과 변경·취소 위약금 검증 추가. OpenAPI 42개 경로·45개 작업 |
+| 프런트 | Node 24에서 `npm ci --no-audit --no-fund`, `npm run build` 성공. TypeScript와 Vite 빌드 통과 |
+| 실시간 개입 | 실제 Chromium과 실행 JAR에서 재생을 멈추지 않고 인원·베드 요금, 예약·입실·퇴실, 변경·취소 미리보기 및 확정, Walk-in, 청소 등록과 추적 확인. 시계 전진과 재생 상태 확인 |
+| 보조 조회 | 실제 사용자 필터와 사전예약·현장방문 구분, 예약별 위약금·환불, 14일 통계, 사용자 이벤트와 메모 미노출 확인 |
+| 충돌 | 프레지덴셜 스위트 검색 후 다른 요청이 먼저 확보해 HTTP 200. 뒤이은 UI 요청 409, 거절 사유 토스트와 실시간 거절 기록, 재생 유지 확인 |
+| 추가 조작 | 3인 조건에서 1박 연장·13시 레이트·퇴실 후 다음 날 09시로 이동했다. 인원 변경 시 기본 날짜가 고정되는 문제를 수정한 후 재검증해 얼리 체크인까지 HTTP 200을 확인했다. 390px에서 고객 화면 전체 가로 넘침 0 |
+| 회귀 | 기존 Step 2-B 브라우저 검증 통과. 실제 스트림 단절·재연결과 누락 이벤트 복구 포함 |
+
+기본 설정의 전용 개발 서버와 별도 브라우저 컨텍스트를 사용한다. 저장소 루트에서 아래 두 명령을 순서대로 실행한다. 기존 UI 검증과 신규 고객 검증은 독립적으로 실행한다.
+
+```sh
+CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
+CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/guest.py
+```
+
+AI·외부 배포·다중 서버 부하 및 다른 브라우저는 미검증이다.
+
 ## Step 2-B · 2026-12-15 · 통합 UI와 실시간 운영 관찰
 
 로컬 Docker Compose PostgreSQL 17과 Testcontainers, Java 21, Node 24, Python Playwright와 Chromium으로 검증했다. 이번 단계의 신규 업무 조회는 V6 스키마를 그대로 사용한다.
@@ -141,7 +162,7 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 | 1 | Step 1-A 정합성 10개 시나리오, Step 1-B REST·세션·운영 조회, 실제 DB와 Swagger | 49건 및 Swagger 흐름 통과 |
 | 2-A | DES·자율 고객 및 직원·SSE·무중단 개입 | 전체 백엔드 65건 통과 |
 | 2-B | 호텔명 편집, 운영 화면 5종, SSE와 시간 제어 | Chromium 검증과 두 빌드 통과 |
-| 2-C | 고객 체험 탭, 보조 조회 및 충돌 복구 | 미실행 |
+| 2-C | 고객 체험 탭, 보조 조회 및 충돌 복구 | 통과 |
 | 후속 검수 | 통합 화면과 실시간 사용 흐름, 임의의 외부 입력 전체 기록 및 재생 | 미실행 |
 | 4 | 실제 HTTP·DB·모델 기반 [보안 검수](SECURITY.md), 고객명·예약 메모 간접 인젝션 차단, 대화 스레드와 답변별 5개 영역, 서버 정책과 체험자 모드 9개 조합, 미허용 모델·잘못된 단가 차단, 429·키 누락·중단 시 폴백, $8 동시 예약, 월초 잠금과 수동 재개, 무료 경고·데이터 제한, 외부 한도 확인 | 미실행 |
 

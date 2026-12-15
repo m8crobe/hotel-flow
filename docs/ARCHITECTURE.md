@@ -1,6 +1,6 @@
 # 아키텍처와 데이터 경계
 
-Step 2-B의 HTTP 실행 경로는 React 또는 Swagger UI → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React는 운영 관찰 5개 화면을 제공한다. 고객 체험과 보조 조회, AI는 후속 설계다.
+Step 2-C의 HTTP 실행 경로는 React 또는 Swagger UI → Spring Security → 컨트롤러 → 명령 서비스 → MyBatis → PostgreSQL이다. V1은 `hotel` 스키마, V2는 상품·정책·업무 테이블과 기간 제약, V3은 정원·투숙·초기 결제·추적 무결성 검사를 추가한다. V4는 만료 시각과 LRU 인덱스, V5는 임시 배정 플래그를 추가한다. 이력은 `public.flyway_schema_history`에 기록된다. V6은 기존 보장·지연 및 미완료 청소를 DES 큐로 이관하고 시계 기준점과 초기 계획 여부를 저장한다. React는 고객 체험과 운영 관찰 화면 9종을 제공한다. AI는 후속 설계다.
 
 ## 통합 워크스페이스
 
@@ -124,11 +124,12 @@ erDiagram
 | GET /operations/summary | 같은 시점의 가상 시각, 지표, 오늘의 입퇴실, 청소 작업량, 누적 노쇼·현재 지연·판매 중지와 미해결 경보 |
 | GET /operations/rooms | 4축 상태와 확보 여부. floor와 grade로 필터링 |
 | GET /operations/schedule | from·to 필수. 활성 배정과 투숙·준비 지연·무단 지연을 결합한다. 예정 구간이 지난 미퇴실도 조회한다 |
-| GET /operations/reservations/{reservationNo} | 운영용 예약 상세. 선택 메모와 이름은 제외 |
+| GET /operations/reservations/{reservationNo} | 운영용 예약 상세. 목록과 상세 모두 walkIn 및 arrivedAt을 포함하고 선택 메모와 이름은 제외 |
 | GET /operations/cleaning/completed | 완료 시각 역순으로 최근 100건 |
 | GET /operations/calendar | 임시 확보를 포함한 활성 배정. from과 to를 함께 지정하면 해당 날짜 구간과 겹치는 배정만 반환 |
 | GET /operations/reservations | 예약·투숙 목록. actorType(USER·VIRTUAL_GUEST), status, view, date, limit(기본 100, 최대 200), offset |
 | GET /operations/cleaning, GET /operations/staff | 청소 대기·진행, 가상 직원의 상태·담당 호실·작업·예상 가용 시각 |
+| GET /operations/penalties | 성공 이벤트에서 변경·취소·노쇼 위약금을 추출한다. 납입·환불과 별도 정산 항목이다 |
 | GET /operations/ledger, GET /operations/metrics | 결제·환불 원장과 현재 점유율·누적 순매출·취소율 |
 | GET /operations/daily | 일별 점유율·순매출·취소율. from과 to 생략 시 가상 오늘 |
 | GET /operations/events | after 순번 이후 최대 200건. actorType으로 네 실행 주체 중 하나를 선택 |
