@@ -1,0 +1,79 @@
+package com.hotelflow;
+
+import static com.hotelflow.AiRoutingPolicy.Route.*;
+
+import org.springframework.stereotype.Component;
+
+import java.time.*;
+import java.util.List;
+
+@Component
+class AiRoutingPolicy {
+    enum ServerMode {
+        PAID_FIRST,
+        FREE_FIRST,
+        PAID_ONLY
+    }
+
+    enum Mode {
+        AUTO_PAID_FIRST,
+        FREE_ONLY,
+        FALLBACK_SIMULATION
+    }
+
+    enum Route {
+        PAID,
+        FREE,
+        FALLBACK
+    }
+
+    record Preference(Mode mode, String model) {}
+
+    record State(
+            String period,
+            long spent,
+            long reserved,
+            boolean paidLocked,
+            boolean stopped,
+            Instant paidUntil,
+            Instant freeUntil,
+            Instant now) {
+        String month() {
+            return YearMonth.from(now.atZone(ZoneOffset.UTC)).toString();
+        }
+
+        boolean locked(long limit) {
+            return paidLocked || !month().equals(period) || spent + reserved >= limit;
+        }
+    }
+
+    private final AiSettings settings;
+    private final GeminiGateway gemini;
+
+    AiRoutingPolicy(AiSettings settings, GeminiGateway gemini) {
+        this.settings = settings;
+        this.gemini = gemini;
+    }
+
+    List<Route> candidates(Mode mode) {
+        if (mode == Mode.FALLBACK_SIMULATION) return List.of();
+        if (mode == Mode.FREE_ONLY)
+            return settings.routingMode() == ServerMode.PAID_ONLY ? List.of() : List.of(FREE);
+        return switch (settings.routingMode()) {
+            case PAID_FIRST -> List.of(PAID, FREE);
+            case FREE_FIRST -> List.of(FREE, PAID);
+            case PAID_ONLY -> List.of(PAID);
+        };
+    }
+
+    String exclusion(State state, Preference pref, Route route) {
+        if (state.stopped()) return "KILL_SWITCH";
+        if (!candidates(pref.mode()).contains(route)) return "MODE";
+        if (route == PAID && state.locked(settings.limit())) return "BUDGET_LOCK";
+        Instant until = route == PAID ? state.paidUntil() : state.freeUntil();
+        if (until != null && until.isAfter(state.now())) return "COOLDOWN";
+        if (!gemini.enabled(route) || settings.price(pref.model(), route) == null)
+            return "UNAVAILABLE";
+        return null;
+    }
+}

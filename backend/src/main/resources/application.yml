@@ -24,6 +24,11 @@ spring:
     model:
       chat: none
 
+logging:
+  level:
+    com.google.genai: OFF
+    org.springframework.ai: OFF
+
 # Blank entries do not authorize a model.
 hotel-flow:
   ai:

@@ -1,0 +1,130 @@
+package com.hotelflow;
+
+import static com.hotelflow.AiRoutingPolicy.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+import org.apache.ibatis.annotations.*;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+@Mapper
+interface AiMapper {
+    @Select("SELECT mode,model FROM hotel.ai_preference WHERE sandbox_id=#{s}")
+    Preference preference(String s);
+
+    @Insert(
+            """
+            INSERT INTO hotel.ai_preference VALUES(#{s},#{p.mode},#{p.model})
+            ON CONFLICT(sandbox_id) DO UPDATE SET mode=excluded.mode,model=excluded.model
+            """)
+    void prefer(String s, Preference p);
+
+    record Request(String id, String fingerprint, JsonNode response) {}
+
+    @Select(
+            """
+            SELECT r.id,r.fingerprint,m.response FROM hotel.ai_request r
+            LEFT JOIN hotel.ai_chat_message m ON m.sandbox_id=r.sandbox_id AND m.request_id=r.id
+            WHERE r.sandbox_id=#{s} AND r.request_key=#{key}
+            """)
+    Request existing(String s, String key);
+
+    @Insert(
+            """
+            INSERT INTO hotel.ai_request(id,sandbox_id,request_key,fingerprint,ip_hash)
+            VALUES(#{id},#{s},#{key},#{fingerprint},#{ip})
+            """)
+    void start(String id, String s, String key, String fingerprint, String ip);
+
+    @Select("SELECT count(*) FROM hotel.ai_request WHERE sandbox_id=#{s}")
+    int sessionCount(String s);
+
+    String TODAY = "date_trunc('day',statement_timestamp(),'UTC')";
+
+    record Counts(long total, long byIp) {}
+
+    @Select(
+            "SELECT count(*),count(*) FILTER(WHERE ip_hash=#{ip}) FROM hotel.ai_request WHERE"
+                + " created_at>="
+                    + TODAY)
+    Counts requests(String ip);
+
+    @Select(
+            """
+SELECT count(*),count(*) FILTER(WHERE r.ip_hash=(SELECT ip_hash FROM hotel.ai_request WHERE id=#{request}))
+FROM hotel.ai_usage_log u JOIN hotel.ai_request r ON r.id=u.request_id
+WHERE u.api_type<>'FALLBACK' AND u.state<>'VOID' AND u.created_at>=
+"""
+                    + TODAY)
+    Counts calls(String request);
+
+    @Select("SELECT EXISTS(SELECT 1 FROM hotel.ai_request WHERE id=#{request} AND sandbox_id=#{s})")
+    boolean active(String s, String request);
+
+    @Insert(
+            """
+INSERT INTO hotel.ai_chat_message(sandbox_id,request_id,question,response)
+SELECT sandbox_id,id,#{q},CAST(#{json} AS jsonb) FROM hotel.ai_request WHERE id=#{request} AND sandbox_id=#{s}
+""")
+    int save(String s, String request, String q, String json);
+
+    record Turn(String question, JsonNode response, Instant createdAt) {}
+
+    @Select(
+            """
+            SELECT question,response,created_at FROM (
+              SELECT seq,question,response,created_at FROM hotel.ai_chat_message
+              WHERE sandbox_id=#{s} ORDER BY seq DESC LIMIT #{limit}
+            ) turns ORDER BY seq
+            """)
+    List<Turn> history(String s, int limit);
+
+    record Stats(
+            long calls,
+            long success,
+            long throttled,
+            long fallbacks,
+            long inputTokens,
+            long outputTokens,
+            BigDecimal usd,
+            BigDecimal krw,
+            long p95Ms) {}
+
+    @Select(
+            """
+            SELECT count(*) FILTER(WHERE api_type<>'FALLBACK'),count(*) FILTER(WHERE result='OK'),
+              count(*) FILTER(WHERE result='HTTP_429'),count(*) FILTER(WHERE api_type='FALLBACK'),
+              coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0),
+              coalesce(sum(cost_usd),0),coalesce(sum(cost_krw),0),
+              coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms),0)
+            FROM hotel.ai_usage_log u JOIN hotel.ai_request r ON r.id=u.request_id
+            WHERE r.sandbox_id=#{s} AND u.created_at>=
+            """
+                    + TODAY)
+    Stats stats(String s);
+
+    record Decision(String route, String reason, Instant createdAt) {}
+
+    @Select(
+            """
+SELECT h.route,h.reason,h.created_at FROM hotel.ai_switch_history h JOIN hotel.ai_request r ON r.id=h.request_id
+WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
+""")
+    List<Decision> recent(String s);
+
+    @Insert("INSERT INTO hotel.ai_security_audit_log(request_id,reason) VALUES(#{request},#{code})")
+    void audit(String request, String code);
+
+    record TraceStep(
+            java.time.LocalDateTime virtualAt, String actorType, String eventType, String result) {}
+
+    @Select(
+            """
+            SELECT virtual_at,actor_type,event_type,result FROM hotel.ai_trace
+            WHERE sandbox_id=#{s} AND reservation_no=#{no} ORDER BY seq LIMIT 20
+            """)
+    List<TraceStep> trace(String s, String no);
+}
