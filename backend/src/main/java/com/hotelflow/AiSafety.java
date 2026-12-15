@@ -47,7 +47,7 @@ sourceIds에는 사용한 이번 sources의 id만 넣는다. 본문에 수치를
         this.json = json;
     }
 
-    boolean unsafe(String text) {
+    static boolean unsafe(String text) {
         String clean = Normalizer.normalize(text, Normalizer.Form.NFKC);
         return clean.codePoints()
                         .anyMatch(

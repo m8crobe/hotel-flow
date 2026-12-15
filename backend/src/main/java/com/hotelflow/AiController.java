@@ -45,7 +45,6 @@ class AiController {
     private final AiSettings settings;
     private final AiBudgetMapper ledger;
     private final AiRoutingPolicy routing;
-    private final AiSafety safety;
     private final AiBudgetGuardService guard;
     private final AiModelRunner runner;
     private final ObjectMapper json;
@@ -55,7 +54,6 @@ class AiController {
             AiSettings settings,
             AiBudgetMapper ledger,
             AiRoutingPolicy routing,
-            AiSafety safety,
             AiBudgetGuardService guard,
             AiModelRunner runner,
             ObjectMapper json) {
@@ -63,7 +61,6 @@ class AiController {
         this.settings = settings;
         this.ledger = ledger;
         this.routing = routing;
-        this.safety = safety;
         this.guard = guard;
         this.runner = runner;
         this.json = json;
@@ -160,7 +157,7 @@ class AiController {
         }
         if (admission.previous() != null)
             return json.convertValue(admission.previous().response(), AiAnalysisResponse.class);
-        String question = safety.unsafe(q) ? AiSafety.REDACTED : q.strip();
+        String question = AiSafety.unsafe(q) ? AiSafety.REDACTED : q.strip();
         var result =
                 runner.run(
                         new SandboxContext(s),

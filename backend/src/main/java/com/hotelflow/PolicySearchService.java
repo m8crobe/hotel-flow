@@ -20,9 +20,11 @@ class MarkdownPolicySearchService implements PolicySearchService {
     private final List<Excerpt> sections = new ArrayList<>();
 
     MarkdownPolicySearchService() throws IOException {
-        String markdown =
-                new ClassPathResource("hotel-policy-v1.md")
-                        .getContentAsString(StandardCharsets.UTF_8);
+        this(new ClassPathResource("hotel-policy-v1.md"));
+    }
+
+    MarkdownPolicySearchService(ClassPathResource document) throws IOException {
+        String markdown = document.getContentAsString(StandardCharsets.UTF_8);
         for (String block : markdown.split("(?m)^## ")) {
             if (block.startsWith("#")) continue;
             String[] lines = block.strip().split("\\R", 2);
@@ -39,6 +41,7 @@ class MarkdownPolicySearchService implements PolicySearchService {
                 query != null
                         && !query.isBlank()
                         && query.matches("[가-힣a-zA-Z0-9 ]{1,60}")
+                        && !AiSafety.unsafe(query)
                         && k >= 1
                         && k <= 3
                         && version == 1,
