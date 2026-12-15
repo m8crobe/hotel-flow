@@ -37,7 +37,7 @@ import {
   TraceLink,
   label,
   tone,
-  changes,
+  delta,
 } from './ui'
 
 const grades = ['STD', 'DLX', 'FAM', 'STE', 'PRE']
@@ -505,9 +505,7 @@ export function Process({ no }: { no: string }) {
                 <small>{t.actorType}</small>
               </Badge>
               <strong>{label(t.eventType)}</strong>
-              <span>
-                {changes(t.beforeData)} → {changes(t.afterData)}
-              </span>
+              <span>{delta(t)}</span>
               <Badge code={t.result} />
               <ChevronRight />
             </button>

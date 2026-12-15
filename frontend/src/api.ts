@@ -125,7 +125,7 @@ function save(session: Session) {
 }
 async function start(): Promise<Session> {
   const token = localStorage.getItem(key)
-  if (token) {
+  if (token && /^[A-Za-z0-9_-]+$/.test(token)) {
     try {
       let sandbox = await api<Box>(token, 'sandboxes/current')
       if (sandbox.simSpeed !== 60)
@@ -186,6 +186,7 @@ function useStream(token: string, receive: (data: Clock | Trace) => void, expire
           },
           signal: controller.signal,
         })
+        if (controller.signal.aborted) return
         if (response.status === 401) return expire()
         if (!response.ok || !response.body) throw Error()
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -195,7 +196,7 @@ function useStream(token: string, receive: (data: Clock | Trace) => void, expire
         try {
           while (true) {
             const { value, done } = await reader.read()
-            if (done) break
+            if (done || controller.signal.aborted) break
             rest += value
             const parts = rest.split(/\r?\n\r?\n/)
             rest = parts.pop()!

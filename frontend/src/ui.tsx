@@ -90,7 +90,24 @@ export const names: Record<string, string> = {
   balance: '정산액',
   staff: '직원',
   cleaning: '청소',
-  minutes: '소요 분',
+  minutes: '소요 시간',
+  facility: '시설',
+  sale: '판매',
+  state: '시뮬레이션',
+  speed: '배속',
+  virtualNow: '가상 시각',
+  RUNNING: '진행 중',
+  PAUSED: '일시정지',
+  rooms: '대상 객실',
+  delayedCheckout: '지연 퇴실',
+  nextArrival: '다음 입실',
+  NO_ROOM_AVAILABLE: '가용 객실 부족',
+  ROOM_NOT_READY: '입실 준비 중',
+  SOLD_OUT: '매진',
+  PRICE: '예산 초과',
+  EXTENSION_CONFLICT: '다음 배정과 충돌',
+  LATE_CONFLICT: '퇴실 일정 충돌',
+  SIMULATION_FAULT: '자동 진행 중단',
   profile: '유형',
   occupancy: '점유',
   start: '시작',
@@ -336,11 +353,36 @@ export function RoomFacts({ room: r }: { room: Room }) {
     />
   )
 }
-export function changes(d: Trace['afterData']) {
+function formatValue(key: string, value: unknown) {
+  if (typeof value === 'number') {
+    if (['amount', 'balance', 'penalty', 'refund', 'additional'].includes(key))
+      return value.toLocaleString('ko-KR') + '원'
+    if (key === 'count') return value + '명'
+    if (key === 'minutes') return value + '분'
+    if (key === 'room') return value + '호'
+  }
+  if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value)) return time(value)
+  return label(String(value))
+}
+
+function changes(data: Trace['afterData']) {
   return (
-    Object.entries(d)
-      .map(([k, v]) => label(k) + ' ' + label(String(v)))
+    Object.entries(data)
+      .map(([key, value]) => label(key) + ' ' + formatValue(key, value))
       .join(' · ') || '—'
+  )
+}
+
+// Keep the timeline compact. The detail dialog retains both complete projections.
+export function delta({ beforeData: before, afterData: after }: Trace) {
+  const fields = Object.keys(after).filter((k) => before[k] !== after[k])
+  return (
+    fields
+      .map((k) => {
+        const previous = Object.hasOwn(before, k) ? formatValue(k, before[k]) + ' → ' : ''
+        return label(k) + ' ' + previous + formatValue(k, after[k])
+      })
+      .join(' · ') || changes(after)
   )
 }
 export function TraceModal({

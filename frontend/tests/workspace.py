@@ -1,0 +1,163 @@
+"""Run against a dedicated local Vite + Spring stack with the default simulation seed groups."""
+import os
+import uuid
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def verify(page):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_default_timeout(10000)
+    # Interrupt a real streaming fetch once. No API response is mocked.
+    page.add_init_script("""(() => {
+        const original = window.fetch;
+        window.fetch = (url, init) => {
+            if (String(url).endsWith('/events/stream')) {
+                const cut = new AbortController();
+                window.disconnectStream = () => cut.abort();
+                window.resumeCursor = init.headers['Last-Event-ID'];
+                init = {...init, signal: AbortSignal.any([init.signal, cut.signal])};
+            }
+            return original(url, init);
+        };
+    })()""")
+    page.goto(os.getenv("HOTEL_UI_URL", "http://127.0.0.1:5173"))
+    page.locator(".live").wait_for()
+    expect(page.locator("dialog")).to_have_count(0)
+
+    def token():
+        return page.evaluate("localStorage.getItem('sandbox_token')")
+
+    def control(title):
+        page.locator(f'button[title="{title}"]').click()
+
+    def tab(name):
+        page.locator(f'.tabs a[href="#{name}"]').click()
+
+    def command(path, data=None):
+        # Simulate an independent API client. The browser must refresh through SSE.
+        response = page.request.post(
+            page.evaluate("location.origin") + "/api/" + path,
+            headers={"X-Sandbox-Token": token(), "Idempotency-Key": str(uuid.uuid4())},
+            data=data,
+        )
+        assert response.ok, (path, response.status)
+        return response.json()
+
+    original = token()
+    assert original
+    clock = page.locator(".clock b")
+    before = clock.inner_text()
+    expect(clock).not_to_have_text(before)
+    control("일시정지")
+    page.locator(".feed button").first.wait_for()
+    page.evaluate("window.disconnectStream()")
+    expect(page.locator(".connection")).to_have_text("재연결 중")
+    command("operations/rooms/103/facility?broken=true")
+    page.locator(".live").wait_for()
+    assert page.evaluate("Boolean(window.resumeCursor)")
+    expect(page.locator("#alerts")).to_contain_text("103호")
+    command("operations/rooms/103/facility?broken=false")
+    expect(page.locator("#alerts")).not_to_contain_text("103호")
+    print("SSE Last-Event-ID reconnect and missed event recovery OK")
+    control("호텔명 편집")
+    page.get_by_label("호텔명", exact=True).fill("한강 스테이")
+    page.get_by_label("저장", exact=True).click()
+    expect(page.locator(".hotel")).to_contain_text("한강 스테이")
+    for speed in [10, 360, 1]:
+        option = page.get_by_role("button", name=str(speed) + "x", exact=True)
+        option.click()
+        expect(option).to_have_attribute("aria-pressed", "true")
+    for hours in [1, 3, 6]:
+        before = clock.inner_text()
+        page.get_by_text("+" + str(hours) + "h", exact=True).click()
+        expect(clock).not_to_have_text(before)
+    control("다음 날 09시")
+    expect(clock).to_contain_text("09:00:00")
+    control("다음 이벤트")
+    expect(clock).not_to_contain_text("09:00:00")
+    page.reload()
+    expect(page.locator(".hotel")).to_contain_text("한강 스테이")
+    expect(page.locator(".play")).to_have_attribute("title", "일시정지")
+    expect(page.locator('.seg [aria-pressed=true]')).to_have_text("60x")
+    assert token() == original
+    print("Session restoration and clock controls OK")
+
+    control("일시정지")
+    page.locator("#alerts tbody tr").first.click()
+    page.keyboard.press("Escape")
+    tab("rooms")
+    expect(page.locator(".room")).to_have_count(25)
+    page.get_by_placeholder("객실 번호 · 상품").fill("104")
+    expect(page.locator(".room")).to_have_count(1)
+    command("operations/rooms/104/facility?broken=false")
+    expect(page.locator(".room")).to_contain_text("판매 중")
+    page.locator(".room").click()
+    expect(page.locator("dialog")).to_contain_text("104호")
+    page.keyboard.press("Escape")
+    page.get_by_placeholder("객실 번호 · 상품").clear()
+    page.get_by_text("목록", exact=True).click()
+    page.locator("th button").first.click()
+    expect(page.locator("tbody tr")).to_have_count(25)
+    print("SSE refresh, filter, sort and room details OK")
+
+    tab("calendar")
+    page.locator(".lane button").first.click()
+    page.locator("dialog a").click()
+    page.locator(".timeline button").first.click()
+    expect(page.locator("dialog")).to_contain_text("변경 후")
+    page.keyboard.press("Escape")
+    page.get_by_placeholder("예약번호 예) R000001").fill("1")
+    page.get_by_role("button", name="조회", exact=True).click()
+    expect(page.locator(".timeline")).to_contain_text("청소 완료")
+    page.get_by_label("전체 주체").select_option("VIRTUAL_STAFF")
+    expect(page.locator(".timeline")).not_to_contain_text("VIRTUAL_GUEST")
+    print("Calendar and process timeline OK")
+
+    control("처음부터 초기화")
+    page.get_by_text("초기화 확인", exact=True).click()
+    expect(page.locator(".hotel")).to_contain_text("호텔 플로우 서울")
+    assert token() != original
+    control("일시정지")
+    control("시나리오")
+    page.locator("dialog button.primary").click()
+    expect(page.locator(".toast")).to_contain_text("청소 병목 예약 완료")
+    control("지정 시각 이동")
+    page.locator("input[type=datetime-local]").fill("2026-06-20T15:00")
+    page.locator("dialog button.primary").click()
+    expect(clock).to_contain_text("06.20 15:00", timeout=30000)
+    tab("cleaning")
+    page.locator(".warning").wait_for()
+    expect(page.locator(".workers button")).to_have_count(3)
+    page.locator(".workers button").first.click()
+    page.keyboard.press("Escape")
+    page.get_by_label("전체 상태").select_option("WAITING")
+    page.locator("tbody tr").first.click()
+    expect(page.locator("dialog")).to_contain_text("청소 상세")
+    page.keyboard.press("Escape")
+    page.get_by_label("전체 상태").select_option("DONE")
+    page.locator("tbody tr").first.wait_for()
+    print("Reset, preset, delayed rooms, staff and completed queue OK")
+
+    page.evaluate("localStorage.setItem('sandbox_token','expired-test')")
+    page.reload()
+    page.locator(".live").wait_for()
+    assert token() not in ("expired-test", original, None)
+    for width in [390, 1280, 1440]:
+        page.set_viewport_size({"width": width, "height": 850})
+        for name in ["overview", "rooms", "calendar", "cleaning", "trace"]:
+            tab(name)
+            page.locator(".content section").first.wait_for()
+            assert page.evaluate("document.body.scrollWidth <= innerWidth"), (name, width)
+    assert not errors, errors
+    print("Invalid token replacement and responsive layouts OK")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        try:
+            verify(browser.new_page(viewport={"width": 1440, "height": 950}))
+        finally:
+            browser.close()

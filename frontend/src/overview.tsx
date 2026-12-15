@@ -250,7 +250,7 @@ function Alerts({ items, rooms }: { items: Alert[]; rooms: Room[] }) {
   )
 }
 function Feed() {
-  const { recent } = useWorkspace()
+  const { recent, day } = useWorkspace()
   const [entry, open] = useState<Trace>()
   return (
     <section className="feed">
@@ -263,7 +263,11 @@ function Feed() {
       </div>
       {recent.slice(0, 5).map((e) => (
         <button key={e.seq} onClick={() => open(e)}>
-          <time>{e.virtualAt.slice(11, 19)}</time>
+          <time title={e.virtualAt}>
+            {e.virtualAt.startsWith(day)
+              ? e.virtualAt.slice(11, 19)
+              : dateText(e.virtualAt) + ' ' + e.virtualAt.slice(11, 16)}
+          </time>
           <Badge code={e.actorType} />
           <strong>{label(e.eventType)}</strong>
           <ChevronRight />
