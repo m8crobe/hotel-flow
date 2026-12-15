@@ -11,6 +11,12 @@ import java.util.Map;
 
 @RestControllerAdvice
 class ApiErrors {
+    private final AiMapper audit;
+
+    ApiErrors(AiMapper audit) {
+        this.audit = audit;
+    }
+
     static Map<String, String> body(String code) {
         String message =
                 switch (code) {
@@ -80,6 +86,7 @@ class ApiErrors {
 
     @ExceptionHandler(Problem.class)
     ResponseEntity<Map<String, String>> rejected(Problem error) {
+        if ("MEMO_TOO_LONG".equals(error.getMessage())) audit.audit(null, "MEMO_TOO_LONG");
         return ResponseEntity.status(error.status)
                 .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                 .body(body(error.getMessage()));

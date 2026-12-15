@@ -113,7 +113,10 @@ class AdminAuthenticator {
     int check(String ip, String key) {
         if (!enabled) return 403;
         attempts.init(ip);
-        if (attempts.blocked(ip)) return 429;
+        if (attempts.blocked(ip)) {
+            audit.audit(null, "ADMIN_BLOCKED");
+            return 429;
+        }
         boolean ok = MessageDigest.isEqual(expected, digest(key == null ? "" : key));
         attempts.record(ip, ok);
         audit.audit(null, ok ? "ADMIN_AUTHENTICATED" : "ADMIN_DENIED");

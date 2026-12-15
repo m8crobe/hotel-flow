@@ -102,7 +102,7 @@ class AiBudgetGuardService {
     }
 
     @Transactional
-    boolean dispatch(Ticket t, String s, Preference pref) {
+    boolean dispatch(Ticket t, String s, Preference pref, String registeredTools) {
         State now = ledger.lock();
         var saved = ai.preference(s);
         // The current ticket already occupies its own share of reserved.
@@ -127,7 +127,9 @@ class AiBudgetGuardService {
             }
             return false;
         }
-        return ledger.send(t.id()) == 1;
+        if (ledger.send(t.id()) != 1) return false;
+        ai.auditTools(t.request(), "TOOLS_REGISTERED", registeredTools);
+        return true;
     }
 
     @Transactional

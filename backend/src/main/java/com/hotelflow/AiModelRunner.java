@@ -164,7 +164,10 @@ class AiModelRunner {
                 return null;
             }
             var ticket = attempt.ticket();
-            if (!guard.dispatch(ticket, context.id(), pref)) {
+            var registered =
+                    available.stream().map(c -> c.getToolDefinition().name()).sorted().toList();
+            if (!guard.dispatch(
+                    ticket, context.id(), pref, json.valueToTree(registered).toString())) {
                 usage.reason = "REVOKED";
                 return null;
             }
@@ -209,7 +212,17 @@ class AiModelRunner {
                             "AI_TOOL_LIMIT");
                     for (var call : message.getToolCalls()) {
                         usage.tools++;
-                        tools.execute(available, call.name(), call.arguments());
+                        // Never persist untrusted names, arguments, or tool results.
+                        if (!registered.contains(call.name()))
+                            throw new Problem(400, "AI_TOOL_DENIED");
+                        String name = json.valueToTree(List.of(call.name())).toString();
+                        try {
+                            tools.execute(available, call.name(), call.arguments());
+                        } catch (Exception invalid) {
+                            ai.auditTools(request, "TOOL_ARGUMENT_REJECTED", name);
+                            throw invalid;
+                        }
+                        ai.auditTools(request, "TOOL_CALLED", name);
                     }
                 }
             } catch (Exception invalid) {

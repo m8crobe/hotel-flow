@@ -17,6 +17,17 @@ import java.util.*;
  * One instance per route attempt. Neither the context nor the allowed reservation is model input.
  */
 final class HotelAiReadTools {
+    private static final Set<String> READ_ONLY =
+            Set.of(
+                    "getOperationsSummary",
+                    "getRoomAvailability",
+                    "getOverdueCheckouts",
+                    "getCleaningBottleneckAnalysis",
+                    "getTomorrowCapacityCheck",
+                    "getPeriodStatistics",
+                    "getReservationProcessTrace",
+                    "searchHotelPolicies");
+
     private final SandboxContext context;
     private final AiReadService reads;
     private final PolicySearchService policies;
@@ -49,6 +60,7 @@ final class HotelAiReadTools {
 
     List<ToolCallback> callbacks() {
         return Arrays.stream(ToolCallbacks.from(this))
+                .filter(c -> READ_ONLY.contains(c.getToolDefinition().name()))
                 .filter(
                         c ->
                                 allowedReservation != null

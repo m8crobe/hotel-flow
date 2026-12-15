@@ -184,7 +184,7 @@ class AiIntegrationTests {
             assertThat(wins).hasSize(1);
             var t = wins.getFirst();
             assertThat(ledger.state().reserved()).isEqualTo(estimate);
-            assertThat(guard.dispatch(t, ai.active(s, t.request()) ? s : b, pref)).isTrue();
+            assertThat(guard.dispatch(t, ai.active(s, t.request()) ? s : b, pref, "[]")).isTrue();
             guard.settle(t, 100, 15, 50, "OK");
             guard.settle(t, 100, 15, 50, "OK");
             assertThat(ledger.state().reserved()).isZero();
@@ -518,7 +518,7 @@ class AiIntegrationTests {
         String request = guard.admit(s, "hash", "a", "print").request();
         var ticket = guard.reserve(s, request, pref, PAID, 2000).ticket();
         ledger.stop(true);
-        assertThat(guard.dispatch(ticket, s, pref)).isFalse();
+        assertThat(guard.dispatch(ticket, s, pref, "[]")).isFalse();
         assertThat(ledger.state().reserved()).isZero();
         assertThat(chat("during", "운영 현황", true).at("/metadata/apiType").asText())
                 .isEqualTo("FALLBACK");

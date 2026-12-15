@@ -120,6 +120,13 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
     @Insert("INSERT INTO hotel.ai_security_audit_log(request_id,reason) VALUES(#{request},#{code})")
     void audit(String request, String code);
 
+    @Insert(
+            """
+            INSERT INTO hotel.ai_security_audit_log(request_id,reason,tool_names)
+            VALUES(#{request},#{code},CAST(#{names} AS jsonb))
+            """)
+    void auditTools(String request, String code, String names);
+
     record TraceStep(
             java.time.LocalDateTime virtualAt, String actorType, String eventType, String result) {}
 
