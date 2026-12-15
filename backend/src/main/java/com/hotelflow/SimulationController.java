@@ -16,6 +16,7 @@ import java.util.function.Function;
 @SecurityRequirement(name = "sandbox")
 class SimulationController {
     private final CommandBus bus;
+    private final CrisisService crises;
     private final VirtualGuestSimulator guests;
     private final SimulationEngine engine;
     private final SandboxService sessions;
@@ -23,9 +24,11 @@ class SimulationController {
     SimulationController(
             VirtualGuestSimulator guests,
             CommandBus bus,
+            CrisisService crises,
             SimulationEngine engine,
             SandboxService sessions) {
         this.bus = bus;
+        this.crises = crises;
         this.guests = guests;
         this.engine = engine;
         this.sessions = sessions;
@@ -102,6 +105,25 @@ class SimulationController {
                 null,
                 VirtualGuestSimulator.Preset.class,
                 guests::preset);
+    }
+
+    @PostMapping("/presets/{scenario}")
+    @Operation(
+            summary = "위기 상황 발생과 실제 영향 조회",
+            description = "CLEANING은 이틀 뒤 15시까지 모든 사건을 처리합니다. FACILITY와 RUSH는 현재 시각에 발생합니다.")
+    CrisisService.Result crisis(
+            Principal p,
+            @RequestHeader("Idempotency-Key") String key,
+            @PathVariable CrisisService.Scenario scenario) {
+        return bus.execute(
+                p.getName(),
+                Actor.USER,
+                key,
+                "CRISIS",
+                null,
+                scenario,
+                CrisisService.Result.class,
+                c -> crises.trigger(c, scenario));
     }
 
     @PostMapping("/reset")

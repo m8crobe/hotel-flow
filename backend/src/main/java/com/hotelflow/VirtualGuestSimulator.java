@@ -232,7 +232,7 @@ class VirtualGuestSimulator {
         if (at.isBefore(r.guaranteeUntil())) plan(c, r, "ARRIVE", at);
     }
 
-    private void stay(Context c, Reservation r, long seed) {
+    void stay(Context c, Reservation r, long seed) {
         var rng = random(seed, "exit/" + r.reservationNo());
         int draw = rng.nextInt(100);
         LocalDateTime departure =
@@ -250,15 +250,23 @@ class VirtualGuestSimulator {
     }
 
     public record Preset(
-            LocalDateTime delayedCheckout, LocalDateTime nextArrival, List<Integer> rooms) {}
+            LocalDateTime delayedCheckout,
+            LocalDateTime nextArrival,
+            List<Integer> rooms,
+            List<String> reservationNos) {}
 
     // Reserve two consecutive stays per room. Neither the occupancy nor the cleaning queue is
     // fabricated.
     Preset preset(Context input) {
+        return preset(input, false);
+    }
+
+    Preset preset(Context input, boolean keepOneOverdue) {
+        List<String> numbers = new ArrayList<>();
         Context c = input.as(Actor.VIRTUAL_GUEST);
         LocalDate day = c.now().toLocalDate().plusDays(1);
         LocalDateTime late = day.plusDays(1).atTime(14, 50);
-        int count = queue.housekeepers(c.s()) + 1;
+        int count = queue.housekeepers(c.s()) + (keepOneOverdue ? 2 : 1);
         List<Room> rooms =
                 inventory
                         .lockRooms(c.s(), "", day.atTime(15, 0), day.plusDays(2).atTime(12, 0), "")
@@ -282,11 +290,23 @@ class VirtualGuestSimulator {
                                 null);
                 Reservation r = service.book(c, request, false, null);
                 plan(c, r, "ARRIVE", arrival.atTime(15, 0));
-                if (i == 0) plan(c, r, "EXIT", late);
+                numbers.add(r.reservationNo());
+                if (i == 0)
+                    plan(
+                            c,
+                            r,
+                            "EXIT",
+                            keepOneOverdue && room.equals(rooms.getLast())
+                                    ? late.plusMinutes(40)
+                                    : late);
             }
         }
         var preset =
-                new Preset(late, late.plusMinutes(10), rooms.stream().map(Room::roomNo).toList());
+                new Preset(
+                        late,
+                        late.plusMinutes(10),
+                        rooms.stream().map(Room::roomNo).toList(),
+                        numbers);
         history.record(input, null, "CLEANING_BOTTLENECK", Map.of(), preset, "SIMULATION");
         return preset;
     }

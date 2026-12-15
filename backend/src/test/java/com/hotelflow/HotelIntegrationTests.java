@@ -1482,4 +1482,58 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
         advance(4 * 60);
         assertThat(bookings.get(s, r.reservationNo()).status()).isEqualTo(Status.CANCELLED);
     }
+
+    private CrisisService.Result crisis(String scenario) throws Exception {
+        String json =
+                control("presets/" + scenario, null)
+                        .andExpect(status().isOk())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        return history.decode(json, CrisisService.Result.class);
+    }
+
+    @Test
+    void crisisRushAndFailureReportActualRoomNumbersAndReservationReviews() throws Exception {
+        var rush = crisis("RUSH");
+        assertThat(rush.affected())
+                .hasSize(5)
+                .extracting(CrisisService.Impact::roomNo)
+                .doesNotHaveDuplicates();
+        assertThat(rush.affected())
+                .extracting(CrisisService.Impact::action)
+                .contains("CHECK_IN", "WALK_IN");
+        for (var row : rush.affected()) {
+            Reservation r = bookings.get(s, row.reservationNo());
+            assertThat(r.roomNo()).isEqualTo(row.roomNo());
+            assertThat(r.status()).isEqualTo(Status.CHECKED_IN);
+            assertThat(r.actorType()).isEqualTo(VIRTUAL_GUEST);
+        }
+        var failure = crisis("FACILITY");
+        var first = failure.affected().getFirst();
+        assertThat(ops.trace(s, first.reservationNo()))
+                .extracting(Trace::eventType)
+                .contains("ALTERNATIVE_ROOM_REVIEW");
+        var now = boxes.get(s).virtualNow();
+        assertThat(rooms.rooms(s, "", now, now.plusHours(1), ""))
+                .anyMatch(
+                        r ->
+                                r.roomNo() == first.roomNo()
+                                        && r.facilityStatus().equals("OUT_OF_ORDER")
+                                        && r.saleStatus().equals("STOPPED"));
+        assertThat(now).isEqualTo(today.atTime(15, 0));
+    }
+
+    @Test
+    void instantBottleneckLeavesActualOverdueAndWaitingRoomsAtThreePm() throws Exception {
+        control("pause", null);
+        var result = crisis("CLEANING");
+        assertThat(result.sandbox().virtualNow()).isEqualTo(today.plusDays(2).atTime(15, 0));
+        assertThat(result.sandbox().simState()).isEqualTo("PAUSED");
+        assertThat(result.affected())
+                .extracting(CrisisService.Impact::action)
+                .contains("CLEANING", "OVERDUE", "READY_DELAYED");
+        assertThat(ops.tasks(s)).extracting(Task::status).contains("IN_PROGRESS", "WAITING");
+        assertThat(bookings.all(s)).anyMatch(r -> r.overdue() && r.status() == Status.CHECKED_IN);
+    }
 }
