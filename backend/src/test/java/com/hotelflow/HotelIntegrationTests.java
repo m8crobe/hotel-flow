@@ -1260,16 +1260,17 @@ FROM hotel.sandbox WHERE sandbox_id=?
 
     @Test
     void simulationControlsEnforceBoundsAndSeedChoice() throws Exception {
-        assertThat(boxes.get(s).simSpeed()).isEqualTo(60);
+        assertThat(boxes.get(s).simSpeed()).isEqualTo(1);
         assertThat(boxes.get(s).simState()).isEqualTo("RUNNING");
         control("pause", null).andExpect(jsonPath("$.simState").value("PAUSED"));
-        for (int speed : List.of(1, 10, 60, 360)) {
+        for (double speed : List.of(0.5, 1.0, 2.0, 3.0)) {
             control("speed", Map.of("speed", speed))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.simSpeed").value(speed))
                     .andExpect(jsonPath("$.simState").value("PAUSED"));
         }
-        control("speed", Map.of("speed", 361)).andExpect(status().isBadRequest());
+        for (double speed : List.of(0.0, 0.25, 1.5, 4.0, 60.0, 360.0))
+            control("speed", Map.of("speed", speed)).andExpect(status().isBadRequest());
         control("advance", Map.of("minutes", 10081)).andExpect(status().isBadRequest());
         control("advance", Map.of("target", "2026-06-25T15:00:01"))
                 .andExpect(status().isBadRequest());
@@ -1284,7 +1285,7 @@ FROM hotel.sandbox WHERE sandbox_id=?
                 .andExpect(jsonPath("$.virtualNow").value("2026-06-27T10:45:00"));
         control("play", null)
                 .andExpect(jsonPath("$.simState").value("RUNNING"))
-                .andExpect(jsonPath("$.simSpeed").value(360));
+                .andExpect(jsonPath("$.simSpeed").value(3.0));
         var restored =
                 control("reset", null)
                         .andExpect(status().isOk())
@@ -1395,5 +1396,22 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
                 .andExpect(jsonPath("$[0].response.metadata.model").value("rules"));
         mvc.perform(get("/api/ops-admin/ai/status").header("X-Sandbox-Token", session.token()))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void standardDoubleIncludesOneExtraBedForThreeGuestsOnly() {
+        var product = rooms.product("STD-D");
+        assertThat(product.standardOccupancy()).isEqualTo(2);
+        assertThat(product.maxOccupancy()).isEqualTo(3);
+        var booking = book("three", request("STD-D", 101, 0, 1, 3));
+        assertThat(booking.roomTotal()).isEqualTo(130000);
+        assertThat(booking.extraBedApplied()).isTrue();
+        assertThat(booking.cleaningMinutes()).isEqualTo(30);
+        for (Actor actor : List.of(USER, VIRTUAL_GUEST))
+            assertThatThrownBy(() -> reserve(actor, actor.name(), request("STD-D", 102, 0, 1, 4), true))
+                    .hasMessage("CAPACITY_EXCEEDED");
+        assertThat(pricing.search(boxes.get(s), today, today.plusDays(1), 4))
+                .noneMatch(o -> o.product().code().equals("STD-D"));
+        assertThat(pricing.search(boxes.get(s), today, today.plusDays(1), 5)).isEmpty();
     }
 }

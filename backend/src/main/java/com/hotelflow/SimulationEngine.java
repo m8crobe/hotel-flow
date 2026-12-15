@@ -90,21 +90,23 @@ class SimulationEngine {
             if (window.expired()) timers.anchor(s, null);
             return box;
         }
-        long micros = Math.min(elapsed, Duration.ofDays(7).toSeconds() * 1000000L / box.simSpeed());
-        LocalDateTime target = box.virtualNow().plus(micros * box.simSpeed(), ChronoUnit.MICROS);
+        // All four multipliers have an exact integer virtual/real time ratio.
+        long ratio = Math.round(1200 * box.simSpeed());
+        long micros = Math.min(elapsed, Duration.ofDays(7).toSeconds() * 1000000L / ratio);
+        LocalDateTime target = box.virtualNow().plus(micros * ratio, ChronoUnit.MICROS);
         Sandbox result = clock.drain(s, target, tick ? 100 : HotelClock.MAX_EVENTS, tick);
         // Charge only the real time actually consumed by this batch.
         long used =
-                ChronoUnit.MICROS.between(box.virtualNow(), result.virtualNow()) / box.simSpeed();
+                ChronoUnit.MICROS.between(box.virtualNow(), result.virtualNow()) / ratio;
         timers.anchor(
                 s,
                 window.expired() && used == elapsed ? null : start.plus(used, ChronoUnit.MICROS));
         return result;
     }
 
-    Sandbox mode(Context c, String state, Integer speed) {
+    Sandbox mode(Context c, String state, Double speed) {
         Sandbox before = found(boxes.get(c.s()));
-        if (speed != null) require(Set.of(1, 10, 60, 360).contains(speed), "INVALID_SPEED");
+        if (speed != null) require(Set.of(0.5, 1.0, 2.0, 3.0).contains(speed), "INVALID_SPEED");
         timers.mode(
                 c.s(),
                 state == null ? before.simState() : state,

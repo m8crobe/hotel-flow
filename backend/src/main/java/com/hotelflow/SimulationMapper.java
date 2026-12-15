@@ -42,7 +42,7 @@ interface SimulationMapper {
             UPDATE hotel.sandbox SET sim_state=#{state},sim_speed=#{speed},tick_at=clock_timestamp()
             WHERE sandbox_id=#{s}
             """)
-    void mode(String s, String state, int speed);
+    void mode(String s, String state, double speed);
 
     @Update(
             "UPDATE hotel.sandbox SET simulation_started=true WHERE sandbox_id=#{s} AND NOT"

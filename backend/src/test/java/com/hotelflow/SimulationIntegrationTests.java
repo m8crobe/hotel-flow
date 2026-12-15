@@ -83,7 +83,7 @@ class SimulationIntegrationTests {
         sql.update("UPDATE hotel.sandbox SET sim_state='PAUSED'");
     }
 
-    Session fixture(long seed, int speed) {
+    Session fixture(long seed, double speed) {
         return tx.execute(
                 status -> {
                     var sample = sessions.create(new CreateSandbox(null, seed));
@@ -149,7 +149,7 @@ FROM hotel.domain_event_log WHERE sandbox_id=? AND event_type<>'CLOCK_CHANGED' O
     @Test
     void sameSeedSameActionsAcrossClockPartitionsAndUserStayIsPreserved() throws Exception {
         var a = fixture(191L, 1);
-        var b = fixture(191L, 360);
+        var b = fixture(191L, 3);
         for (var session : List.of(a, b)) {
             post(session, "walk-ins", room("STE-F", 701, 0, 1));
             post(session, "reservations", room("STD-T", 201, 0, 2));
@@ -177,7 +177,7 @@ FROM hotel.domain_event_log WHERE sandbox_id=? AND event_type<>'CLOCK_CHANGED' O
 
     @Test
     void presetBuildsRealDeskAndCleaningQueuesThenResolvesDelays() throws Exception {
-        var a = fixture(1234L, 60);
+        var a = fixture(1234L, 1);
         var s = id(a);
         var preset = post(a, "simulation/presets/cleaning-bottleneck", null);
         assertThat(preset.get("rooms").size()).isEqualTo(3);
@@ -309,7 +309,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
 
     @Test
     void inactiveClockSleepsUntilNextAuthenticatedRequestWithoutCatchingUp() throws Exception {
-        var session = fixture(135L, 60);
+        var session = fixture(135L, 1);
         var s = id(session);
         var start = boxes.get(s).virtualNow();
         sql.update(
@@ -328,7 +328,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
                                 .statusCode())
                 .isEqualTo(200);
         await().atMost(Duration.ofSeconds(5)).until(() -> boxes.get(s).virtualNow().isAfter(start));
-        assertThat(boxes.get(s).virtualNow()).isBefore(start.plusMinutes(10));
+        assertThat(boxes.get(s).virtualNow()).isBefore(start.plusHours(2));
     }
 
     HttpRequest.Builder stream(Session session) {
@@ -363,8 +363,8 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
     @Test
     @Timeout(20)
     void sseReplaysCommittedEventsWithoutGapsOrCrossSessionCursors() throws Exception {
-        var a = fixture(202L, 60);
-        var b = fixture(203L, 60);
+        var a = fixture(202L, 1);
+        var b = fixture(203L, 1);
         var privateInput =
                 new Request(
                         "STD-D", day, day.plusDays(1), 1, 101, null, "hidden-note", "hidden-name");
@@ -421,8 +421,8 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
     @Test
     @Timeout(20)
     void sseLimitsIpAcrossSessionsBeatsAndReleasesIdleSlots() throws Exception {
-        var a = fixture(202L, 60);
-        var b = fixture(203L, 60);
+        var a = fixture(202L, 1);
+        var b = fixture(203L, 1);
         try (var feed = open(stream(a));
                 var other = open(stream(b))) {
             assertThat(nextFrame(feed).name()).isEqualTo("clock");
@@ -454,7 +454,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
     @Test
     @Timeout(30)
     void ssePagesTheCompleteBottleneckTimelineIncludingFourActors() throws Exception {
-        var session = fixture(1234, 60);
+        var session = fixture(1234, 1);
         post(session, "simulation/presets/cleaning-bottleneck", null);
         post(session, "simulation/advance", Map.of("minutes", 3000));
         String s = id(session);
@@ -504,7 +504,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
                                         s,
                                         session.sandbox()
                                                 .virtualNow()
-                                                .plusMinutes(virtualFirst ? 0 : 2),
+                                                .plusMinutes(virtualFirst ? 0 : 20),
                                         30,
                                         "walk-in",
                                         "DEMAND",
@@ -539,7 +539,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
 
     @Test
     void oneHousekeeperFinishesExtraBedBeforeTakingTheNextJob() throws Exception {
-        Session a = fixture(247L, 60);
+        Session a = fixture(247L, 1);
         String s = id(a);
         sql.update("DELETE FROM hotel.virtual_staff WHERE sandbox_id=? AND staff_id=2", s);
         var bed = new Request("DLX-D", day, day.plusDays(1), 3, 301, null, null, null);
@@ -580,7 +580,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
 
     @Test
     void arrivedCustomerGetsPriorityOverAnEmptyRoomWaitingForCleaning() throws Exception {
-        var session = fixture(247L, 60);
+        var session = fixture(247L, 1);
         var s = id(session);
         sql.update("DELETE FROM hotel.virtual_staff WHERE sandbox_id=? AND staff_id=2", s);
         for (int number : List.of(101, 102)) {
@@ -616,7 +616,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
                                     return new Reading(timers.window(s).anchor(), box.virtualNow());
                                 });
         post(session, "simulation/play", null);
-        for (int speed : List.of(1, 10, 60, 360)) {
+        for (double speed : List.of(0.5, 1.0, 2.0, 3.0)) {
             post(session, "simulation/speed", Map.of("speed", speed));
             var first = reading.get();
             await().atMost(Duration.ofSeconds(6))
@@ -624,7 +624,7 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
             var last = reading.get();
             var elapsed = Duration.between(first.anchor(), last.anchor());
             assertThat(Duration.between(first.now(), last.now()))
-                    .isEqualTo(elapsed.multipliedBy(speed));
+                    .isEqualTo(elapsed.multipliedBy((long) (1200 * speed)));
         }
     }
 }

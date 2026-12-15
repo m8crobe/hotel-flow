@@ -33,7 +33,7 @@ public final class Hotel {
             LocalDateTime virtualNow,
             long seed,
             String simState,
-            int simSpeed) {}
+            double simSpeed) {}
 
     public record Session(String token, Sandbox sandbox) {
         @Override

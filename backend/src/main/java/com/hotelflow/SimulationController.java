@@ -48,10 +48,10 @@ class SimulationController {
         return run(p, key, "PAUSE", null, c -> engine.mode(c, "PAUSED", null));
     }
 
-    record Speed(int speed) {}
+    record Speed(double speed) {}
 
     @PostMapping("/speed")
-    @Operation(summary = "배속 변경 (1, 10, 60, 360). 일시정지 상태 유지")
+    @Operation(summary = "배속 변경 (0.5, 1, 2, 3). 1배속은 1초에 가상 20분. 일시정지 상태 유지")
     Sandbox speed(
             Principal p, @RequestHeader("Idempotency-Key") String key, @RequestBody Speed input) {
         return run(p, key, "SPEED", input, c -> engine.mode(c, null, input.speed()));

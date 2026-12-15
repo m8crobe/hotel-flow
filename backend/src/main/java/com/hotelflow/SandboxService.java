@@ -72,7 +72,7 @@ class SandboxService {
                         initial,
                         input.seed() == null ? random.nextLong() : input.seed(),
                         "RUNNING",
-                        60);
+                        1);
         prune(policy.limitBeforeAdmission());
         boxes.create(box, History.hash(token), policy.ttlSeconds());
         boxes.rooms(id);
