@@ -65,7 +65,7 @@ def verify(page):
     page.get_by_label("호텔명", exact=True).fill("한강 스테이")
     page.get_by_label("저장", exact=True).click()
     expect(page.locator(".hotel")).to_contain_text("한강 스테이")
-    for speed in [10, 360, 1]:
+    for speed in [0.5, 1, 3, 2]:
         option = page.get_by_role("button", name=str(speed) + "x", exact=True)
         option.click()
         expect(option).to_have_attribute("aria-pressed", "true")
@@ -79,12 +79,11 @@ def verify(page):
     expect(clock).not_to_contain_text("09:00:00")
     page.reload()
     expect(page.locator(".hotel")).to_contain_text("한강 스테이")
-    expect(page.locator(".play")).to_have_attribute("title", "일시정지")
-    expect(page.locator('.seg [aria-pressed=true]')).to_have_text("60x")
+    expect(page.locator(".play")).to_have_attribute("title", "재생")
+    expect(page.locator('.seg [aria-pressed=true]')).to_have_text("2x")
     assert token() == original
     print("Session restoration and clock controls OK")
 
-    control("일시정지")
     page.locator("#alerts tbody tr").first.click()
     page.keyboard.press("Escape")
     tab("rooms")
@@ -123,28 +122,34 @@ def verify(page):
     expect(page.locator(".hotel")).to_contain_text("호텔 플로우 서울")
     assert token() != original
     control("일시정지")
-    control("시나리오")
-    page.locator("dialog button.primary").click()
-    expect(page.locator(".toast")).to_contain_text("청소 병목 예약 완료")
+    expect(page.locator('.tabs a[href="#guest"], a[href="#cleaning"]')).to_have_count(0)
+    expect(page.locator('.controls .seg [aria-pressed=true]')).to_have_text("1x")
     control("지정 시각 이동")
-    page.locator("input[type=datetime-local]").fill("2026-06-20T15:00")
+    page.locator("input[type=datetime-local]").fill("2026-06-18T19:00")
     page.locator("dialog button.primary").click()
-    expect(clock).to_contain_text("06.20 15:00", timeout=30000)
-    tab("cleaning")
-    page.locator(".warning a").first.click()
-    page.locator(".timeline button").first.wait_for()
-    tab("cleaning")
-    page.locator(".warning").wait_for()
-    expect(page.locator(".workers button")).to_have_count(3)
-    page.locator(".workers button").first.click()
-    page.keyboard.press("Escape")
-    page.get_by_label("전체 상태").select_option("WAITING")
-    page.locator("tbody tr").first.click()
-    expect(page.locator("dialog")).to_contain_text("청소 상세")
-    page.keyboard.press("Escape")
-    page.get_by_label("전체 상태").select_option("DONE")
-    page.locator("tbody tr").first.wait_for()
-    print("Reset, preset, delayed rooms, staff and completed queue OK")
+    expect(clock).to_contain_text("06.18 19:00")
+    tab("overview")
+    for title, key in [("현장 방문 러시", "RUSH"), ("시설 고장", "FACILITY"), ("청소 병목", "CLEANING")]:
+        page.locator(".scenario").click()
+        with page.expect_response("**/simulation/presets/" + key, timeout=30000) as result:
+            page.locator("#crisis-menu button").filter(has_text=title).click()
+        assert result.value.ok, result.value.status
+        items = result.value.json()["affected"]
+        toast = page.locator(".toast")
+        expect(toast).to_contain_text(f"예약 {len(items)}건")
+        for row in items:
+            expect(toast).to_contain_text(f"{row['roomNo']}호 {row['reservationNo']}")
+        if key == "FACILITY":
+            expect(page.locator("#alerts")).to_contain_text(str(items[0]["roomNo"]) + "호")
+    expect(clock).to_contain_text("06.20 15:00")
+    expect(page.locator(".metrics")).to_contain_text("청소 진행 2실")
+    expect(page.locator(".metrics > div").filter(has_text="청소 대기").locator("strong")).not_to_have_text("0실")
+    expect(page.locator(".metrics > div").filter(has_text="무단 지연").locator("strong")).not_to_have_text("0건")
+    tab("rooms")
+    expect(page.locator(".content")).to_contain_text("청소 중")
+    tab("events")
+    expect(page.locator("tbody")).to_contain_text("퇴실 지연과 청소 병목")
+    print("Reset, all three crisis presets, real reservation impacts, alerts and cleaning KPIs OK")
 
     page.evaluate("localStorage.setItem('sandbox_token','expired-test')")
     page.reload()
@@ -152,7 +157,7 @@ def verify(page):
     assert token() not in ("expired-test", original, None)
     for width in [390, 1280, 1440]:
         page.set_viewport_size({"width": width, "height": 850})
-        for name in ["overview", "rooms", "calendar", "cleaning", "trace"]:
+        for name in ["overview", "rooms", "calendar", "trace"]:
             tab(name)
             page.locator(".content section").first.wait_for()
             assert page.evaluate("document.body.scrollWidth <= innerWidth"), (name, width)

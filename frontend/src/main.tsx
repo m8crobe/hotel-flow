@@ -18,7 +18,6 @@ import {
   Files,
   FlaskConical,
   LayoutDashboard,
-  ListChecks,
   MessagesSquare,
   Network,
   Pause,
@@ -48,7 +47,7 @@ import {
 } from './api'
 import { Modal } from './ui'
 import { Overview } from './overview'
-import { Rooms, Calendar, Cleaning, Process } from './operations'
+import { Rooms, Calendar, Process } from './operations'
 import '@fontsource-variable/pretendard/dynamic-subset.css'
 import './style.css'
 
@@ -56,7 +55,6 @@ const tabs = [
   ['overview', '운영 현황', LayoutDashboard],
   ['rooms', '객실 현황', BedDouble],
   ['calendar', '배정 캘린더', CalendarRange],
-  ['cleaning', '청소 & 가상 직원', ListChecks],
   ['trace', '프로세스 추적', Route],
 ] as const
 const groups = [
@@ -85,7 +83,10 @@ const routes = groups.flatMap(
 )
 function route() {
   const [id, no] = location.hash.slice(1).split('/')
-  return { id: routes.some((t) => t[0] === id) ? id : 'overview', no: /^R\d+$/.test(no) ? no : '' }
+  return {
+    id: id !== 'guest' && routes.some((t) => t[0] === id) ? id : 'overview',
+    no: /^R\d+$/.test(no) ? no : '',
+  }
 }
 function Brand() {
   return (
@@ -98,7 +99,7 @@ function Brand() {
     </div>
   )
 }
-function Sidebar({ active, close }: { active: string; close: () => void }) {
+function Sidebar({ active, close, guest }: { active: string; close: () => void; guest: () => void }) {
   const [collapsed, fold] = useState<string[]>([])
   return (
     <aside>
@@ -121,7 +122,19 @@ function Sidebar({ active, close }: { active: string; close: () => void }) {
             </button>
             {!collapsed.includes(group) &&
               items.map(([id, title, Icon]) => (
-                <a key={id} href={'#' + id} onClick={close} className={active === id ? 'active' : ''}>
+                <a
+                  key={id}
+                  href={'#' + id}
+                  aria-haspopup={id === 'guest' ? 'dialog' : undefined}
+                  onClick={(e) => {
+                    close()
+                    if (id === 'guest') {
+                      e.preventDefault()
+                      guest()
+                    }
+                  }}
+                  className={active === id ? 'active' : ''}
+                >
                   <Icon />
                   {title}
                   {['chat', 'usage', 'ax'].includes(id) && <small>예정</small>}
@@ -203,8 +216,13 @@ function Controls() {
           {running ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
         </button>
         <div className="seg">
-          {[1, 10, 60, 360].map((n) => (
-            <button key={n} aria-pressed={box.simSpeed === n} onClick={() => run('speed', { speed: n })}>
+          {[0.5, 1, 2, 3].map((n) => (
+            <button
+              key={n}
+              title={'1초=' + (n === 3 ? '1시간' : n * 20 + '분')}
+              aria-pressed={box.simSpeed === n}
+              onClick={() => run('speed', { speed: n })}
+            >
               {n}x
             </button>
           ))}
@@ -236,11 +254,42 @@ function Controls() {
           <Sunrise />
           <span>다음 날</span>
         </button>
-        <button className="tool scenario" title="시나리오" onClick={() => open('시나리오 실행')}>
+        <button
+          className="tool scenario"
+          popoverTarget="crisis-menu"
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect()
+            const popover = document.getElementById('crisis-menu')!
+            popover.style.top = Math.max(8, Math.min(rect.bottom + 7, innerHeight - 245)) + 'px'
+            popover.style.right = Math.max(8, Math.min(innerWidth - rect.right, innerWidth - 388)) + 'px'
+          }}
+        >
           <FlaskConical />
-          시나리오
+          위기 상황 발생
           <ChevronDown size={14} />
         </button>
+        <div id="crisis-menu" popover="auto">
+          {[
+            [
+              'CLEANING',
+              '무단 퇴실 지연 & 청소 병목 유발',
+              '이틀 뒤 15시로 이동해 청소 대기와 입실 지연 재현',
+            ],
+            ['FACILITY', '객실 시설 고장(판매 중지) 발생', '객실 1곳 판매 중지 및 대체 객실 검토 경보'],
+            ['RUSH', '체크인 · 현장 방문 러시 유발', '가용 객실 최대 5곳에 가상 고객 즉시 입실'],
+          ].map(([key, title, description]) => (
+            <button
+              key={key}
+              onClick={(e) => {
+                e.currentTarget.parentElement?.hidePopover()
+                run('presets/' + key)
+              }}
+            >
+              <strong>{title}</strong>
+              <span>{description}</span>
+            </button>
+          ))}
+        </div>
         <button
           className="tool"
           title="처음부터 초기화"
@@ -272,17 +321,6 @@ function Controls() {
               />
               <button className="btn primary">이동</button>
             </form>
-          ) : modal === '시나리오 실행' ? (
-            <>
-              <h3>체크아웃 지연 & 청소 병목</h3>
-              <p>
-                연속 숙박 예약을 생성합니다. {dateLabel(shift(day, 2))} 14:50 퇴실과 15:00 입실이 겹치는
-                상황을 관찰하세요.
-              </p>
-              <button className="btn primary" onClick={() => run('preset')}>
-                시나리오 실행
-              </button>
-            </>
           ) : (
             <>
               <p>
@@ -302,9 +340,6 @@ function Controls() {
       )}
     </>
   )
-}
-function dateLabel(s: string) {
-  return s.replaceAll('-', '.')
 }
 function App({
   session,
@@ -326,7 +361,24 @@ function Layout() {
   const [{ id, no }, navigate] = useState(route)
   const [menu, toggle] = useState(false),
     [help, show] = useState(false)
-  const { stream, refresh, notice, tell, busy, box } = useWorkspace()
+  const { stream, refresh, notice, tell, busy, box, command } = useWorkspace()
+  const [guest, setGuest] = useState<'resume' | 'keep' | null>(null)
+  async function openGuest() {
+    if (busy || guest) return
+    const running = box.simState === 'RUNNING'
+    if (running && !(await command('pause'))) return
+    setGuest(running ? 'resume' : 'keep')
+  }
+  function closeGuest() {
+    setGuest(null)
+    if (guest === 'resume') void command('play')
+  }
+  useEffect(() => {
+    if (location.hash === '#guest') {
+      history.replaceState(null, '', '#overview')
+      void openGuest()
+    }
+  }, [])
   const summary = useData<Summary>('operations/summary')
   const alerts = summary.value?.alerts.length
   useEffect(() => {
@@ -338,7 +390,6 @@ function Layout() {
     return () => window.removeEventListener('hashchange', move)
   }, [])
   const pages: Record<string, ReactNode> = {
-    guest: <Guest />,
     reservations: <Reservations />,
     payments: <Payments />,
     stats: <Stats />,
@@ -346,13 +397,13 @@ function Layout() {
     overview: <Overview summary={summary} />,
     rooms: <Rooms />,
     calendar: <Calendar />,
-    cleaning: <Cleaning alerts={summary.value?.alerts ?? []} />,
     trace: <Process key={no} no={no} />,
   }
   return (
     <div className={menu ? 'shell toggled' : 'shell'}>
       <Sidebar
         active={id}
+        guest={openGuest}
         close={() => {
           if (innerWidth <= 960) toggle(false)
         }}
@@ -388,7 +439,7 @@ function Layout() {
         </header>
         <Controls />
         <div className="tabs">
-          {[...groups[0][1], ...tabs, ...groups[2][1]].map(([path, name, Icon]) => (
+          {[...tabs, ...groups[2][1]].map(([path, name, Icon]) => (
             <a href={'#' + path} key={path} className={id === path ? 'selected' : ''}>
               <Icon />
               {name}
@@ -420,12 +471,13 @@ function Layout() {
           )}
         </div>
       </main>
+      {guest && <Guest resume={guest === 'resume'} close={closeGuest} />}
       {help && (
         <Modal title="시뮬레이션 도움말" close={() => show(false)}>
-          <p>60x에서는 실제 1초가 가상 1분입니다. 시간 이동을 해도 중간 업무는 순서대로 처리됩니다.</p>
+          <p>1x에서는 실제 1초가 가상 20분입니다. 시간 이동을 해도 중간 업무는 순서대로 처리됩니다.</p>
           <p>
-            시나리오에서 청소 병목을 만든 뒤, 이틀 뒤 15시로 이동해 청소 대기열을 확인해 보세요.
-            예약번호를 누르면 처리 과정을 추적할 수 있습니다.
+            위기 상황에서 청소 병목을 선택하면 이틀 뒤 15시까지 사건을 처리합니다. 예약번호를 누르면 처리
+            과정을 추적할 수 있습니다.
           </p>
           <p>
             마지막 활동부터 최대 14일간 이 브라우저에서 복원할 수 있습니다. 초기화하면 이전 데이터가
@@ -435,7 +487,7 @@ function Layout() {
       )}
       {notice && (
         <button role="status" className="toast" onClick={() => tell('')}>
-          {notice}
+          <span>{notice}</span>
           <X />
         </button>
       )}

@@ -1,5 +1,7 @@
-"""Run on the default local test stack. Keep the automatic clock running."""
+"""Exercise the customer dialog against a real local Vite/Spring stack."""
 import os
+from datetime import date, timedelta
+
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -9,10 +11,16 @@ with sync_playwright() as driver:
     errors = []
     p.on("pageerror", lambda error: errors.append(str(error)))
     p.on("response", lambda r: errors.append(r.status) if r.status >= 400 else None)
-    p.set_default_timeout(12000)
-    p.goto(os.getenv("HOTEL_UI_URL", "http://127.0.0.1:5173") + "/#guest")
+    p.set_default_timeout(15000)
+    p.goto(os.getenv("HOTEL_UI_URL", "http://127.0.0.1:5173") + "/#rooms")
     p.locator(".live").wait_for()
-    start = p.locator(".clock b").inner_text()
+    play = p.locator(".play")
+    people = p.get_by_label("투숙 인원", exact=True).first
+    product = p.get_by_label("객실 종류", exact=True).first
+    walk = p.get_by_role("button", name="현장 방문", exact=True)
+    reserve = p.get_by_role("button", name="예약", exact=True)
+    arrival = p.locator(".criteria input").first
+    departure = p.locator(".criteria input").last
 
     def tab(name):
         p.locator('.tabs a[href="#' + name + '"]').click()
@@ -20,38 +28,96 @@ with sync_playwright() as driver:
     def click(name):
         p.get_by_role("button", name=name, exact=True).first.click()
 
+    def guest():
+        p.locator('nav a[href="#guest"]').click()
+        p.locator(".estimate").wait_for()
+        expect(play).to_have_attribute("title", "재생")
+
+    def action(name, running=True):
+        click(name)
+        expect(p.locator(".guest")).to_have_count(0)
+        expect(play).to_have_attribute("title", "일시정지" if running else "재생")
+
     def book():
         with p.expect_response(lambda r: r.url.endswith("/api/reservations") and r.request.method == "POST") as res:
-            p.locator(".guest tbody .primary:enabled").first.click()
+            action("예약")
         assert res.value.ok
         return res.value.json()["reservationNo"]
 
-    p.locator(".criteria select").select_option("3")
-    expect(p.locator(".guest tbody")).to_contain_text("30,000원")
-    p.locator(".criteria select").select_option("2")
-    p.locator(".criteria input").last.fill("테스트 메모")
+    guest()
+    assert p.url.endswith("#rooms")
+    start = p.locator(".clock b").inner_text()
+    today = date.fromisoformat(arrival.input_value())
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    expect(departure).to_have_value(tomorrow)
+    expect(people).to_have_value("2")
+    expect(product.locator("option")).to_have_count(7)
+    people.select_option("3")
+    expect(product).to_have_value("STD-D")
+    expect(p.locator(".estimate")).to_contain_text("엑스트라 베드 30,000원")
+    expect(product.locator('option[value="STD-T"]')).to_have_js_property("disabled", True)
+    people.select_option("4")
+    double = product.locator('option[value="STD-D"]')
+    expect(double).to_have_js_property("disabled", True)
+    expect(double).to_contain_text("최대 3인 초과")
+    expect(product).not_to_have_value("STD-D")
+    people.select_option("5")
+    expect(p.locator(".guest [role=alert]")).to_have_text(
+        "단일 객실 최대 수용 인원을 초과합니다. 객실을 나누어 각각 예약해 주세요."
+    )
+    expect(reserve).to_be_disabled()
+    expect(walk).to_be_disabled()
+    expect(product.locator("option:enabled")).to_have_count(0)
+    p.set_viewport_size({"width": 390, "height": 844})
+    assert p.locator("dialog").evaluate("d => d.scrollWidth <= d.clientWidth")
+    p.set_viewport_size({"width": 1440, "height": 950})
+    people.select_option("2")
+    arrival.fill(tomorrow)
+    expect(walk).to_be_disabled()
+    click("현재 날짜")
+    expect(arrival).to_have_value(today.isoformat())
+    expect(departure).to_have_value(tomorrow)
+    expect(walk).to_be_enabled()
+    expect(p.locator(".clock b")).to_have_text(start)
+    p.keyboard.press("Escape")
+    expect(play).to_have_attribute("title", "일시정지")
+    expect(p.locator(".clock b")).not_to_have_text(start)
+    assert p.url.endswith("#rooms")
+    print("Capacity, disabled options, mobile, dates and automatic pause/resume OK")
+
+    guest()
+    p.locator(".extras input").last.fill("테스트 메모")
     first = book()
-    click("입실(체크인)")
-    click("퇴실(체크아웃)")
+    guest()
+    action("입실")
+    guest()
+    action("퇴실")
+    guest()
     expect(p.locator(".booking").first).to_contain_text("퇴실 완료")
     p.locator(".booking a").first.click()
     expect(p.locator(".timeline")).to_contain_text("청소 대기 등록")
-    tab("cleaning")
-    expect(p.locator("tbody")).to_contain_text(first)
-    tab("guest")
+    assert p.url.endswith("#trace/" + first)
+    guest()
     second = book()
-    click("변경/취소(위약금 미리보기)")
+    guest()
+    click("변경 / 취소")
     click("예약 변경")
-    p.locator("dialog input").last.fill("2026-06-20")
+    changed = (today + timedelta(days=2)).isoformat()
+    p.locator(".review input").last.fill(changed)
     click("위약금 미리보기")
-    click("변경 확정")
-    expect(p.locator(".booking").first).to_contain_text("06.20")
-    click("변경/취소(위약금 미리보기)")
+    action("변경 확정")
+    guest()
+    expect(p.locator(".booking").first).to_contain_text(changed[5:].replace("-", "."))
+    click("변경 / 취소")
     click("위약금 미리보기")
-    click("취소 확정")
+    action("취소 확정")
+    guest()
     expect(p.locator(".booking").first).to_contain_text("예약 취소")
-    p.locator(".guest tbody tr button:nth-child(2):enabled").first.click()
+    action("현장 방문")
+    guest()
     expect(p.locator(".booking").first).to_contain_text("투숙 중")
+    click("닫기")
+    expect(play).to_have_attribute("title", "일시정지")
     tab("reservations")
     click("실제 사용자")
     expect(p.locator("tbody")).to_contain_text("현장방문")
@@ -68,12 +134,11 @@ with sync_playwright() as driver:
     expect(p.locator("tbody")).to_contain_text(second)
     expect(p.locator("tbody")).to_contain_text("체크아웃")
     expect(p.locator("tbody")).not_to_contain_text("테스트 메모")
-    expect(p.locator(".play")).to_have_attribute("title", "일시정지")
-    expect(p.locator(".clock b")).not_to_have_text(start)
     assert not errors, errors
-    print("Guest actions, trace, cleaning and all four reports OK with clock running")
-    # A second real client secures the only presidential suite between search and submit.
-    tab("guest")
+    print("Guest actions, cancellation, trace, cleaning and all four reports OK")
+
+    # Compete for the single presidential suite between search and submit.
+    guest()
     got = []
 
     def race(route):
@@ -83,11 +148,27 @@ with sync_playwright() as driver:
         route.continue_()
 
     p.route("**/api/reservations", race)
-    p.locator(".guest tbody tr").filter(has_text="프레지덴셜").locator(".primary").click()
+    product.select_option("STE-F")
+    arrival.fill((today + timedelta(days=30)).isoformat())
+    action("예약")
     expect(p.locator(".toast")).to_contain_text("객실이 없습니다")
     assert got == [200] and errors == [409]
-    expect(p.locator(".play")).to_have_attribute("title", "일시정지")
-    tab("events")
     expect(p.locator("tbody")).to_contain_text("거절")
-    print("Competing booking, HTTP 409 toast and live rejection OK")
+    print("Competing booking, HTTP 409 toast, resumed clock and SSE rejection OK")
+
+    play.click()
+    expect(play).to_have_attribute("title", "재생")
+    guest()
+    p.keyboard.press("Escape")
+    expect(play).to_have_attribute("title", "재생")
+    guest()
+    arrival.fill((today + timedelta(days=15)).isoformat())
+    for choice in ["얼리 체크인", "숙박 연장", "레이트 체크아웃", "무단 퇴실 지연"]:
+        p.locator(".eventChips").get_by_text(choice, exact=True).click()
+    with p.expect_response("**/api/reservations?events=*") as plan:
+        action("예약", False)
+    assert plan.value.ok
+    expect(p.locator("tbody")).to_contain_text("고객 이벤트 신청")
+    assert errors == [409], errors
+    print("Explicit linked actions and preservation of manual pause OK")
     browser.close()

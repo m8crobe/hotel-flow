@@ -198,8 +198,6 @@ header,
 .find,
 .modalTitle,
 h2,
-.workers strong,
-.warning,
 .lineLink {
   display: flex;
   align-items: center;
@@ -488,21 +486,18 @@ section + section,
   margin: 0;
 }
 .metrics,
-.grades,
-.workers {
+.grades {
   display: flex;
   padding: 21px 0;
 }
 .metrics > div,
-.grades > div,
-.workers button {
+.grades > div {
   flex: 1;
   min-width: 0;
   padding: 0 clamp(12px, 1.45vw, 30px);
 }
 .metrics > div + div,
-.grades > div + div,
-.workers button + button {
+.grades > div + div {
   border-left: 1px solid var(--border);
 }
 .metricName {
@@ -812,8 +807,7 @@ tbody tr {
 tbody tr:hover,
 .feed button:hover,
 .timeline button:hover,
-.room:hover,
-.workers button:hover {
+.room:hover {
   background: #f5fbfa;
 }
 .badge {
@@ -1047,29 +1041,6 @@ dd {
   font-size: 12px;
   font-weight: 600;
   border-left: 3px solid currentColor;
-}
-.workers {
-  border-top: 1px solid var(--border);
-}
-.workers button {
-  text-align: left;
-  color: var(--muted);
-  padding-block: 6px;
-}
-.workers strong {
-  gap: 10px;
-  font-size: 15px;
-  color: #2e4158;
-  margin-bottom: 12px;
-}
-.warning {
-  background: #fff3e1;
-  color: #9b5105;
-  padding: 15px;
-  border-radius: 9px;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
 }
 .lineLink {
   padding-top: 12px;
@@ -1353,18 +1324,6 @@ dd {
     display: block;
     margin-bottom: 4px;
   }
-  .workers {
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px;
-  }
-  .workers button {
-    padding: 12px;
-  }
-  .workers button + button {
-    border-top: 1px solid var(--border);
-    border-left: 0;
-  }
   .toast {
     width: 90%;
   }
@@ -1501,12 +1460,6 @@ dd {
   white-space: nowrap;
   flex-shrink: 0;
 }
-.purpose {
-  color: #50637b;
-  margin-bottom: 18px;
-  line-height: 1.6;
-}
-.criteria,
 .booking,
 .graphs,
 .ends {
@@ -1516,10 +1469,7 @@ dd {
   flex-wrap: wrap;
   justify-content: space-between;
 }
-.criteria {
-  padding-top: 0;
-}
-.criteria label,
+.guestForm label,
 .review label {
   flex: 1;
   display: grid;
@@ -1528,27 +1478,6 @@ dd {
   color: #50637b;
   font-size: 13px;
   font-weight: 580;
-}
-.criteria label:nth-last-child(-n + 2) {
-  flex: 1.5;
-}
-.guest tr {
-  cursor: default;
-}
-.guest td,
-.guest th {
-  padding-inline: 12px;
-}
-.guest td:last-child,
-.guest th:last-child {
-  width: auto;
-}
-.guest td .row {
-  flex-wrap: nowrap;
-}
-.guest td button {
-  font-size: 12px;
-  padding-inline: 8px;
 }
 .guest button:disabled,
 .foot button:disabled {
@@ -1637,94 +1566,273 @@ dd {
   color: var(--muted);
   font-size: 12px;
 }
-@media (max-width: 700px) {
-  .criteria {
-    gap: 10px;
-    padding-inline: 13px;
-  }
-  .criteria label {
-    min-width: 130px;
-  }
-  .booking {
-    padding: 12px;
-  }
-  .guest td .row {
-    flex-direction: column;
-    align-items: stretch;
-  }
+#crisis-menu {
+  position: fixed;
+  inset: auto;
+  max-height: calc(100dvh - 16px);
+  margin: 0;
+  width: min(380px, calc(100vw - 16px));
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 32px #12284129;
+  color: #192840;
 }
-.tabs {
-  gap: clamp(8px, 0.9vw, 20px);
+#crisis-menu button {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  white-space: normal;
+  text-align: left;
+  padding: 14px;
+  border-radius: 7px;
+  font-size: 14px;
 }
-.guest .criteria input {
+#crisis-menu button + button {
+  border-top: 1px solid var(--border);
+}
+#crisis-menu button:hover,
+#crisis-menu button:focus-visible {
+  background: #eef9f7;
+  color: #007e71;
+}
+#crisis-menu span {
+  font-size: 13px;
+  color: #52657c;
+  word-break: keep-all;
+}
+.toast {
+  text-align: left;
+  white-space: pre-line;
+  max-height: 70dvh;
+  overflow: auto;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+dialog[aria-label='고객 체험'] {
+  width: min(845px, 96vw);
+  max-height: 94dvh;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+dialog[aria-label='고객 체험'] > div {
+  padding: 20px 24px 24px;
+}
+dialog[aria-label='고객 체험'] > div > .modalTitle {
+  margin-bottom: 6px;
+}
+.guestClock,
+.guestSubmit,
+.eventChips,
+.estimate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.guestClock {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 19px;
+}
+.guestClock svg,
+.guestClock strong {
+  color: #00796d;
+}
+.guestClock strong {
+  margin-right: 4px;
+}
+.guest .empty {
+  min-height: 72px;
+  padding: 10px 16px 18px;
+}
+.guest .purpose {
+  font-size: 13px;
+  margin: 2px 0 10px;
+  word-break: keep-all;
+}
+.guest .sectionHead small {
+  color: #00796d;
+  background: #e1f6f1;
+}
+.guestForm {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.guestForm .btn,
+.booking .btn {
+  margin: 0;
+}
+.guestForm :is(label, input, select),
+.review label {
   min-width: 0;
   width: 100%;
 }
-.guest table tr {
-  cursor: default;
+.criteria,
+.extras {
+  display: grid;
+  grid-template-columns: 1.3fr 1.3fr 0.75fr auto 1.9fr;
+  align-items: end;
+  gap: 10px;
 }
-@media (max-width: 900px) {
-  .guest table,
-  .guest tbody {
-    display: block;
+.criteria .btn {
+  grid-column: 3;
+  grid-row: 1;
+}
+.extras {
+  grid-template-columns: 1fr 2fr;
+}
+.estimate,
+.guestForm p[role='alert'] {
+  border-radius: 10px;
+  padding: 16px;
+  margin: 14px 0 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.estimate {
+  justify-content: space-between;
+  color: #30445c;
+  background: #f0f7f8;
+  border: 1px solid #d6eaeb;
+}
+.estimate span {
+  margin-left: 14px;
+}
+.estimate small {
+  display: block;
+  font-size: 13px;
+  margin-top: 5px;
+  color: #50647a;
+}
+.estimate div:last-child {
+  text-align: right;
+}
+.estimate b {
+  display: block;
+  font-size: 21px;
+  color: #00796d;
+}
+.guestForm p[role='alert'],
+.review p[role='alert'] {
+  background: #fff4e7;
+  color: #983d00;
+}
+.eventChips strong {
+  font-size: 13px;
+  margin-right: 5px;
+}
+.eventChips button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: #415369;
+  padding: 7px 12px;
+  border-radius: 24px;
+  border: 1px solid #ccd6e3;
+}
+.eventChips button[aria-pressed='true'] {
+  background: #e1f6f1;
+  border-color: #59b7a6;
+  color: #006e60;
+  font-weight: 650;
+}
+.eventChips button svg {
+  width: 14px;
+  height: 14px;
+}
+.guest .hint {
+  margin: 8px 0 15px;
+  font-size: 12px;
+  color: #62748a;
+}
+.guestSubmit {
+  margin: 18px 0;
+  justify-content: flex-end;
+}
+.guestSubmit span {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.guestSubmit button {
+  min-width: 110px;
+  height: 38px;
+}
+.guest .sectionHead {
+  min-height: 0;
+  padding: 14px 16px;
+}
+.guest .sectionHead h2 {
+  font-size: 15px;
+}
+.booking {
+  padding: 13px 16px;
+  gap: 10px;
+}
+.booking p {
+  margin: 4px 0 0;
+}
+.booking .row {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.booking .btn {
+  padding: 0 8px;
+  font-size: 12px;
+}
+@media (max-width: 800px) {
+  .criteria {
+    grid-template-columns: 1fr 1fr 1fr;
   }
-  .guest thead {
-    position: absolute;
-    clip-path: inset(50%);
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
+  .criteria label:last-child {
+    grid-column: span 2;
   }
-  .guest tbody tr {
-    display: grid;
+}
+@media (max-width: 590px) {
+  dialog[aria-label='고객 체험'] > div {
+    padding: 14px;
+  }
+  .criteria {
     grid-template-columns: 1fr 1fr;
+  }
+  .criteria .btn {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .estimate {
     padding: 12px;
-    border-top: 1px solid var(--border);
-    gap: 6px;
   }
-  .guest tbody td {
-    border: 0;
-    padding: 2px 0;
-    white-space: normal;
+  .estimate span {
+    margin-left: 8px;
   }
-  .guest tbody td:first-child,
-  .guest tbody td:last-child {
-    grid-column: 1/-1;
-    font-size: 15px;
+  .estimate div:last-child {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
   }
-  .guest tbody td:before {
-    display: block;
-    font-size: 11px;
-    color: var(--muted);
-    margin-bottom: 3px;
+  .eventChips strong,
+  .guestSubmit span {
+    width: 100%;
   }
-  .guest tbody td:nth-child(2):before {
-    content: '기준 / 최대';
+  .eventChips {
+    gap: 5px;
   }
-  .guest tbody td:nth-child(3):before {
-    content: '잔여 · 즉시';
+  .eventChips button {
+    padding-inline: 9px;
   }
-  .guest tbody td:nth-child(4):before {
-    content: '주말 / 시즌';
+  .extras {
+    grid-template-columns: 1fr 1.4fr;
   }
-  .guest tbody td:nth-child(5):before {
-    content: '엑스트라 베드';
+  .guestSubmit button {
+    flex: 1;
   }
-  .guest tbody td:nth-child(6) {
-    grid-column: 1/-1;
-    color: var(--teal);
-    font-size: 15px;
-  }
-  .guest tbody td:nth-child(6):before {
-    content: '총액';
-    display: inline;
-    margin-right: 8px;
-  }
-  .guest td .row {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
-  }
-  .guest td button {
-    padding: 0 4px;
+  .booking {
+    padding: 12px;
   }
 }

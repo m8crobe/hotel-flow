@@ -1,22 +1,11 @@
 import { useState } from 'react'
-import {
-  ChevronLeft,
-  ChevronRight,
-  ArrowDownUp,
-  TriangleAlert,
-  Search,
-  Clock3,
-  UserRound,
-} from 'lucide-react'
+import { ChevronLeft, ChevronRight, ArrowDownUp, Search, Clock3 } from 'lucide-react'
 import {
   useFilter,
   useWorkspace,
   useData,
   type Room,
   type Slot,
-  type Task,
-  type Alert,
-  type Staff,
   type Trace,
   shift,
   time,
@@ -27,14 +16,12 @@ import {
   Empty,
   Pending,
   Modal,
-  Facts,
   Grid,
   Filter,
   Find,
   RoomFacts,
   StayModal,
   TraceModal,
-  TraceLink,
   label,
   tone,
   delta,
@@ -303,134 +290,6 @@ export function Calendar() {
       )}
       {no && <StayModal no={no} close={() => open('')} />}
     </section>
-  )
-}
-function staffName(n: number | null) {
-  return n === null ? '미배정' : n === 0 ? '프런트 01' : '하우스키핑 ' + String(n).padStart(2, '0')
-}
-export function Cleaning({ alerts }: { alerts: Alert[] }) {
-  const { day } = useWorkspace()
-  const active = useData<Task[]>('operations/cleaning'),
-    done = useData<Task[]>('operations/cleaning/completed'),
-    staff = useData<Staff[]>('operations/staff')
-  const slots = useData<Slot[]>('operations/schedule?from=' + day + '&to=' + day)
-  const [q, find] = useFilter('cleaning-query'),
-    [status, filter] = useFilter('cleaning-status'),
-    [taskId, open] = useState<number>(),
-    [staffId, choose] = useState<number>()
-  if (!active.value || !done.value || !staff.value || !slots.value)
-    return <Pending error={active.error || done.error || staff.error || slots.error} />
-  // A job may complete between the two responses. Prefer its final state.
-  const completedIds = new Set(done.value.map((task) => task.taskId))
-  const openTasks = active.value.filter((task) => !completedIds.has(task.taskId))
-  const all = [...openTasks, ...done.value]
-  const task = all.find((t) => t.taskId === taskId)
-  const person = staff.value.find((s) => s.staffId === staffId)
-  const risks = slots.value.filter(
-    (s) =>
-      s.status === 'CONFIRMED' &&
-      s.startsAt.startsWith(day) &&
-      (s.readyDelayed ||
-        alerts.some(
-          (a) =>
-            a.roomNo === s.roomNo && ['OVERDUE', 'OUT_OF_ORDER', 'CLEANING_DELAYED'].includes(a.code),
-        ) ||
-        openTasks.some((t) => t.roomNo === s.roomNo && t.expectedEnd > day + 'T15:00:00')),
-  )
-  const job = (p: Staff) =>
-    p.status === 'IDLE' ? '배정 가능' : p.role === 'FRONT' ? '도착 고객 접수' : p.roomNo + '호 청소'
-  return (
-    <>
-      {risks.length > 0 && (
-        <div className="warning">
-          <TriangleAlert />
-          15:00 입실 준비 지연 위험{' '}
-          {risks.map((s) => (
-            <a href={'#trace/' + s.reservationNo} key={s.reservationNo}>
-              {s.roomNo}호
-            </a>
-          ))}
-        </div>
-      )}
-      <section>
-        <div className="sectionHead">
-          <h2>가상 직원 현황</h2>
-        </div>
-        <div className="workers">
-          {staff.value.map((p) => (
-            <button key={p.staffId} onClick={() => choose(p.staffId)}>
-              <strong>
-                <UserRound />
-                {staffName(p.staffId)}
-                <Badge code={p.status} />
-              </strong>
-              {job(p)} · {p.status === 'IDLE' ? '현재 가용' : time(p.availableAt) + ' 완료 예정'}
-            </button>
-          ))}
-        </div>
-      </section>
-      <section>
-        <div className="sectionHead">
-          <h2>청소 대기열</h2>
-          <div className="row">
-            <Filter
-              all="전체 상태"
-              value={status}
-              change={filter}
-              options={['WAITING', 'IN_PROGRESS', 'DONE']}
-            />
-            <Find value={q} onChange={find} placeholder="객실 · 예약번호" />
-          </div>
-        </div>
-        <Grid
-          rows={all.filter(
-            (t) =>
-              (!status || status === t.status) &&
-              (t.roomNo + ' ' + t.reservationNo).includes(q.toUpperCase()),
-          )}
-          id={(t) => t.taskId}
-          onRow={(t) => open(t.taskId)}
-          columns={[
-            ['객실', (t) => t.roomNo, (t) => <b>{t.roomNo}호</b>],
-            ['상태', (t) => t.status, (t) => <Badge code={t.status} />],
-            ['예약번호', (t) => t.reservationNo, (t) => t.reservationNo],
-            ['담당 직원', (t) => t.staffId ?? -1, (t) => staffName(t.staffId)],
-            ['소요', (t) => t.minutes, (t) => t.minutes + '분'],
-            ['시작 시각', (t) => t.expectedStart, (t) => time(t.expectedStart)],
-            ['완료 시각', (t) => t.expectedEnd, (t) => time(t.expectedEnd)],
-          ]}
-        />
-        <p className="foot">
-          대기·진행 작업은 예상 시각을 표시합니다. 완료 이력은 최근 100건까지 조회됩니다.
-        </p>
-      </section>
-      {task && (
-        <Modal title={task.roomNo + '호 청소 상세'} close={() => open(undefined)}>
-          <Facts
-            items={{
-              상태: label(task.status),
-              직원: staffName(task.staffId),
-              등록: time(task.queuedAt),
-              시작: time(task.expectedStart),
-              완료: time(task.expectedEnd),
-              예약번호: task.reservationNo,
-            }}
-          />
-          <TraceLink no={task.reservationNo} />
-        </Modal>
-      )}
-      {person && (
-        <Modal title={staffName(person.staffId)} close={() => choose(undefined)}>
-          <Facts
-            items={{
-              상태: label(person.status),
-              '현재 업무': job(person),
-              '가용 시각': time(person.availableAt),
-            }}
-          />
-        </Modal>
-      )}
-    </>
   )
 }
 export function Process({ no }: { no: string }) {

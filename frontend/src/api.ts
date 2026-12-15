@@ -52,23 +52,39 @@ export type Stay = Omit<Slot, 'startsAt' | 'endsAt'> & {
   enteredAt: string | null
   exitedAt: string | null
 }
-export type Task = {
-  taskId: number
-  roomNo: number
-  reservationNo: string
-  status: string
-  minutes: number
-  staffId: number | null
-  expectedStart: string
-  expectedEnd: string
-  queuedAt: string
-}
-export type Staff = {
-  staffId: number
-  role: string
-  status: string
-  roomNo: number | null
-  availableAt: string
+type Impact = { roomNo: number; reservationNo: string; action: string }
+type Crisis = { sandbox: Box; affected: Impact[] }
+
+function crisisNotice({ sandbox, affected }: Crisis) {
+  const names: Record<string, string> = {
+    CLEANING: '청소',
+    READY_DELAYED: '입실 준비 지연',
+    OVERDUE: '무단 지연',
+    ALTERNATIVE_ROOM_REVIEW: '판매 중지 · 대체 객실 검토',
+    CHECK_IN: '체크인',
+    WALK_IN: '현장 방문',
+    CONFIRMED: '예약 확정',
+    NO_SHOW: '노쇼',
+    CANCELLED: '취소',
+  }
+  const byAction = new Map<string, string[]>()
+  for (const { action, roomNo, reservationNo } of affected) {
+    const items = byAction.get(action) ?? []
+    items.push(roomNo + '호 ' + reservationNo)
+    byAction.set(action, items)
+  }
+  return [
+    time(sandbox.virtualNow) +
+      ' · ' +
+      new Set(affected.map((r) => r.roomNo)).size +
+      '개 객실 · 예약 ' +
+      affected.length +
+      '건',
+    ...Array.from(
+      byAction,
+      ([key, items]) => (names[key] ?? key) + ' ' + items.length + '건  ' + items.join(', '),
+    ),
+  ].join('\n')
 }
 export type Trace = {
   seq: number
@@ -127,10 +143,7 @@ async function start(): Promise<Session> {
   const token = localStorage.getItem(key)
   if (token && /^[A-Za-z0-9_-]+$/.test(token)) {
     try {
-      let sandbox = await api<Box>(token, 'sandboxes/current')
-      if (sandbox.simSpeed !== 60)
-        sandbox = await api<Box>(token, 'simulation/speed', 'POST', { speed: 60 })
-      if (sandbox.simState !== 'RUNNING') sandbox = await api<Box>(token, 'simulation/play', 'POST')
+      const sandbox = await api<Box>(token, 'sandboxes/current')
       return { token, sandbox }
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) throw e
@@ -262,7 +275,7 @@ export function useHotel({ token, sandbox }: Session, expire: () => void, reset:
   useEffect(() => () => clearTimeout(timer.current), [])
   useEffect(() => {
     if (notice) {
-      const t = setTimeout(() => tell(''), 5500)
+      const t = setTimeout(() => tell(''), notice.includes('\n') ? 12000 : 5500)
       return () => clearTimeout(t)
     }
   }, [notice])
@@ -273,15 +286,10 @@ export function useHotel({ token, sandbox }: Session, expire: () => void, reset:
       if (path === 'reset') {
         reset(await api<Session>(token, 'sandboxes/current/reset', 'POST'))
         location.hash = 'overview'
-      } else if (path === 'preset') {
-        const p = await api<{ nextArrival: string; rooms: number[] }>(
-          token,
-          'simulation/presets/cleaning-bottleneck',
-          'POST',
-        )
-        tell(
-          '청소 병목 예약 완료 · ' + time(p.nextArrival) + ' 입실 예정 · ' + p.rooms.join(', ') + '호',
-        )
+      } else if (path.startsWith('presets/')) {
+        const result = await api<Crisis>(token, 'simulation/' + path, 'POST')
+        set(result.sandbox)
+        tell(crisisNotice(result))
       } else {
         const box =
           path === 'rename'

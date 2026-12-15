@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react'
-import { BedDouble, CalendarDays, Route } from 'lucide-react'
-import { api, ApiError, shift, time, useWorkspace, useData, useFilter, type Stay } from './api'
+import { Clock3, CalendarDays, Route, Check } from 'lucide-react'
+import { api, ApiError, shift, time, useWorkspace, useData, type Stay } from './api'
 import { Modal, Badge, Facts, Pending, Empty, label } from './ui'
 type Offer = {
   product: { code: string; name: string; standardOccupancy: number; maxOccupancy: number }
@@ -19,7 +19,72 @@ type Booking = Stay & {
 }
 type Effect = { penalty: number; refund: number; additional: number }
 export const money = (n: number) => n.toLocaleString('ko-KR') + '원'
-const products = ['STD-D', 'STD-T', 'DLX-D', 'DLX-T', 'DLX-F', 'STE-K', 'STE-F']
+const capacityMessage = '단일 객실 최대 수용 인원을 초과합니다. 객실을 나누어 각각 예약해 주세요.'
+const events = [
+  ['EARLY', '얼리 체크인'],
+  ['LATE', '레이트 체크아웃'],
+  ['OVERDUE', '무단 퇴실 지연'],
+  ['EXTEND', '숙박 연장'],
+] as const
+type Product = Offer['product']
+
+function useProduct(count: number, initial = 'STD-D') {
+  const catalog = useData<Product[]>('rooms/products')
+  const [choice, pick] = useState(initial)
+  const products = catalog.value ?? []
+  const fits = products.filter((p) => p.maxOccupancy >= count)
+  const code = fits.find((p) => p.code === choice)?.code ?? fits[0]?.code ?? ''
+  const exceeded = products.length > 0 && !code
+  const field = (
+    <label>
+      객실 종류
+      <select aria-label="객실 종류" value={code} onChange={(e) => pick(e.target.value)}>
+        {!code && (
+          <option value="" disabled>
+            {exceeded ? '수용 가능한 객실 없음' : '객실 조회 중…'}
+          </option>
+        )}
+        {products.map((p) => {
+          const disabled = count > p.maxOccupancy
+          return (
+            <option key={p.code} value={p.code} disabled={disabled}>
+              {p.name}
+              {disabled ? ' · 최대 ' + p.maxOccupancy + '인 초과' : ''}
+            </option>
+          )
+        })}
+      </select>
+    </label>
+  )
+  return { code, field, exceeded, error: catalog.error }
+}
+
+function Estimate({ offer, today }: { offer: Offer; today: boolean }) {
+  const { product, available, readyNow, quote } = offer
+  const total = (field: 'basePrice' | 'extraBedFee' | 'weekendCharge') =>
+    quote.nights.reduce((sum, d) => sum + d[field], 0)
+  const bed = total('extraBedFee'),
+    weekend = total('weekendCharge')
+  return (
+    <div className="estimate" aria-live="polite">
+      <div>
+        <strong>
+          기준 {product.standardOccupancy}명 / 최대 {product.maxOccupancy}명
+        </strong>
+        <span>
+          잔여 {available}실{today && ' · 즉시 입실 ' + readyNow + '실'}
+        </span>
+        <small>
+          주말 {money(weekend)} · 시즌 {money(quote.total - total('basePrice') - bed - weekend)} ·
+          엑스트라 베드 {money(bed)}
+        </small>
+      </div>
+      <div>
+        {quote.nights.length}박 예상 총액<b>{money(quote.total)}</b>
+      </div>
+    </div>
+  )
+}
 function Dates({
   arrival,
   departure,
@@ -35,7 +100,7 @@ function Dates({
   return (
     <>
       <label>
-        입실일
+        입실 날짜
         <input
           type="date"
           min={day}
@@ -47,7 +112,7 @@ function Dates({
         />
       </label>
       <label>
-        퇴실일
+        체크아웃 날짜
         <input
           type="date"
           min={shift(arrival, 1)}
@@ -57,8 +122,12 @@ function Dates({
       </label>
       <label>
         총 투숙 인원
-        <select value={count} onChange={(e) => change(arrival, departure, e.target.value)}>
-          {[1, 2, 3, 4].map((n) => (
+        <select
+          aria-label="투숙 인원"
+          value={count}
+          onChange={(e) => change(arrival, departure, e.target.value)}
+        >
+          {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
             <option value={n} key={n}>
               {n}명
             </option>
@@ -71,13 +140,14 @@ function Dates({
 type Submit = (path: string, msg: string, body?: unknown, method?: string) => Promise<boolean>
 function Review({ r, close, submit }: { r: Booking; close: () => void; submit: Submit }) {
   const { token, expire, day } = useWorkspace()
-  const [edit, mode] = useState(false),
-    [product, pick] = useState(r.product)
+  const [edit, mode] = useState(false)
   const [[arrival, departure, n], dates] = useState([
     r.arrivalDate,
     r.dueAt.slice(0, 10),
     String(r.guestCount),
   ])
+  const choice = useProduct(Number(n), r.product)
+  const product = choice.code
   const [effect, show] = useState<Effect>(),
     [error, fail] = useState(''),
     [busy, set] = useState(false)
@@ -124,16 +194,9 @@ function Review({ r, close, submit }: { r: Booking; close: () => void; submit: S
         </div>
         {edit ? (
           <>
-            <label>
-              상품
-              <select value={product} onChange={(e) => pick(e.target.value)}>
-                {products.map((p) => (
-                  <option key={p} value={p}>
-                    {label(p)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {choice.field}
+            {choice.exceeded && <p role="alert">{capacityMessage}</p>}
+            <p>예약 변경 시 기존 연계 이벤트 신청이 해제됩니다.</p>
             <Dates {...{ arrival, departure, count: n, change: (...d) => dates(d) }} />
           </>
         ) : (
@@ -170,7 +233,7 @@ function Review({ r, close, submit }: { r: Booking; close: () => void; submit: S
           </>
         ) : (
           <button
-            disabled={edit && (arrival < day || departure <= arrival)}
+            disabled={edit && (!product || arrival < day || departure <= arrival)}
             className="btn primary"
             onClick={preview}
           >
@@ -181,25 +244,27 @@ function Review({ r, close, submit }: { r: Booking; close: () => void; submit: S
     </Modal>
   )
 }
-export function Guest() {
+export function Guest({ resume, close }: { resume: boolean; close: () => void }) {
   const { token, day, box, tell, refresh, expire } = useWorkspace()
-  const [a, start] = useFilter('arrival'),
-    [b, end] = useFilter('departure'),
-    [n, count] = useFilter('people')
-  const arrival = a || day,
-    departure = b || shift(arrival, 1),
-    people = n || '2'
+  const [[arrival, departure, people], dates] = useState([day, shift(day, 1), '2'])
   const [guestName, name] = useState(''),
     [specialRequest, note] = useState(''),
     [review, open] = useState<Booking>(),
-    [busy, set] = useState(false)
+    [busy, set] = useState(false),
+    [options, choose] = useState<string[]>([])
   const guard = useRef(false)
+  const product = useProduct(Number(people))
+  const today = arrival === day
+  const hour = Number(box.virtualNow.slice(11, 13))
+  const earlyAllowed = !today || hour < 15
+  const selected = options.filter((o) => o !== 'EARLY' || earlyAllowed)
   const valid = arrival >= day && departure > arrival
   const list = useData<Offer[]>(
-    valid
+    valid && !product.exceeded
       ? 'rooms/availability?arrival=' + arrival + '&departure=' + departure + '&guestCount=' + people
       : '',
   )
+  const offer = list.value?.find((o) => o.product.code === product.code)
   const mine = useData<Booking[]>('reservations')
   const submit: Submit = async (path, msg, body, method = 'POST') => {
     if (guard.current) return false
@@ -215,235 +280,232 @@ export function Guest() {
       return false
     } finally {
       refresh()
-      guard.current = false
-      set(false)
+      close()
     }
   }
-  const book = (product: string, walk = false) =>
-    submit(walk ? 'walk-ins' : 'reservations', walk ? '현장 입실 및 모의결제' : '예약 및 모의결제', {
-      product,
+  function book(walk: boolean) {
+    if (!offer || product.exceeded) return
+    const query = selected.length ? '?events=' + selected.join(',') : ''
+    const msg = (walk ? '현장 입실' : '예약') + ' 및 모의결제' + (query ? ' · 연계 이벤트 신청' : '')
+    void submit((walk ? 'walk-ins' : 'reservations') + query, msg, {
+      product: product.code,
       arrival,
       departure,
       guestCount: Number(people),
       guestName: guestName.trim() || null,
       specialRequest: specialRequest.trim() || null,
     })
+  }
   return (
-    <div className="guest">
-      <p className="purpose">
-        자율 운영 중인 호텔 시뮬레이션에 실시간으로 외부 이벤트를 발생시켜 자원 경쟁·예약 충돌·청소
-        병목을 확인하는 인터페이스
-      </p>
-      <section>
-        <div className="sectionHead">
-          <h2>
-            <BedDouble />
-            객실 상품
-          </h2>
-          <button
-            className="btn"
-            onClick={() => {
-              start('')
-              end('')
-            }}
-          >
-            <CalendarDays />
-            오늘부터 1박
-          </button>
-        </div>
-        <div className="criteria">
-          <Dates
-            arrival={arrival}
-            departure={departure}
-            count={people}
-            change={(x, y, z) => {
-              if (x !== arrival || y !== departure) {
-                start(x)
-                end(y)
-              }
-              count(z)
-            }}
-          />
-          <label>
-            투숙객명 · 선택
-            <input
-              placeholder="자동 지정 (가명만 입력)"
-              maxLength={40}
-              value={guestName}
-              onChange={(e) => name(e.target.value)}
-            />
-          </label>
-          <label>
-            예약 메모 · 선택
-            <input
-              placeholder="요청 사항 (개인정보 제외)"
-              maxLength={200}
-              value={specialRequest}
-              onChange={(e) => note(e.target.value)}
-            />
-          </label>
-        </div>
-        {!valid ? (
-          <p className="foot">오늘 이후의 입실일과 이후 퇴실일을 선택하세요.</p>
-        ) : !list.value ? (
-          <Pending error={list.error} />
-        ) : (
-          <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  {[
-                    '상품',
-                    '기준 / 최대',
-                    '잔여 · 즉시',
-                    '주말 / 시즌',
-                    '엑스트라 베드',
-                    '총액',
-                    '이벤트 발생',
-                  ].map((t) => (
-                    <th key={t}>{t}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {list.value.map(({ product: p, quote: q, available, readyNow }) => {
-                  const total = (field: 'basePrice' | 'extraBedFee' | 'weekendCharge') =>
-                    q.nights.reduce((s, d) => s + d[field], 0)
-                  const bed = total('extraBedFee'),
-                    weekend = total('weekendCharge')
-                  return (
-                    <tr key={p.code}>
-                      <td>
-                        <b>{p.name}</b>
-                      </td>
-                      <td>
-                        {p.standardOccupancy} / {p.maxOccupancy}명
-                      </td>
-                      <td>
-                        {available}실 · {arrival === day ? readyNow + '실' : '—'}
-                      </td>
-                      <td>
-                        {money(weekend)} / {money(q.total - total('basePrice') - bed - weekend)}
-                      </td>
-                      <td>{money(bed)}</td>
-                      <td>
-                        <b>{money(q.total)}</b>
-                      </td>
-                      <td>
-                        <div className="row">
-                          <button
-                            className="btn primary"
-                            disabled={busy || !available}
-                            onClick={() => book(p.code)}
-                          >
-                            예약 확정(자동 모의결제)
-                          </button>
-                          <button
-                            className="btn"
-                            disabled={busy || arrival !== day || !readyNow}
-                            onClick={() => book(p.code, true)}
-                          >
-                            현장방문 즉시입실(Walk-in)
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="foot">
-          전체 숙박 기간 기준 · 현장방문은 오늘 입실 가능한 객실만 선택할 수 있습니다.
+    <Modal
+      title="고객 체험"
+      close={() => {
+        if (!guard.current && !review) close()
+      }}
+    >
+      <div className="guest">
+        <p className="purpose">
+          자율 운영 중인 호텔에 예약과 방문을 추가해 객실 경쟁, 예약 충돌, 청소 지연을 확인하세요.
         </p>
-      </section>
-      <section>
-        <div className="sectionHead">
-          <h2>
-            내 예약 <small>{mine.value?.length ?? 0}</small>
-          </h2>
-          <Badge code="USER" />
+        <div className="guestClock">
+          <Clock3 />
+          <strong>
+            {day} {box.virtualNow.slice(11, 16)}
+          </strong>
+          {resume ? '입력 중 일시정지 · 제출하거나 닫으면 재생' : '수동 일시정지 유지'}
         </div>
-        {!mine.value ? (
-          <Pending error={mine.error} />
-        ) : !mine.value.length ? (
-          <Empty />
-        ) : (
-          [...mine.value].reverse().map((r) => {
-            const path = 'reservations/' + r.reservationNo + '/'
-            const early = box.virtualNow < r.arrivalDate + 'T15:00'
-            return (
-              <div className="booking" key={r.reservationNo}>
-                <div>
-                  <strong>
-                    {r.reservationNo} · {label(r.product)}
-                  </strong>{' '}
-                  <Badge code={r.status} />
-                  {r.overdue && <Badge code="OVERDUE" />}
-                  <p>
-                    {r.arrivalDate} ~ {time(r.dueAt)} · {r.guestCount}명 ·{' '}
-                    {r.roomProvisional ? '호실 미확정' : r.roomNo + '호'}
-                  </p>
+        <fieldset disabled={busy} className="guestForm">
+          <div className="criteria">
+            <Dates
+              arrival={arrival}
+              departure={departure}
+              count={people}
+              change={(a, b, n) => dates([a, b, n])}
+            />
+            <button className="btn" onClick={() => dates([day, shift(day, 1), people])}>
+              <CalendarDays />
+              현재 날짜
+            </button>
+            {product.field}
+          </div>
+          {product.exceeded ? (
+            <p role="alert">{capacityMessage}</p>
+          ) : !valid ? (
+            <p role="alert">오늘 이후의 입실 날짜와 그 이후의 체크아웃 날짜를 선택하세요.</p>
+          ) : !offer ? (
+            <Pending error={product.error || list.error} />
+          ) : (
+            <Estimate offer={offer} today={today} />
+          )}
+          <div className="eventChips" role="group" aria-label="연계 이벤트">
+            <strong>연계 이벤트</strong>
+            {events.map(([key, title]) => (
+              <button
+                key={key}
+                aria-pressed={selected.includes(key)}
+                disabled={key === 'EARLY' && !earlyAllowed}
+                title={key === 'EARLY' ? '입실일 09시부터 15시 전까지 가능' : title}
+                onClick={() =>
+                  choose(selected.includes(key) ? selected.filter((o) => o !== key) : [...selected, key])
+                }
+              >
+                {selected.includes(key) && <Check />}
+                {title}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            {selected.length
+              ? [
+                  '예약 시 ' + (selected.includes('EARLY') ? '09시' : '15시') + '부터 자동 입실',
+                  selected.includes('EXTEND') && '1박 연장',
+                  selected.includes('LATE') && '13시 퇴실 승인 요청',
+                  selected.includes('OVERDUE') && '예정 시각 1시간 후 퇴실',
+                  '추가 요금 별도 정산',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : '선택한 이벤트는 객실과 청소 일정에 따라 처리됩니다. 얼리 체크인은 09시부터 15시 전까지 가능합니다.'}
+          </p>
+          <div className="extras">
+            <label>
+              투숙객명 · 선택
+              <input
+                placeholder="자동 지정 (가명만 입력)"
+                maxLength={40}
+                value={guestName}
+                onChange={(e) => name(e.target.value)}
+              />
+            </label>
+            <label>
+              예약 메모 · 선택
+              <input
+                placeholder="요청 사항 (개인정보 제외)"
+                maxLength={200}
+                value={specialRequest}
+                onChange={(e) => note(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="guestSubmit">
+            <span>1예약 1객실 · 자동 모의결제</span>
+            <button
+              className="btn"
+              disabled={!today || !offer?.readyNow || (hour < 9 && selected.includes('EARLY'))}
+              onClick={() => book(true)}
+              title={
+                !today
+                  ? '현장 방문은 오늘만 가능합니다'
+                  : hour < 9 && selected.includes('EARLY')
+                    ? '얼리 체크인은 09시부터 가능합니다'
+                    : '오늘 입실할 수 있는 객실에 즉시 체크인합니다'
+              }
+            >
+              현장 방문
+            </button>
+            <button className="btn primary" disabled={!offer?.available} onClick={() => book(false)}>
+              예약
+            </button>
+          </div>
+        </fieldset>
+        <section>
+          <div className="sectionHead">
+            <h2>
+              내 예약 <small>{mine.value?.length ?? 0}</small>
+            </h2>
+            <Badge code="USER" />
+          </div>
+          {!mine.value ? (
+            <Pending error={mine.error} />
+          ) : !mine.value.length ? (
+            <Empty />
+          ) : (
+            [...mine.value].reverse().map((r) => {
+              const path = 'reservations/' + r.reservationNo + '/'
+              const early = box.virtualNow < r.arrivalDate + 'T15:00'
+              return (
+                <div className="booking" key={r.reservationNo}>
+                  <div>
+                    <strong>
+                      {r.reservationNo} · {label(r.product)}
+                    </strong>{' '}
+                    <Badge code={r.status} />
+                    {r.overdue && <Badge code="OVERDUE" />}
+                    <p>
+                      {r.arrivalDate} ~ {time(r.dueAt)} · {r.guestCount}명 ·{' '}
+                      {r.roomProvisional ? '호실 미확정' : r.roomNo + '호'}
+                    </p>
+                  </div>
+                  <fieldset disabled={busy} className="row">
+                    {r.status === 'CONFIRMED' && (
+                      <>
+                        <button
+                          className="btn"
+                          title="입실일 15시부터 가능"
+                          disabled={early}
+                          onClick={() => submit(path + 'check-in', '입실')}
+                        >
+                          입실
+                        </button>
+                        <button
+                          className="btn"
+                          title="입실일 09시부터 15시 전까지 가능"
+                          disabled={!early || box.virtualNow < r.arrivalDate + 'T09:00'}
+                          onClick={() => submit(path + 'check-in?early=true', '얼리 체크인')}
+                        >
+                          얼리 체크인
+                        </button>
+                        <button className="btn" onClick={() => open(r)}>
+                          변경 / 취소
+                        </button>
+                      </>
+                    )}
+                    {r.status === 'CHECKED_IN' && (
+                      <>
+                        <button
+                          className="btn"
+                          title="현재 객실에서 1박 연장"
+                          disabled={r.overdue}
+                          onClick={() =>
+                            submit(path + 'extend', '1박 연장', { departure: shift(r.dueAt, 1) })
+                          }
+                        >
+                          숙박 연장
+                        </button>
+                        <button
+                          className="btn"
+                          title="정규 퇴실 전 13시로 변경 신청"
+                          disabled={r.overdue || r.dueAt.slice(11, 13) !== '11'}
+                          onClick={() =>
+                            submit(path + 'late-checkout', '레이트 체크아웃 승인', { hour: 13 })
+                          }
+                        >
+                          레이트 체크아웃
+                        </button>
+                        <button className="btn" onClick={() => submit(path + 'check-out', '퇴실')}>
+                          퇴실
+                        </button>
+                      </>
+                    )}
+                    <a
+                      className="btn"
+                      href={'#trace/' + r.reservationNo}
+                      onClick={(e) => {
+                        if (guard.current) e.preventDefault()
+                        else close()
+                      }}
+                    >
+                      <Route />
+                      프로세스 추적
+                    </a>
+                  </fieldset>
                 </div>
-                <fieldset disabled={busy} className="row">
-                  {r.status === 'CONFIRMED' && (
-                    <>
-                      <button
-                        className="btn"
-                        disabled={early}
-                        onClick={() => submit(path + 'check-in', '입실')}
-                      >
-                        입실(체크인)
-                      </button>
-                      <button
-                        className="btn"
-                        disabled={!early || box.virtualNow < r.arrivalDate + 'T09:00'}
-                        onClick={() => submit(path + 'check-in?early=true', '얼리 체크인')}
-                      >
-                        얼리 체크인
-                      </button>
-                      <button className="btn" onClick={() => open(r)}>
-                        변경/취소(위약금 미리보기)
-                      </button>
-                    </>
-                  )}
-                  {r.status === 'CHECKED_IN' && (
-                    <>
-                      <button
-                        className="btn"
-                        disabled={r.overdue}
-                        onClick={() =>
-                          submit(path + 'extend', '1박 연장', { departure: shift(r.dueAt, 1) })
-                        }
-                      >
-                        숙박 연장 (+1박)
-                      </button>
-                      <button
-                        className="btn"
-                        disabled={r.overdue || r.dueAt.slice(11, 13) !== '11'}
-                        onClick={() =>
-                          submit(path + 'late-checkout', '레이트 체크아웃 승인', { hour: 13 })
-                        }
-                      >
-                        레이트 체크아웃 (13시)
-                      </button>
-                      <button className="btn" onClick={() => submit(path + 'check-out', '퇴실')}>
-                        퇴실(체크아웃)
-                      </button>
-                    </>
-                  )}
-                  <a className="btn" href={'#trace/' + r.reservationNo}>
-                    <Route />
-                    내부 처리 과정 보기
-                  </a>
-                </fieldset>
-              </div>
-            )
-          })
-        )}
-      </section>
-      {review && <Review r={review} close={() => open(undefined)} submit={submit} />}
-    </div>
+              )
+            })
+          )}
+        </section>
+        {review && <Review r={review} close={() => open(undefined)} submit={submit} />}
+      </div>
+    </Modal>
   )
 }

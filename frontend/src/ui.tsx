@@ -63,6 +63,18 @@ export const names: Record<string, string> = {
   FACILITY_FAILURE: '시설 고장',
   FACILITY_RESTORED: '시설 복구',
   CLOCK_CHANGED: '가상 시간 변경',
+  options: '선택 이벤트',
+  EARLY: '얼리 체크인',
+  LATE: '레이트 체크아웃',
+  reservationNos: '예약번호',
+  USER_PLAN: '고객 이벤트 신청',
+  USER_ARRIVAL: '고객 입실 요청',
+  USER_EXIT: '고객 퇴실 요청',
+  USER_EXTEND: '고객 연장 요청',
+  USER_LATE: '고객 레이트 체크아웃 요청',
+  CRISIS_CLEANING: '퇴실 지연과 청소 병목',
+  CRISIS_FACILITY: '시설 고장 발생',
+  CRISIS_RUSH: '체크인 및 현장 방문 러시',
   CLEANING_BOTTLENECK: '청소 병목 시나리오',
   ARRIVED: '도착',
   FRONT_STARTED: '프런트 접수',
@@ -279,7 +291,11 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        close()
+      }}
       onClick={(e) => {
         if (e.target === ref.current) close()
       }}
@@ -360,6 +376,7 @@ export function RoomFacts({ room: r }: { room: Room }) {
   )
 }
 function formatValue(key: string, value: unknown) {
+  if (Array.isArray(value)) return value.map((item) => label(String(item))).join(', ')
   if (typeof value === 'number') {
     if (['amount', 'balance', 'penalty', 'refund', 'additional'].includes(key))
       return value.toLocaleString('ko-KR') + '원'
