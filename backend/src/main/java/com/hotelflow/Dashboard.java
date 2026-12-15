@@ -61,14 +61,32 @@ final class Dashboard {
             Long taskId,
             LocalDateTime availableAt) {}
 
-    record Daily(
+    enum Granularity {
+        DAILY("YYYY-MM-DD"),
+        MONTHLY("YYYY-MM"),
+        QUARTERLY("YYYY-\"Q\"Q"),
+        YEARLY("YYYY");
+
+        final String pattern;
+
+        Granularity(String pattern) {
+            this.pattern = pattern;
+        }
+    }
+
+    record PeriodStats(
+            String period,
             LocalDate date,
-            long occupied,
+            LocalDate endDate,
+            double occupied,
             double occupancyRate,
+            long payments,
+            long refunds,
             long revenue,
             long reservations,
             long cancelled,
-            double cancellationRate) {}
+            double cancellationRate,
+            long noShows) {}
 
     record Slot(
             String reservationNo,

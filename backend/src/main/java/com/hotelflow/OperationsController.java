@@ -130,14 +130,15 @@ class OperationsController {
         return dashboard.staff(p.getName());
     }
 
-    @GetMapping("/operations/daily")
+    @GetMapping({"/operations/statistics", "/operations/daily"})
     @Operation(
-            summary = "가상 일자별 점유율·순매출·취소율",
+            summary = "일·월·분기·연도별 점유율, 결제·환불·순매출, 예약·취소·노쇼",
             description =
                     "서울 기준 양끝 포함 최대 366일, 기본 오늘. 과거 점유율은 자정 직전, 오늘은 현재 시점입니다. 매출은 거래일, 취소율은 예약 생성일"
-                            + " 기준입니다.")
-    List<Daily> daily(
+                            + " 기준입니다. 노쇼는 확정일 기준입니다.")
+    List<PeriodStats> statistics(
             Principal p,
+            @RequestParam(defaultValue = "DAILY") Granularity granularity,
             @RequestParam(required = false) LocalDate from,
             @RequestParam(required = false) LocalDate to) {
         var today = found(boxes.get(p.getName())).virtualNow().toLocalDate();
@@ -145,7 +146,7 @@ class OperationsController {
         if (from == null) from = to;
         checkPeriod(from, to);
         require(!to.isAfter(today), "INVALID_RANGE");
-        return dashboard.daily(p.getName(), from, to);
+        return dashboard.statistics(p.getName(), from, to, granularity.pattern);
     }
 
     @GetMapping("/operations/cleaning")

@@ -99,24 +99,42 @@ WITH days AS (
         AND r.entered_at < d.boundary AND (r.exited_at IS NULL OR r.exited_at >= d.boundary)
     GROUP BY d.day
 ), sales AS (
-    SELECT paid_at::date AS day,sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END)::bigint AS net
+    SELECT paid_at::date AS day,
+           sum(amount) FILTER (WHERE kind IN ('PAYMENT','ADDITIONAL')) AS payments,
+           sum(amount) FILTER (WHERE kind='REFUND') AS refunds
     FROM hotel.payment_transaction WHERE sandbox_id=#{s}
       AND paid_at>=#{from} AND paid_at<#{to}::date+1 GROUP BY paid_at::date
-), cohorts AS (
-    SELECT e.virtual_at::date AS day,count(*) AS total,
-           count(*) FILTER (WHERE r.status='CANCELLED') AS cancelled
+), activity AS (
+    SELECT e.virtual_at::date AS day,
+           count(*) FILTER (WHERE e.event_type IN ('RESERVED','WALK_IN')) AS total,
+           count(*) FILTER (WHERE e.event_type IN ('RESERVED','WALK_IN') AND r.status='CANCELLED') AS cancelled,
+           count(*) FILTER (WHERE e.event_type='NO_SHOW') AS no_shows
     FROM hotel.domain_event_log e JOIN hotel.reservation r
       ON r.sandbox_id=e.sandbox_id AND r.reservation_no=e.reservation_no
-    WHERE e.sandbox_id=#{s} AND e.result='SUCCESS' AND e.event_type IN ('RESERVED','WALK_IN')
+    WHERE e.sandbox_id=#{s} AND e.result='SUCCESS' AND e.event_type IN ('RESERVED','WALK_IN','NO_SHOW')
       AND e.virtual_at>=#{from} AND e.virtual_at<#{to}::date+1 GROUP BY e.virtual_at::date
+), periods AS (
+    SELECT to_char(a.day,#{pattern}) AS period, min(a.day) AS date, max(a.day) AS end_date,
+           avg(a.occupied)::float8 AS occupied,
+           coalesce(avg(a.occupied::float8/nullif(i.rooms,0)),0) AS occupancy_rate,
+           coalesce(sum(b.payments),0)::bigint AS payments,
+           coalesce(sum(b.refunds),0)::bigint AS refunds,
+           coalesce(sum(c.total),0)::bigint AS reservations,
+           coalesce(sum(c.cancelled),0)::bigint AS cancelled,
+           coalesce(sum(c.no_shows),0)::bigint AS no_shows
+    FROM stays a CROSS JOIN inventory i LEFT JOIN sales b USING(day) LEFT JOIN activity c USING(day)
+    GROUP BY 1
 )
-SELECT a.day AS date,a.occupied,coalesce(a.occupied::float8/nullif(i.rooms,0),0) AS occupancy_rate,
-       coalesce(b.net,0) AS revenue,coalesce(c.total,0) AS reservations,coalesce(c.cancelled,0) AS cancelled,
-       coalesce(c.cancelled::float8/nullif(c.total,0),0) AS cancellation_rate
-FROM stays a CROSS JOIN inventory i LEFT JOIN sales b USING(day) LEFT JOIN cohorts c USING(day)
-ORDER BY a.day
+SELECT period,date,end_date,occupied,occupancy_rate,payments,refunds,payments-refunds AS revenue,
+       reservations,cancelled,coalesce(cancelled::float8/nullif(reservations,0),0) AS cancellation_rate,no_shows
+FROM periods ORDER BY date
 """)
-    List<Daily> daily(String s, LocalDate from, LocalDate to);
+    List<PeriodStats> statistics(String s, LocalDate from, LocalDate to, String pattern);
+
+    default List<PeriodStats> daily(String s, LocalDate from, LocalDate to) {
+        return statistics(s, from, to, Granularity.DAILY.pattern);
+    }
+
 
     @Select(
             """

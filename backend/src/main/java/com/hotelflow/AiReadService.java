@@ -140,15 +140,15 @@ class AiReadService {
                         && !to.isAfter(found(boxes.get(context.id())).virtualNow().toLocalDate()),
                 "AI_TOOL_ARGUMENT");
         var days = dashboard.daily(context.id(), from, to);
-        long reservations = days.stream().mapToLong(Dashboard.Daily::reservations).sum();
-        long cancelled = days.stream().mapToLong(Dashboard.Daily::cancelled).sum();
+        long reservations = days.stream().mapToLong(Dashboard.PeriodStats::reservations).sum();
+        long cancelled = days.stream().mapToLong(Dashboard.PeriodStats::cancelled).sum();
         return new Period(
                 from,
                 to,
-                days.stream().mapToLong(Dashboard.Daily::revenue).sum(),
+                days.stream().mapToLong(Dashboard.PeriodStats::revenue).sum(),
                 reservations,
                 cancelled,
-                days.stream().mapToDouble(Dashboard.Daily::occupancyRate).average().orElse(0),
+                days.stream().mapToDouble(Dashboard.PeriodStats::occupancyRate).average().orElse(0),
                 reservations == 0 ? 0 : (double) cancelled / reservations);
     }
 

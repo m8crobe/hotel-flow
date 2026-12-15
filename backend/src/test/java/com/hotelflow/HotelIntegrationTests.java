@@ -1559,4 +1559,86 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
     }
+
+    private Dashboard.PeriodStats[] periods(String unit, String from, String to) throws Exception {
+        var result =
+                mvc.perform(
+                                get("/api/operations/statistics")
+                                        .header("X-Sandbox-Token", session.token())
+                                        .param("from", from)
+                                        .param("to", to)
+                                        .param("granularity", unit))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        return history.decode(
+                result.getResponse().getContentAsString(), Dashboard.PeriodStats[].class);
+    }
+
+    @Test
+    void statisticsGroupPaymentsRefundsWeightedCancellationsAndActualNoShowDay() throws Exception {
+        var stay = reserve(USER, "entered", request("STD-D", 101, 0, 2, 2), true);
+        var paidStay = apply(stay, "late", (c, r) -> service.late(c, r, 13));
+        var absent = book("absent", request("STD-D", 102, 0, 3, 2));
+        advance(1440);
+        var cancelled = book("future", request("STD-D", 103, 5, 1, 2));
+        cancel(cancelled);
+        apply(stay, "leave", service::checkout);
+        long charged = paidStay.bill() + absent.bill() + cancelled.bill();
+        long returned =
+                cancelled.bill() + absent.bill() - bookings.balance(s, absent.reservationNo());
+        var daily = periods("DAILY", "2026-06-18", "2026-06-19");
+        assertThat(daily)
+                .extracting(Dashboard.PeriodStats::period)
+                .containsExactly("2026-06-18", "2026-06-19");
+        assertThat(daily[0].noShows()).isZero();
+        assertThat(daily[1].noShows()).isOne();
+        assertThat(daily[1].revenue()).isNegative();
+        assertThat(daily[0].occupancyRate()).isEqualTo(1d / 25);
+        assertThat(daily[1].occupancyRate()).isZero();
+        for (String unit : List.of("MONTHLY", "QUARTERLY", "YEARLY")) {
+            var rows = periods(unit, "2026-06-18", "2026-06-19");
+            assertThat(rows).hasSize(1);
+            var row = rows[0];
+            assertThat(row.date()).isEqualTo(today);
+            assertThat(row.endDate()).isEqualTo(today.plusDays(1));
+            assertThat(row.occupancyRate()).isEqualTo(1d / 50);
+            assertThat(row.payments()).isEqualTo(charged);
+            assertThat(row.refunds()).isEqualTo(returned);
+            assertThat(row.revenue()).isEqualTo(charged - returned);
+            assertThat(row.reservations()).isEqualTo(3);
+            assertThat(row.cancelled()).isOne();
+            assertThat(row.cancellationRate()).isEqualTo(1d / 3);
+            assertThat(row.noShows()).isOne();
+        }
+    }
+
+    @Test
+    void statisticsValidateUnitsAndKeepEmptyPeriodsAcrossCalendarBoundaries() throws Exception {
+        String from = "2025-12-31", to = "2026-04-01";
+        assertThat(periods("MONTHLY", from, to))
+                .extracting(Dashboard.PeriodStats::period)
+                .containsExactly("2025-12", "2026-01", "2026-02", "2026-03", "2026-04");
+        assertThat(periods("QUARTERLY", from, to))
+                .extracting(Dashboard.PeriodStats::period)
+                .containsExactly("2025-Q4", "2026-Q1", "2026-Q2");
+        var years = periods("YEARLY", from, to);
+        assertThat(years).extracting(Dashboard.PeriodStats::period).containsExactly("2025", "2026");
+        assertThat(years)
+                .allMatch(
+                        r ->
+                                r.occupancyRate() == 0
+                                        && r.cancellationRate() == 0
+                                        && r.revenue() == 0);
+        for (String path : List.of("daily", "statistics")) {
+            mvc.perform(get("/api/operations/" + path).header("X-Sandbox-Token", session.token()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].period").value(today.toString()));
+            mvc.perform(
+                            get("/api/operations/" + path)
+                                    .header("X-Sandbox-Token", session.token())
+                                    .param("granularity", "WEEKLY"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        }
+    }
 }
