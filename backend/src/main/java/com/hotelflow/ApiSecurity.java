@@ -127,6 +127,7 @@ class ApiSecurity {
                                                 "/api/walk-ins",
                                                 "/api/availability",
                                                 "/api/rooms/availability",
+                                                "/api/rooms/products",
                                                 "/api/operations/**",
                                                 "/api/simulation/**")
                                         .authenticated()

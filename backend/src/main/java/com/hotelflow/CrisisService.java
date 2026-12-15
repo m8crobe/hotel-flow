@@ -62,7 +62,11 @@ class CrisisService {
                 null,
                 "CRISIS_" + scenario,
                 Map.of(),
-                affected,
+                Map.of(
+                        "rooms",
+                        affected.stream().map(Impact::roomNo).distinct().toList(),
+                        "reservationNos",
+                        affected.stream().map(Impact::reservationNo).toList()),
                 "SIMULATION");
         return new Result(current, affected);
     }

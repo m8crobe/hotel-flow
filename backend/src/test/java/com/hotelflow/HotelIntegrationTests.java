@@ -1536,4 +1536,27 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
         assertThat(ops.tasks(s)).extracting(Task::status).contains("IN_PROGRESS", "WAITING");
         assertThat(bookings.all(s)).anyMatch(r -> r.overdue() && r.status() == Status.CHECKED_IN);
     }
+
+    @Test
+    void fullCatalogRequiresSessionAndIncludesIneligibleProducts() throws Exception {
+        mvc.perform(get("/api/rooms/products"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("SANDBOX_TOKEN_REQUIRED"));
+        mvc.perform(get("/api/rooms/products").header("X-Sandbox-Token", "invalid"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/rooms/products").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(7))
+                .andExpect(
+                        jsonPath("$[?(@.code=='STD-D')].maxOccupancy")
+                                .value(org.hamcrest.Matchers.contains(3)));
+        mvc.perform(
+                        get("/api/rooms/availability")
+                                .param("arrival", today.toString())
+                                .param("departure", today.plusDays(1).toString())
+                                .param("guestCount", "10")
+                                .header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
 }
