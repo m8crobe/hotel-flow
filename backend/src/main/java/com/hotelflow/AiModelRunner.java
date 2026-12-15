@@ -1,0 +1,286 @@
+package com.hotelflow;
+
+import static com.hotelflow.AiAnalysisResponse.*;
+import static com.hotelflow.AiBudgetGuardService.usd;
+import static com.hotelflow.AiRoutingPolicy.*;
+import static com.hotelflow.AiRoutingPolicy.Route.*;
+import static com.hotelflow.Problem.require;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.genai.errors.ApiException;
+
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.stereotype.Service;
+
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.*;
+
+@Service
+class AiModelRunner {
+    private final AiBudgetGuardService guard;
+    private final GeminiGateway gateway;
+    private final AiMapper ai;
+    private final AiSafety safety;
+    private final AiRoutingPolicy routing;
+    private final AiSettings settings;
+    private final AiReadService reads;
+    private final PolicySearchService policies;
+    private final ObjectMapper json;
+
+    AiModelRunner(
+            AiBudgetGuardService guard,
+            GeminiGateway gateway,
+            AiMapper ai,
+            AiSafety safety,
+            AiRoutingPolicy routing,
+            AiSettings settings,
+            AiReadService reads,
+            PolicySearchService policies,
+            ObjectMapper json) {
+        this.guard = guard;
+        this.gateway = gateway;
+        this.ai = ai;
+        this.safety = safety;
+        this.routing = routing;
+        this.settings = settings;
+        this.reads = reads;
+        this.policies = policies;
+        this.json = json;
+    }
+
+    private static final int MAX_TOOLS = 4;
+    private static final int MAX_INPUT_BYTES = 32768;
+
+    private static final class Usage {
+        int input, output, tools, calls;
+        long micros;
+        boolean uncertain;
+        String reason = "MODE";
+    }
+
+    AiAnalysisResponse run(
+            SandboxContext context,
+            String request,
+            Preference pref,
+            String question,
+            boolean notice) {
+        long start = System.nanoTime();
+        var base = reads.summary(context);
+        Usage usage = new Usage();
+        if (question.equals(AiSafety.REDACTED)) {
+            usage.reason = "INPUT_BLOCKED";
+            ai.audit(request, usage.reason);
+        } else
+            for (Route route : routing.candidates(pref.mode())) {
+                String q = route == FREE ? safety.freeIntent(question) : question;
+                if (route == FREE && (!notice || q == null)) {
+                    String why = notice ? "FREE_DATA_DENIED" : "FREE_NOTICE_REQUIRED";
+                    guard.skip(request, route, why);
+                    ai.audit(request, why);
+                    if (usage.calls == 0 && usage.reason.equals("MODE")) usage.reason = why;
+                    continue;
+                }
+                var tools =
+                        new HotelAiReadTools(
+                                context,
+                                reads,
+                                policies,
+                                base,
+                                route == PAID ? safety.reservation(q) : null,
+                                json);
+                var history =
+                        route == PAID ? ai.history(context.id(), 4) : List.<AiMapper.Turn>of();
+                var result = attempt(context, request, pref, usage, route, q, history, tools);
+                if (result != null) {
+                    var metadata = metadata(request, base, pref, route, start, usage, "OK");
+                    return new AiAnalysisResponse(
+                            base.hotelName(),
+                            result.answer(),
+                            result.summary() + " " + summary(base),
+                            result.risks(),
+                            result.recommendations(),
+                            tools.sources(),
+                            metadata);
+                }
+                if (usage.reason.startsWith("AI_") || usage.calls >= MAX_TOOLS + 1) break;
+            }
+        guard.fallback(request, usage.reason, elapsed(start));
+        var w = base.overview().workload();
+        List<String> risks = new ArrayList<>();
+        if (w.overdue() > 0) risks.add("무단 퇴실 지연으로 다음 입실 준비가 늦어질 수 있습니다.");
+        if (w.waiting() > 0) risks.add("청소 대기 객실이 있습니다.");
+        if (w.stopped() > 0) risks.add("판매 중지 객실이 있습니다.");
+        String answer =
+                usage.reason.equals("INPUT_BLOCKED")
+                        ? "개인정보 또는 실행 요청은 처리할 수 없습니다."
+                        : "규칙 기반 운영 요약입니다.";
+        return new AiAnalysisResponse(
+                base.hotelName(),
+                answer,
+                summary(base),
+                risks,
+                List.of(
+                        risks.isEmpty()
+                                ? "운영 현황에서 입퇴실 예정을 확인하세요."
+                                : "배정 캘린더와 청소 대기열에서 다음 입실 준비 시간을 확인하세요."),
+                List.of(
+                        new Source(
+                                "S1",
+                                "getOperationsSummary",
+                                "운영 현황",
+                                base.virtualAt(),
+                                json.valueToTree(base.overview()))),
+                metadata(request, base, pref, FALLBACK, start, usage, usage.reason));
+    }
+
+    private AiSafety.Interpretation attempt(
+            SandboxContext context,
+            String request,
+            Preference pref,
+            Usage usage,
+            Route route,
+            String q,
+            List<AiMapper.Turn> history,
+            HotelAiReadTools tools) {
+        var callbacks = tools.callbacks();
+        while (usage.calls < MAX_TOOLS + 1) {
+            var available = usage.tools == MAX_TOOLS ? List.<ToolCallback>of() : callbacks;
+            String data = safety.data(q, history, tools.sources());
+            int bound = inputBound(data, available);
+            if (bound > MAX_INPUT_BYTES) return blocked(request, usage, "AI_INPUT_LIMIT");
+            var attempt = guard.reserve(context.id(), request, pref, route, bound);
+            if (attempt.ticket() == null) {
+                usage.reason = attempt.reason();
+                return null;
+            }
+            var ticket = attempt.ticket();
+            if (!guard.dispatch(ticket, context.id(), pref)) {
+                usage.reason = "REVOKED";
+                return null;
+            }
+            usage.calls++;
+            long start = System.nanoTime();
+            ChatResponse response;
+            int input, output;
+            try {
+                response =
+                        gateway.call(
+                                route, ticket.price().model(), AiSafety.SYSTEM, data, available);
+                var tokens = response.getMetadata().getUsage();
+                input = tokens.getPromptTokens();
+                // Gemini may report reasoning tokens only in the total.
+                output = Math.max(tokens.getCompletionTokens(), tokens.getTotalTokens() - input);
+            } catch (RuntimeException failure) {
+                String reason = errorCode(failure);
+                guard.settle(ticket, 0, 0, elapsed(start), reason);
+                usage.uncertain = true;
+                usage.reason = reason;
+                return null;
+            }
+            if (input <= 0 || output <= 0) {
+                guard.settle(ticket, 0, 0, elapsed(start), "USAGE_MISSING");
+                usage.uncertain = true;
+                usage.reason = "USAGE_MISSING";
+                return null;
+            }
+            usage.input += input;
+            usage.output += output;
+            var modelMs = elapsed(start);
+            AiSafety.Interpretation answer = null;
+            String outcome = "OK";
+            try {
+                var message = response.getResult().getOutput();
+                if (!message.hasToolCalls()) {
+                    answer = safety.validate(message.getText(), tools.sources());
+                } else {
+                    outcome = "TOOL";
+                    require(
+                            usage.tools + message.getToolCalls().size() <= MAX_TOOLS,
+                            "AI_TOOL_LIMIT");
+                    for (var call : message.getToolCalls()) {
+                        usage.tools++;
+                        tools.execute(available, call.name(), call.arguments());
+                    }
+                }
+            } catch (Exception invalid) {
+                outcome = outcome.equals("TOOL") ? "AI_TOOL_REJECTED" : "AI_OUTPUT_REJECTED";
+            }
+            usage.micros += guard.settle(ticket, input, output, modelMs, outcome);
+            if (outcome.startsWith("AI_")) return blocked(request, usage, outcome);
+            if (answer != null) return answer;
+        }
+        return blocked(request, usage, "AI_TOOL_LIMIT");
+    }
+
+    // UTF-8 bytes upper-bound text tokens. Add system, full schemas and framing on every round.
+    static int inputBound(String data, List<ToolCallback> tools) {
+        int size = 2048 + bytes(AiSafety.SYSTEM) + bytes(data);
+        for (var callback : tools) {
+            var t = callback.getToolDefinition();
+            size += 256 + bytes(t.name()) + bytes(t.description()) + bytes(t.inputSchema());
+        }
+        return size;
+    }
+
+    private static int bytes(String text) {
+        return text.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private AiSafety.Interpretation blocked(String request, Usage usage, String code) {
+        usage.reason = code;
+        ai.audit(request, code);
+        return null;
+    }
+
+    private static String errorCode(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause())
+            if (cause instanceof ApiException api && api.code() == 429) return "HTTP_429";
+        return "PROVIDER_ERROR";
+    }
+
+    private Metadata metadata(
+            String request,
+            AiReadService.Snapshot base,
+            Preference pref,
+            Route route,
+            long start,
+            Usage usage,
+            String reason) {
+        var cost = usd(usage.micros);
+        return new Metadata(
+                request,
+                base.virtualAt(),
+                Instant.now(),
+                pref.mode(),
+                route,
+                route == FALLBACK ? "rules" : pref.model(),
+                elapsed(start),
+                usage.input,
+                usage.output,
+                cost,
+                cost.multiply(settings.krwPerUsd()).setScale(6, RoundingMode.UP),
+                usage.uncertain,
+                reason);
+    }
+
+    private static long elapsed(long start) {
+        return (System.nanoTime() - start) / 1000000;
+    }
+
+    private static String summary(AiReadService.Snapshot base) {
+        var m = base.overview().metrics();
+        var w = base.overview().workload();
+        return String.format(
+                Locale.ROOT,
+                "점유율 %.1f%% (%d/%d실), 즉시 입실 가능 %d실(1인 1박), 퇴실 지연 %d실, 청소 대기 %d실.",
+                m.occupancyRate() * 100,
+                m.occupied(),
+                m.rooms(),
+                base.overview().readyNow(),
+                w.overdue(),
+                w.waiting());
+    }
+}

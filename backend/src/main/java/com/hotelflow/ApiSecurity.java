@@ -108,6 +108,17 @@ class ApiSecurity {
                                         .requestMatchers(HttpMethod.POST, "/api/sandboxes")
                                         .permitAll()
                                         .requestMatchers(
+                                                HttpMethod.PATCH,
+                                                "/api/sandboxes/current/ai-preference")
+                                        .authenticated()
+                                        .requestMatchers(
+                                                HttpMethod.GET,
+                                                "/api/ai/status",
+                                                "/api/ai/chat/history")
+                                        .authenticated()
+                                        .requestMatchers(HttpMethod.POST, "/api/ai/chat")
+                                        .authenticated()
+                                        .requestMatchers(
                                                 "/api/sandboxes/current",
                                                 "/api/sandboxes/current/reset",
                                                 "/api/sandboxes/current/events/stream",

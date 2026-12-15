@@ -1,0 +1,161 @@
+package com.hotelflow;
+
+import static com.hotelflow.AiAnalysisResponse.Source;
+import static com.hotelflow.Problem.require;
+
+import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.annotation.Tool;
+
+import java.time.LocalDate;
+import java.util.*;
+
+/**
+ * One instance per route attempt. Neither the context nor the allowed reservation is model input.
+ */
+final class HotelAiReadTools {
+    private final SandboxContext context;
+    private final AiReadService reads;
+    private final PolicySearchService policies;
+    private final AiReadService.Snapshot base;
+    private final String allowedReservation;
+    private final ObjectMapper json;
+    private final List<Source> evidence = new ArrayList<>();
+
+    HotelAiReadTools(
+            SandboxContext context,
+            AiReadService reads,
+            PolicySearchService policies,
+            AiReadService.Snapshot base,
+            String allowedReservation,
+            ObjectMapper json) {
+        this.context = context;
+        this.reads = reads;
+        this.policies = policies;
+        this.base = base;
+        this.allowedReservation = allowedReservation;
+        this.json = json;
+        getOperationsSummary();
+    }
+
+    List<Source> sources() {
+        return List.copyOf(evidence);
+    }
+
+    List<ToolCallback> callbacks() {
+        return Arrays.stream(ToolCallbacks.from(this))
+                .filter(
+                        c ->
+                                allowedReservation != null
+                                        || !c.getToolDefinition()
+                                                .name()
+                                                .equals("getReservationProcessTrace"))
+                .toList();
+    }
+
+    void execute(List<ToolCallback> allowed, String name, String raw) throws java.io.IOException {
+        ToolCallback callback =
+                allowed.stream()
+                        .filter(t -> t.getToolDefinition().name().equals(name))
+                        .findFirst()
+                        .orElseThrow(() -> new Problem(400, "AI_TOOL_DENIED"));
+        require(raw != null && raw.length() <= 512, "AI_TOOL_ARGUMENT");
+        JsonNode args =
+                json.reader()
+                        .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                        .readTree(raw);
+        JsonNode fields =
+                json.readTree(callback.getToolDefinition().inputSchema()).path("properties");
+        require(args.isObject() && args.size() == fields.size(), "AI_TOOL_ARGUMENT");
+        for (var entry : args.properties()) {
+            JsonNode value = entry.getValue();
+            String type = fields.path(entry.getKey()).path("type").asText();
+            if (type.equals("integer")
+                    && value.isNumber()
+                    && value.canConvertToExactIntegral()
+                    && value.canConvertToInt()) {
+                ((ObjectNode) args).put(entry.getKey(), value.intValue());
+            } else
+                require(
+                        type.equals("string") && value.isTextual() && value.asText().length() <= 60,
+                        "AI_TOOL_ARGUMENT");
+        }
+        callback.call(args.toString());
+    }
+
+    private String add(String name, String section, Object data) {
+        var source =
+                new Source(
+                        "S" + (evidence.size() + 1),
+                        name,
+                        section,
+                        base.virtualAt(),
+                        json.valueToTree(data));
+        evidence.add(source);
+        return source.data().toString();
+    }
+
+    @Tool(description = "현재 점유율, 1인 1박 즉시 입실 가능 수, 입퇴실, 누적 매출과 청소 현황")
+    public String getOperationsSummary() {
+        return add("getOperationsSummary", "운영 현황", base.overview());
+    }
+
+    @Tool(
+            description =
+                    "가상 오늘부터 1년 내 arrival, departure(YYYY-MM-DD), 1~31박, guestCount 1~4명 상품별 가용 객실과"
+                        + " 총액")
+    public String getRoomAvailability(String arrival, String departure, int guestCount) {
+        var rows = reads.capacity(context, date(arrival), date(departure), guestCount);
+        return add(
+                "getRoomAvailability",
+                arrival + " ~ " + departure + " · " + guestCount + "인",
+                rows);
+    }
+
+    @Tool(description = "현재 무단 퇴실 지연 객실과 예정 시각, 최대 20건")
+    public String getOverdueCheckouts() {
+        return add("getOverdueCheckouts", "무단 지연", reads.overdue(context));
+    }
+
+    @Tool(description = "청소 대기, 평균 대기 분, 가용 직원 및 지연 객실 수")
+    public String getCleaningBottleneckAnalysis() {
+        return add("getCleaningBottleneckAnalysis", "청소 병목", reads.cleaning(context));
+    }
+
+    @Tool(description = "내일 1박 guestCount 1~4명 기준 수용 가능 객실과 확보분")
+    public String getTomorrowCapacityCheck(int guestCount) {
+        LocalDate day = base.virtualAt().toLocalDate().plusDays(1);
+        var rows = reads.capacity(context, day, day.plusDays(1), guestCount);
+        return add("getTomorrowCapacityCheck", day + " · " + guestCount + "인", rows);
+    }
+
+    @Tool(description = "과거부터 가상 오늘까지 from, to(YYYY-MM-DD), 양 끝 포함 최대 31일 점유율과 취소율, 매출")
+    public String getPeriodStatistics(String from, String to) {
+        return add("getPeriodStatistics", "기간 통계", reads.statistics(context, date(from), date(to)));
+    }
+
+    @Tool(description = "질문에 명시된 reservationNo의 업무 단계, 가상 시각, 주체와 결과만 조회")
+    public String getReservationProcessTrace(String reservationNo) {
+        require(
+                allowedReservation != null && allowedReservation.equals(reservationNo),
+                "AI_TOOL_DENIED");
+        return add("getReservationProcessTrace", "예약 처리 과정", reads.trace(context, reservationNo));
+    }
+
+    @Tool(description = "호텔 정책 검색. 한국어 키워드 query, version은 1, k는 1~3")
+    public String searchHotelPolicies(String query, int version, int k) {
+        var matches = policies.search(query, version, k);
+        for (var m : matches) add("searchHotelPolicies", m.section() + " " + m.title(), m.text());
+        if (matches.isEmpty()) return add("searchHotelPolicies", "일치하는 정책 없음", matches);
+        return json.valueToTree(matches).toString();
+    }
+
+    private static LocalDate date(String value) {
+        require(value != null && value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"), "AI_TOOL_ARGUMENT");
+        return LocalDate.parse(value);
+    }
+}

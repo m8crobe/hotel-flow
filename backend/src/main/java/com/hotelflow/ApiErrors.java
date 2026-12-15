@@ -19,6 +19,12 @@ class ApiErrors {
                     case "INVALID_HOTEL_NAME" -> "호텔명은 공백을 제외하고 1~40자로 입력해 주세요.";
                     case "DATA_CONFLICT" -> "기존 배정 또는 거래와 충돌합니다. 최신 상태를 확인해 주세요.";
                     case "INVALID_INPUT" -> "필수 입력값과 요청 형식을 확인해 주세요.";
+                    case "AI_QUESTION_LENGTH" -> "질문은 1~500자로 입력해 주세요.";
+                    case "AI_MODEL_DENIED" -> "허용된 모델 별칭을 선택해 주세요.";
+                    case "AI_RATE_LIMIT" -> "세션 또는 일일 AI 이용 한도에 도달했습니다.";
+                    case "AI_PENDING" -> "처리 중인 요청입니다. 잠시 후 이력을 확인해 주세요.";
+                    case "AI_CREDIT_CONFIRM" -> "현재 UTC 월과 크레딧 지급 및 비용 대조 확인이 필요합니다.";
+                    case "AI_PERIOD_LOCK" -> "이미 열린 주기이거나 처리 중인 비용 예약이 있습니다.";
                     case "INVALID_GUEST_NAME" -> "가상 고객명은 제어문자 없이 40자 이내로 입력해 주세요.";
                     case "INVALID_IDEMPOTENCY_KEY" -> "요청 키는 영문, 숫자, 점, 밑줄, 하이픈으로 1~100자여야 합니다.";
                     case "KEY_REUSED" -> "이미 다른 업무에 사용한 요청 키입니다. 새 키를 사용해 주세요.";

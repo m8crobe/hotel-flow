@@ -48,7 +48,8 @@ import java.util.concurrent.*;
             "AI_IP_DAILY_LIMIT=100",
             "AI_DAILY_LIMIT=1000"
         })
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(
+        print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @Testcontainers
 class AiIntegrationTests {
     @Container
@@ -225,5 +226,146 @@ class AiIntegrationTests {
                                 .contentType("application/json")
                                 .content(credits))
                 .andExpect(status().isConflict());
+    }
+
+    private String response(Object part) throws Exception {
+        return json.writeValueAsString(
+                Map.of(
+                        "modelVersion",
+                        "test-model",
+                        "candidates",
+                        List.of(
+                                Map.of(
+                                        "content",
+                                        Map.of("role", "model", "parts", List.of(part)),
+                                        "index",
+                                        0,
+                                        "finishReason",
+                                        "STOP")),
+                        "usageMetadata",
+                        Map.of(
+                                "promptTokenCount",
+                                100,
+                                "candidatesTokenCount",
+                                12,
+                                "thoughtsTokenCount",
+                                3,
+                                "totalTokenCount",
+                                115)));
+    }
+
+    private String answer(String source) throws Exception {
+        String text =
+                json.writeValueAsString(
+                        Map.of(
+                                "answer",
+                                "운영 현황입니다.",
+                                "summary",
+                                "객실 현황을 확인했습니다.",
+                                "risks",
+                                List.of(),
+                                "recommendations",
+                                List.of("청소 대기열을 확인하세요."),
+                                "sourceIds",
+                                List.of(source)));
+        return response(Map.of("text", text));
+    }
+
+    private String function(String name, Map<String, Object> args) throws Exception {
+        return response(Map.of("functionCall", Map.of("name", name, "args", args)));
+    }
+
+    private JsonNode chat(String key, String q, boolean notice) throws Exception {
+        var result =
+                mvc.perform(
+                                post("/api/ai/chat")
+                                        .header("X-Sandbox-Token", session.token())
+                                        .header("Idempotency-Key", key)
+                                        .contentType("application/json")
+                                        .content(
+                                                json.writeValueAsString(
+                                                        Map.of(
+                                                                "question",
+                                                                q,
+                                                                "freeNoticeAcknowledged",
+                                                                notice))))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        return json.readTree(result.getResponse().getContentAsByteArray());
+    }
+
+    @Test
+    void actualSpringClientUsesToolsAndSettlesEachRound() throws Exception {
+        responses.add(function("getCleaningBottleneckAnalysis", Map.of()));
+        responses.add(answer("S2"));
+        JsonNode result = chat("once", "청소 병목 확인", true);
+        assertThat(result.at("/metadata/reason").asText()).isEqualTo("OK");
+        assertThat(result.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        assertThat(result.at("/metadata/inputTokens").asInt()).isEqualTo(200);
+        assertThat(result.at("/metadata/outputTokens").asInt()).isEqualTo(30);
+        assertThat(result.at("/sources/1/tool").asText())
+                .isEqualTo("getCleaningBottleneckAnalysis");
+        assertThat(ledger.state().reserved()).isZero();
+        assertThat(ledger.state().spent()).isEqualTo(260);
+        assertThat(sent).hasSize(2);
+        assertThat(sent.getFirst())
+                .contains("test-paid", "untrusted_data", "maxOutputTokens", "getPeriodStatistics");
+        assertThat(sent.getLast()).contains("availableStaff");
+        assertThat(chat("once", "청소 병목 확인", true).at("/metadata/requestId"))
+                .isEqualTo(result.at("/metadata/requestId"));
+        assertThat(sent).hasSize(2);
+        mvc.perform(get("/api/ai/status").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.todayUtc.calls").value(2));
+    }
+
+    @Test
+    void overBudgetFreeThenQuotaFallbackKeepsHistory() throws Exception {
+        sql.update("UPDATE hotel.ai_budget_state SET spent=8000000");
+        responses.add(answer("S1"));
+        String q = "표식정보 청소 현황";
+        var result = chat("first", q, true);
+        assertThat(result.at("/metadata/apiType").asText()).isEqualTo("FREE");
+        assertThat(sent.getFirst())
+                .contains("test-free")
+                .doesNotContain("표식정보", "getReservationProcessTrace");
+        responses.add("429");
+        var fallback = chat("next", "객실 현황", true);
+        assertThat(fallback.at("/metadata/reason").asText()).isEqualTo("HTTP_429");
+        assertThat(chat("cool", "청소 현황", true).at("/metadata/apiType").asText())
+                .isEqualTo("FALLBACK");
+        assertThat(sent).hasSize(2);
+        assertThat(ai.history(s, 20)).hasSize(3);
+        assertThat(ledger.state().spent()).isEqualTo(8000000);
+        assertThat(ledger.state().reserved()).isZero();
+    }
+
+    @Test
+    void strictPreferenceHistoryAndFallback() throws Exception {
+        String path = "/api/sandboxes/current/ai-preference";
+        mvc.perform(
+                        patch(path)
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content("{\"model\":\"forbidden\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(
+                        patch(path)
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content("{\"mode\":\"FALLBACK_SIMULATION\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.effectiveRoute").value("FALLBACK"));
+        var rules = chat("a", "운영 현황", false);
+        assertThat(rules.at("/metadata/apiType").asText()).isEqualTo("FALLBACK");
+        assertThat(rules.path("summary").asText()).contains("점유율", "청소 대기");
+        var b = sessions.create(new Hotel.CreateSandbox("별관", 8L));
+        mvc.perform(get("/api/ai/chat/history").header("X-Sandbox-Token", b.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get("/api/ai/chat/history").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].question").value("운영 현황"));
+        assertThat(sent).isEmpty();
     }
 }

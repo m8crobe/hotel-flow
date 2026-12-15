@@ -39,6 +39,7 @@ class ApiDocumentation {
         add(responses, "401", "샌드박스 토큰 무효 또는 만료", "SANDBOX_INVALID_OR_EXPIRED");
         add(responses, "403", "샌드박스 토큰 누락", "SANDBOX_TOKEN_REQUIRED");
         if (path.endsWith("/events/stream")) add(responses, "429", "동시 SSE 연결 초과", "STREAM_LIMIT");
+        if (path.equals("/api/ai/chat")) add(responses, "429", "세션 또는 일일 요청 한도", "AI_RATE_LIMIT");
         if (path.contains("{")
                 || path.equals("/api/reservations")
                 || path.equals("/api/walk-ins")) {

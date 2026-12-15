@@ -1,0 +1,179 @@
+package com.hotelflow;
+
+import static com.hotelflow.AiRoutingPolicy.*;
+import static com.hotelflow.AiRoutingPolicy.Route.*;
+import static com.hotelflow.Problem.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.security.Principal;
+import java.time.Instant;
+import java.util.*;
+
+@RestController
+@SecurityRequirement(name = "sandbox")
+@RequestMapping("/api")
+class AiController {
+    record Question(
+            @Schema(maxLength = 500, example = "현재 호텔의 청소 병목을 알려줘") String question,
+            @Schema(description = "무료 경로 데이터 고지를 확인한 경우에만 true") boolean freeNoticeAcknowledged) {}
+
+    record AiStatus(
+            Preference preference,
+            Set<String> allowedModels,
+            ServerMode routingMode,
+            Route effectiveRoute,
+            Map<Route, String> restrictions,
+            String budgetStatus,
+            int sessionRequests,
+            int sessionLimit,
+            AiMapper.Stats todayUtc,
+            List<AiMapper.Decision> recent,
+            String freeNotice,
+            Instant updatedAt) {}
+
+    private final AiMapper ai;
+    private final AiSettings settings;
+    private final AiBudgetMapper ledger;
+    private final AiRoutingPolicy routing;
+    private final AiSafety safety;
+    private final AiBudgetGuardService guard;
+    private final AiModelRunner runner;
+    private final ObjectMapper json;
+
+    AiController(
+            AiMapper ai,
+            AiSettings settings,
+            AiBudgetMapper ledger,
+            AiRoutingPolicy routing,
+            AiSafety safety,
+            AiBudgetGuardService guard,
+            AiModelRunner runner,
+            ObjectMapper json) {
+        this.ai = ai;
+        this.settings = settings;
+        this.ledger = ledger;
+        this.routing = routing;
+        this.safety = safety;
+        this.guard = guard;
+        this.runner = runner;
+        this.json = json;
+    }
+
+    private Preference preference(String s) {
+        var saved = ai.preference(s);
+        return saved != null ? saved : new Preference(settings.defaultUserMode(), "standard");
+    }
+
+    @Operation(summary = "내 AI 모드와 모델 별칭 수정")
+    @PatchMapping("/sandboxes/current/ai-preference")
+    @Transactional
+    AiStatus update(Principal user, @RequestBody Preference input) {
+        String s = user.getName();
+        var previous = preference(s);
+        require(input.mode() != null || input.model() != null, "INVALID_INPUT");
+        String model = input.model() == null ? previous.model() : input.model();
+        if (!settings.modelAllowlist().containsKey(model))
+            throw new Problem(400, "AI_MODEL_DENIED");
+        ai.prefer(s, new Preference(input.mode() == null ? previous.mode() : input.mode(), model));
+        ai.audit(null, "PREFERENCE_UPDATED");
+        return status(user);
+    }
+
+    @Operation(summary = "AI 경로와 제한 사유, 내 사용량 및 무료 전송 고지")
+    @GetMapping("/ai/status")
+    @Transactional(readOnly = true)
+    AiStatus status(Principal user) {
+        String s = user.getName();
+        var p = preference(s);
+        var state = ledger.state();
+        Map<Route, String> reasons = new EnumMap<>(Route.class);
+        for (Route route : List.of(PAID, FREE)) {
+            var reason = routing.exclusion(state, p, route);
+            if (reason != null) reasons.put(route, reason);
+        }
+        var route =
+                routing.candidates(p.mode()).stream()
+                        .filter(r -> !reasons.containsKey(r))
+                        .findFirst()
+                        .orElse(FALLBACK);
+        String budget =
+                state.locked(settings.limit())
+                        ? "BLOCKED"
+                        : (state.spent() + state.reserved()) * 10 >= settings.limit() * 9
+                                ? "NEAR"
+                                : "NORMAL";
+        return new AiStatus(
+                p,
+                settings.modelAllowlist().keySet(),
+                settings.routingMode(),
+                route,
+                reasons,
+                budget,
+                ai.sessionCount(s),
+                settings.sessionLimit(),
+                ai.stats(s),
+                ai.recent(s),
+                AiSafety.FREE_NOTICE,
+                state.now());
+    }
+
+    @Operation(
+            summary = "현재 호텔 운영 분석 질문",
+            description = "무료 전송 전에 무료 API 모드(가상 데이터 전용 — 개인정보 입력 금지) 안내를 확인하세요.")
+    @PostMapping("/ai/chat")
+    AiAnalysisResponse chat(
+            Principal user,
+            HttpServletRequest http,
+            @RequestBody Question body,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        String s = user.getName();
+        String q = body.question();
+        if (q == null || q.isBlank() || q.length() > 500) {
+            ai.audit(null, "AI_QUESTION_LENGTH");
+            throw new Problem(400, "AI_QUESTION_LENGTH");
+        }
+        require(key == null || key.matches("[A-Za-z0-9._-]{1,100}"), "INVALID_IDEMPOTENCY_KEY");
+        String fingerprint = History.hash(body.freeNoticeAcknowledged() + "|" + q);
+        AiBudgetGuardService.Admission admission;
+        try {
+            admission =
+                    guard.admit(
+                            s,
+                            History.hash(http.getRemoteAddr()),
+                            key == null ? UUID.randomUUID().toString() : History.hash(key),
+                            fingerprint);
+        } catch (Problem denied) {
+            ai.audit(null, denied.getMessage());
+            throw denied;
+        }
+        if (admission.previous() != null)
+            return json.convertValue(admission.previous().response(), AiAnalysisResponse.class);
+        String question = safety.unsafe(q) ? AiSafety.REDACTED : q.strip();
+        var result =
+                runner.run(
+                        new SandboxContext(s),
+                        admission.request(),
+                        preference(s),
+                        question,
+                        body.freeNoticeAcknowledged());
+        if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
+            throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
+        return result;
+    }
+
+    @Operation(summary = "현재 체험의 질문과 답변 이력")
+    @GetMapping("/ai/chat/history")
+    List<AiMapper.Turn> history(Principal user) {
+        return ai.history(user.getName(), settings.sessionLimit());
+    }
+}
