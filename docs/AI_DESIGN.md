@@ -1,6 +1,6 @@
 # 읽기 전용 AI 설계
 
-Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용한다. `spring.ai.model.chat=none`으로 기본 단일 모델 자동 구성을 비활성화하고 `GeminiGateway`가 키가 있는 프로젝트에 한해 SDK Client, GoogleGenAiChatModel, ChatClient를 각각 구성한다. 두 키가 같으면 무료 경로를 열지 않는다. 가상 고객·직원·시계·업무 결정에는 모델을 사용하지 않는다. 채팅 화면은 Step 3-C 범위다.
+Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용한다. `spring.ai.model.chat=none`으로 기본 단일 모델 자동 구성을 비활성화하고 `GeminiGateway`가 키가 있는 프로젝트에 한해 SDK Client, GoogleGenAiChatModel, ChatClient를 각각 구성한다. 두 키가 같으면 무료 경로를 열지 않는다. 가상 고객·직원·시계·업무 결정에는 모델을 사용하지 않는다. Step 3-C에서 전역 입력 바와 전체 채팅 화면을 연결했다.
 
 ## 대화형 운영 분석
 
@@ -25,8 +25,8 @@ Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용�
 | `POST /api/ai/chat` | `{"question":"내일 3인 객실은 얼마나 남았어?","freeNoticeAcknowledged":true}`. 무료 전송 고지 확인의 기본값은 false다. 요청 키를 보내면 같은 세션·같은 본문으로만 완료 답변을 재사용한다. 처리 중이거나 본문이 다르면 409다 |
 | `GET /api/ai/chat/history` | 이번 체험의 `question`, 구조화된 `response`, 실제 `createdAt` 쌍을 시간순으로 반환한다 |
 
-1. 인증된 Principal에서 S를 해석한다. 질문은 1~500자이며 실행 지시와 민감정보 패턴은 차단하고 보호 문구로 대체한다. 유료에는 이번 질문과 최근 네 턴의 허용된 질문·답변만 넣는다. 무료 전송은 별도 고지가 확인된 질문에서 고정된 업무 주제와 1~4인 조건만 추출한다. 예약별 조회·이전 대화·원문은 보내지 않는다. 고지 누락, 예약별 조회, 분류 불가 시 무료 경로를 제외한다.
-2. 최초에 서버가 `getOperationsSummary`를 읽어 근거 S1을 만든다. 매번 고정 시스템 지시와 `<untrusted_data>`로 감싼 JSON을 별도 메시지로 보낸다. 고객명·예약 메모는 원천 제외하고 호텔명은 응답에서만 추가한다. 모델이 제안한 도구의 이름·허용 속성·인자 형식·업무 범위를 검사한다. 유료·무료를 합쳐 모델 요청은 최대 5회, 모델이 요청한 Tool 실행은 최대 4회다. 자동 도구 반복과 SDK·Spring 재시도를 비활성화한다. 호출마다 새로 조회한 근거만 누적해 다음 요청에 전달한다.
+1. 인증된 Principal에서 S를 해석한다. 질문은 1~500자이며 실행 지시와 민감정보 패턴은 차단하고 보호 문구로 대체한다. 유료에는 이번 질문과 최근 네 턴에서 골라낸 허용 주제만 넣는다. 거절한 요청, 과거 답변과 이전 질문의 금액·상태·예약번호 원문을 다시 보내지 않는다. 무료 전송은 별도 고지가 확인된 질문에서 고정된 업무 주제와 1~4인 조건만 추출한다. 예약별 조회·이전 대화·원문은 보내지 않는다. 고지 누락, 예약별 조회, 분류 불가 시 무료 경로를 제외한다.
+2. 범위 검사를 통과한 질문에 한해 서버가 `getOperationsSummary`를 읽어 근거 S1을 만든다. 매번 고정 시스템 지시와 `<untrusted_data>`로 감싼 JSON을 별도 메시지로 보낸다. 고객명·예약 메모는 원천 제외하고 호텔명은 응답에서만 추가한다. 모델이 제안한 도구의 이름·허용 속성·인자 형식·업무 범위를 검사한다. 유료·무료를 합쳐 모델 요청은 최대 5회, 모델이 요청한 Tool 실행은 최대 4회다. 자동 도구 반복과 SDK·Spring 재시도를 비활성화한다. 호출마다 새로 조회한 근거만 누적해 다음 요청에 전달한다.
 3. 모델의 최종 JSON은 `answer`, `summary`, `risks`, `recommendations`, `sourceIds` 다섯 항목으로 제한한다. 해석은 정성적으로만 받는다. 미등록 출처·임의 숫자·HTML·명령·파싱 오류를 발견하면 규칙 요약으로 대체한다. 정확한 수치와 정책 인용은 서버가 직접 붙인다. `AiAnalysisResponse`에는 호텔명, 자연어 답변, 요약, 위험과 추천, 근거별 `id/tool/section/virtualAt/data`, 서버 산출 `metadata`가 있다. 각 도구의 기준 시각은 호출 사이에 바뀔 수 있다.
 4. 시간·토큰은 한 질문의 회차를 합산한다. `estimatedUsd`·`estimatedKrw`는 최종 경로의 비용이다. 무료·규칙으로 전환한 뒤에는 이전 유료 요청의 확인된 비용을 `priorAttemptUsd`에 분리하고, 사용량 미확인 여부를 `usageUncertain`으로 알린다. 상태와 이력에 공급자 오류 원문은 저장하지 않는다.
 
@@ -44,6 +44,8 @@ Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용�
 `PolicySearchService`는 [검토된 Markdown v1](../backend/src/main/resources/hotel-policy-v1.md)을 고정 경로에서 읽어 제목별로 분리한다. 제목 일치 3점, 본문 일치 1점을 더하고 동점이면 섹션 ID 순으로 돌려준다. URL·파일 경로를 인자로 받지 않는다. 업무 규칙 변경 시 문서 버전도 함께 관리한다. 향후 구현체를 교체할 수 있으며 현재 VectorStore를 사용하지 않는다.
 
 ## 모델 허용 목록과 단가
+
+서버 설정에는 공급자의 API 모델 ID를 권장한다. `Gemini 3.5 Flash-Lite`처럼 제품명·버전·등급이 공백으로 나뉜 표시명은 설정을 읽을 때 `gemini-3.5-flash-lite` 형식으로 변환한다. 사용자가 요청할 수 있는 값은 기존 허용 목록의 별칭뿐이다. 내일 수용 여부를 묻는 질문에는 전용 도구 `getTomorrowCapacityCheck`를 우선하도록 지시한다.
 
 [application.yml](../backend/src/main/resources/application.yml)의 `hotel-flow.ai.model-allowlist`가 허용 모델과 비용 계산의 공통 기준이다. 키는 체험자가 고를 별칭이고, 각 별칭 아래에 허용할 경로(`paid`, `free`)별로 다음 세 필드를 함께 둔다. 기본 설정의 `standard`는 별칭이며 실제 모델 코드는 [환경 설정](DEPLOYMENT.md)에서 주입한다.
 
@@ -85,5 +87,6 @@ Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용�
 ## 운영 지표
 
 - 기본 한도는 세션당 20질문이다. UTC 하루에 직접 접속 IP별 100건, 전체 1,000건을 질문 수와 외부 호출 수에 각각 적용한다. 접수 한도 도달은 429, 이미 접수한 질문의 후속 호출량 초과는 규칙 요약이다. 공급자 429·통신 실패·사용량 누락 시 해당 프로젝트만 실제 60초간 제외한다.
-- `GET /api/ai/status`의 `effectiveRoute`는 질문 수신 전 현재 후보로, 전송 고지·질문 내용·해당 회차 비용 예약에 따라 실제 사용한 `metadata.apiType`이 달라질 수 있다. `todayUtc`는 내 UTC 당일 호출·성공·429·폴백 수, p95 지연, 입력·출력 토큰과 추정 USD·KRW다. 최근 10개 결정 사유와 전역 예산 등급만 공개한다.
-- 사용액·예약액·미정산·중단 이력과 수동 주기 전환은 [운영자 경로](DEPLOYMENT.md#유료-경로를-열기-전)로 제한한다.
+- `GET /api/ai/status`의 `effectiveRoute`는 질문 수신 전 현재 후보로, 전송 고지·질문 내용·해당 회차 비용 예약에 따라 실제 사용한 `metadata.apiType`이 달라질 수 있다. `todayUtc`는 내 UTC 당일 호출·성공·429·폴백 수, p95 지연, 입력·출력 토큰과 추정 USD·KRW다. 내 최근 10개 결정과 전역 예산 등급을 표시한다. Step 3-C에서 인증된 현황 응답의 `budget`에 전역 정산 주기, 누적 추정액, 잔여 크레딧 추정액, 전환 기준, 중단 및 현재 월 여부를 추가했다.
+- 잔여 추정액은 월 크레딧(`AI_MONTHLY_CREDIT_USD`, 기본 10 USD)에서 앱의 정산액을 빼고 0을 하한으로 적용한다. 유료 전환 기준 8 USD와 구분한다. 월 경계에서 승인 전에는 이전 기간을 명시한다.
+- 예약액·미정산·중단 이력과 수동 주기 전환은 [운영자 경로](DEPLOYMENT.md#유료-경로를-열기-전)로 제한한다.
