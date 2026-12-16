@@ -10,8 +10,10 @@ import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
 
+import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * One instance per route attempt. Neither the context nor the allowed reservation is model input.
@@ -169,6 +171,65 @@ final class HotelAiReadTools {
         for (var m : matches) add("searchHotelPolicies", m.section() + " " + m.title(), m.text());
         if (matches.isEmpty()) return add("searchHotelPolicies", "일치하는 정책 없음", matches);
         return json.valueToTree(matches).toString();
+    }
+
+    private static final Pattern ARRIVAL =
+            Pattern.compile("(?:(\\d{4})[년-]\\s*)?(\\d{1,2})[월-]\\s*(\\d{1,2})일?");
+    private static final Pattern GUESTS = Pattern.compile("(\\d+)\\s*(?:인|명)");
+    private static final Pattern NIGHTS = Pattern.compile("(\\d+)\\s*박");
+
+    // Local fallback uses only server-selected methods and the same read-only snapshot.
+    void localEvidence(String question, boolean rates) {
+        reads.inSnapshot(
+                context,
+                now -> {
+                    at = now;
+                    LocalDate today = at.toLocalDate();
+                    if (allowedReservation != null) {
+                        getReservationProcessTrace(allowedReservation);
+                    } else if (question.contains("청소") && question.contains("지연")) {
+                        getCleaningBottleneckAnalysis();
+                    } else if (question.contains("퇴실")
+                            && (question.contains("지났") || question.contains("지연"))) {
+                        getOverdueCheckouts();
+                    } else if (question.contains("일주일") && question.contains("점유율")) {
+                        getPeriodStatistics(today.minusDays(6).toString(), today.toString());
+                    } else if (rates || question.contains("바로 입실")) {
+                        var guests = GUESTS.matcher(question);
+                        var nights = NIGHTS.matcher(question);
+                        var date = ARRIVAL.matcher(question);
+                        try {
+                            int n = guests.find() ? Integer.parseInt(guests.group(1)) : 2;
+                            int length = nights.find() ? Integer.parseInt(nights.group(1)) : 1;
+                            LocalDate start = today;
+                            if (date.find()) {
+                                start =
+                                        LocalDate.of(
+                                                date.group(1) == null
+                                                        ? today.getYear()
+                                                        : Integer.parseInt(date.group(1)),
+                                                Integer.parseInt(date.group(2)),
+                                                Integer.parseInt(date.group(3)));
+                                if (date.group(1) == null && start.isBefore(today))
+                                    start = start.plusYears(1);
+                                if (date.find()) return;
+                            } else if (question.contains("내일") && !question.contains("현재"))
+                                start = today.plusDays(1);
+                            if (n < 1
+                                    || n > 4
+                                    || length < 1
+                                    || length > 31
+                                    || start.isBefore(today)
+                                    || start.isAfter(today.plusYears(1))) return;
+                            getRoomAvailability(
+                                    start.toString(), start.plusDays(length).toString(), n);
+                            if (question.contains("내일") && start.equals(today))
+                                getTomorrowCapacityCheck(n);
+                        } catch (DateTimeException | NumberFormatException invalid) {
+                            // Malformed or ambiguous dates do not yield a quote.
+                        }
+                    }
+                });
     }
 
     private static LocalDate date(String value) {

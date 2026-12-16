@@ -141,32 +141,27 @@ class AiModelRunner {
         if (w.overdue() > 0) risks.add("무단 퇴실 지연으로 다음 입실 준비가 늦어질 수 있습니다.");
         if (w.waiting() > 0) risks.add("청소 대기 객실이 있습니다.");
         if (w.stopped() > 0) risks.add("판매 중지 객실이 있습니다.");
-        List<Source> sources = new ArrayList<>();
-        sources.add(
-                new Source(
-                        "S1",
-                        "getOperationsSummary",
-                        "운영 현황",
-                        base.virtualAt(),
-                        json.valueToTree(base.overview())));
+        String traceNo =
+                question.matches("(?s).*(추적|단계|방금|처리 과정).*") ? safety.reservation(question) : null;
+        var local = new HotelAiReadTools(context, reads, policies, base, traceNo, json);
+        local.localEvidence(question, needsRates(question));
+        var sources = local.sources();
         String text = "규칙 기반 운영 요약입니다.";
-        String number = safety.reservation(question);
-        if (number != null
-                && (question.contains("추적")
-                        || question.contains("단계")
-                        || question.contains("방금"))) {
-            var trace = reads.trace(context, number);
-            sources.add(
-                    new Source(
-                            "S2",
-                            "getReservationProcessTrace",
-                            number + " 처리 과정",
-                            base.virtualAt(),
-                            json.valueToTree(trace)));
-            text =
-                    trace.isEmpty()
-                            ? "현재 호텔에서 해당 예약을 찾지 못했습니다."
-                            : number + " 예약의 처리 과정을 조회했습니다. 아래 근거에서 단계를 확인하세요.";
+        if (sources.size() > 1) {
+            var names = sources.stream().skip(1).map(Source::tool).toList();
+            ai.auditTools(request, "LOCAL_READ", json.valueToTree(names).toString());
+            var extra = sources.get(1);
+            if (extra.tool().equals("getReservationProcessTrace")) {
+                text =
+                        extra.data().isEmpty()
+                                ? "현재 호텔에서 해당 예약을 찾지 못했습니다."
+                                : safety.reservation(question)
+                                        + " 예약의 처리 과정을 조회했습니다. 아래 근거에서 단계를 확인하세요.";
+            } else if (extra.tool().equals("getRoomAvailability")) {
+                text = extra.section() + " 기준으로 조회했습니다. 아래 근거에서 상품별 잔여 수량과 총액을 확인하세요.";
+            }
+        } else if (question.contains("방금") && question.contains("예약")) {
+            text = "이 호텔에서 직접 만든 예약이 없습니다.";
         } else if (needsRates(question)) {
             text = "정확한 기간별 요금은 고객 체험에서 입실일과 인원을 선택해 확인해 주세요.";
         }

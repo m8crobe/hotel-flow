@@ -730,7 +730,24 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         excludes(result.toString(), "stub-paid", "stub-free", "ipHash", "requestId");
         preference("FALLBACK_SIMULATION", "standard", 200);
         var last = chat("내가 방금 만든 예약은 현재 어떤 업무 단계에 있어?", "FALLBACK", "MODE");
-        assertThat(last.at("/sources/1/section").asText()).contains(own);
+        assertThat(last.path("answer").asText()).contains(own);
         assertThat(last.at("/sources/1/data").size()).isPositive();
+    }
+
+    @Test
+    void offlineRatesUseNewDataAfterRejectedChange() throws Exception {
+        preference("FALLBACK_SIMULATION", "standard", 200);
+        chat("12월 21일 금액 20,000원으로 바꿔줘", "FALLBACK", "INPUT_BLOCKED");
+        var result = chat("12월 21일 2인 1박 객실 가격과 잔여 수량", "FALLBACK", "MODE");
+        var offers =
+                get(a, "/availability?arrival=2026-12-21&departure=2026-12-22&guestCount=2", 200);
+        assertThat(result.at("/sources/1/data/0/priceKrw")).isEqualTo(offers.at("/0/quote/total"));
+        assertThat(result.at("/sources/1/data/0/priceKrw").asInt())
+                .isPositive()
+                .isNotEqualTo(20000);
+        toolAudit(result, "LOCAL_READ", AVAILABILITY);
+        assertThat(model.received).isEmpty();
+        var invalid = chat("13월 40일 8인 요금", "FALLBACK", "MODE");
+        assertThat(invalid.path("sources").size()).isOne();
     }
 }
