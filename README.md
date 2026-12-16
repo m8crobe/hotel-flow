@@ -1,8 +1,78 @@
 # HotelFlow AX
 
-HotelFlow AX는 가상 고객과 가상 직원이 자율 운영하는 호텔에 실제 사용자가 개입하면 어떤 일이 생기는지 관찰하는 이산사건 시뮬레이션(DES) 프로젝트다. `[고객 체험]` 모달에서 사용자는 1~2클릭으로 시뮬레이터가 예측할 수 없는 외부 이벤트를 발생시킨다. 독립적인 호텔 예약 서비스는 범위에서 제외한다. AI는 해당 체험자의 업무 데이터를 조회해 근거와 함께 설명한다.
+**마지막 객실을 두 고객이 동시에 예약하면 누가 입실할까?** HotelFlow AX는 가상 고객과 직원이 운영하는 25실 규모의 호텔에서 직접 예약·입퇴실을 요청하고, 그 결과가 다음 고객의 입실과 청소 대기에 미치는 영향을 관찰하는 시뮬레이터다. 동일한 운영 문제를 화면에서 직접 조사하거나 읽기 전용 AI에 질문하고 두 방식의 소요 시간과 근거를 비교할 수 있다.
 
-**Step 4-A 운영 방식 실측 비교 및 배포 구성** · 호텔 업무 API와 자율 고객·직원, 가상 시간 제어, SSE, 고객 체험 모달과 운영 관찰 화면 8종을 제공한다. 새 세션은 1x로 재생한다. 실제 1초마다 0.5x는 10분, 1x는 20분, 2x는 40분, 3x는 1시간씩 진행한다. 읽기 전용 운영 분석과 비용·관리자 제어는 API로 제공한다. 하단 AI 입력 바와 전체 대화 화면, AI API 현황을 연결했다.
+[로컬 실행](#로컬-실행) · [3분 시연](#3분-시연) · [검수 결과](docs/TEST_REPORT.md#step-4-b-최종-통합-검수) · [배포 절차](docs/DEPLOYMENT.md)
+
+| 공개 데모 | API 상태 확인 | 최종 로컬 검수 · 2026-12-16 |
+|---|---|---|
+| 공개 배포 후 URL 추가 예정 | 배포 후 API 도메인의 `/api/health` 연결 예정 | JUnit 111/111, TypeScript·Vite 통과, Chromium 5/5 |
+
+## 3분 시연
+
+로컬 실행 후 새 샌드박스에서 시작한다. 실제 개인정보는 입력하지 않는다. 아래 시간은 시연 순서에 맞춘 권장 배분이다.
+
+| 시간 | 조작 | 확인할 결과 |
+|---|---|---|
+| 0:00~1:00 | **운영 현황**에서 시계와 실시간 연결을 확인한다. **고객 체험**을 열고 오늘 1박·2명으로 즉시 입실 가능한 상품을 골라 **현장 방문**을 누른다. | 모의결제와 입실이 한 번에 처리된다. 예약번호를 확인하고 **이벤트 로그**에서 `USER`와 가상 고객의 업무가 함께 기록되는지 본다. |
+| 1:00~2:00 | **고객 체험 → 내 예약**에서 해당 건을 **퇴실** 처리한다. 모달이 닫히면 **프로세스 추적**에서 같은 예약번호를 검색한다. | 결제·배정·입실·퇴실에서 청소 대기와 직원 작업까지 시간순으로 살핀다. 아직 대기 중이면 시계를 진행한 뒤 해당 호실의 청소 상태를 대조한다. |
+| 2:00~3:00 | **AI 분석 챗봇**에서 **예산 소진 폴백 체험**을 선택하고 “지금 청소 대기와 15시 입실 지연 위험은?”을 묻는다. **무료 API 체험**으로 바꿔 이전 대화를 확인하고 **AI API 현황**을 연다. | 근거와 조회 시각, 선택한 모드와 실제 응답 경로를 비교한다. 키가 없으면 규칙 기반 요약을 사용한다. 무료 키가 있으면 가상 데이터 전송 안내를 확인한 뒤에만 전송한다. |
+
+새 시계는 실제 1초당 가상 20분(1x)씩 진행한다. 0.5x·2x·3x는 각각 10분·40분·1시간이다. **고객 체험**은 입력 중에만 재생을 멈추고 제출·닫기 때 원래 상태를 복원한다. 서버에서는 재생 중에도 외부 명령을 처리한다. 마지막 객실을 놓고 실제 사용자와 가상 고객이 경합하는 상황은 [동시성 테스트](docs/TEST_REPORT.md#step-4-b-최종-통합-검수)로 재현했다.
+
+## 핵심 아키텍처
+
+| 계층 | 설계와 검증 지점 |
+|---|---|
+| React 19 · TypeScript · Vite | 하나의 워크스페이스에서 REST로 명령을 보내고 SSE로 커밋된 변경을 받는다. 연결이 끊기면 마지막 이벤트 ID부터 복구한다. |
+| Java 21 · Spring Boot 3.5 · MyBatis | 사용자 명령과 이산사건 시뮬레이터(DES)의 가상 고객이 같은 예약 서비스를 호출한다. 가상 시각 순으로 사건을 처리하며 한 직원은 한 번에 한 객실만 청소한다. |
+| PostgreSQL 17 · Flyway | `sandbox_id`로 업무 데이터를 격리한다. 행 잠금과 기간 중복 배제 제약으로 배정을 보호하고 요청 키로 중복 결제·환불을 막는다. |
+| Spring AI 1.1 · Gemini | 읽기 전용 도구 8종과 정책 검색으로 근거를 제공한다. 유료 송신 전에 비용을 예약하며 서버 정책과 한도에 따라 무료 또는 로컬 요약으로 전환한다. |
+
+[데이터 모델과 API](docs/ARCHITECTURE.md) · [가상 시계와 사건 큐](docs/SIMULATION.md) · [AI 보안과 비용](docs/AI_DESIGN.md)
+
+## 로컬 실행
+
+로컬에서는 PostgreSQL을 Docker로 띄우고 API와 화면은 호스트에서 실행한다. Docker Engine과 Compose v2(`--wait` 지원), JDK 21, Node.js 24 및 npm, 첫 설치용 인터넷 연결이 필요하다. 아래는 Bash 기준이며 각 터미널은 저장소 루트에서 시작한다. Windows에서는 Maven 명령에 `mvnw.cmd`를 사용할 수 있다.
+
+1. DB를 준비한다. 기존 `.env`가 있으면 유지한다. 새 파일에 필요한 항목은 [.env.example](.env.example)을 참고한다. DB 암호는 한 줄의 임의 16진수로 설정한다. AI·관리자 키는 필요 없다.
+
+```bash
+if [ ! -e .env ]; then
+  (umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .env)
+fi
+docker compose up -d --wait
+docker compose ps
+```
+
+2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V10를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
+
+```bash
+cd backend
+./mvnw clean verify
+./mvnw spring-boot:run
+```
+
+   AI 보안 스위트(핵심 9종 포함 총 14건)만 실행하려면 `backend/`에서 `./mvnw -Dtest=AiSecurityIntegrationTest test`를 사용한다. 기본 빌드는 외부 Gemini 호출을 제외한다. [검증 범위와 선택적 라이브 실행](docs/TEST_REPORT.md#step-3-b-보안-검증)을 참고한다.
+
+3. 다른 터미널에서 프론트엔드를 실행한다.
+
+```bash
+cd frontend
+npm ci
+npm run build
+npm run dev
+```
+
+4. 브라우저에서 `http://127.0.0.1:5173`의 ‘호텔 플로우 서울’과 ‘실시간 연결’ 표시를 확인한다. 아래 두 요청 모두 HTTP 200과 `{"status":"UP"}`을 반환해야 한다. DB가 끊기거나 `hotel` 스키마가 없으면 헬스 API는 503과 `{"status":"DOWN"}`을 반환한다.
+
+```bash
+curl -fsS http://127.0.0.1:8090/api/health
+curl -fsS http://127.0.0.1:5173/api/health
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version, description, success FROM public.flyway_schema_history"'
+```
+
+두 개발 서버는 각 터미널에서 Ctrl+C로 종료하고 루트에서 `docker compose down`으로 DB를 내린다. 볼륨은 유지된다. 기존 볼륨의 계정은 `.env` 수정만으로 바뀌지 않는다. 포트 변경과 배포 주의사항은 [배포 가이드](docs/DEPLOYMENT.md)를 따른다.
 
 ## 운영 워크스페이스 사용법
 
@@ -33,62 +103,13 @@ HotelFlow AX는 가상 고객과 가상 직원이 자율 운영하는 호텔에 
 
 1. **고객 체험**에서 입실일·퇴실일과 총 투숙 인원을 입력한다. 기본값은 가상 오늘부터 1박, 2명이다. 목록에서 객실을 고르면 정원·잔여 수량·할증과 엑스트라 베드를 포함한 숙박 총액이 보인다. 처음에는 정원과 잔여 수량을 만족하는 첫 상품을 선택한다. 정원 초과 상품은 선택할 수 없다. 한 객실의 최대 인원인 4명을 초과하면 객실을 나눠 예약한다.
 2. `[예약]` 또는 오늘 입실 가능한 `[현장 방문]`(Walk-in)을 한 번 누른다. 당일에도 재고가 있으면 예약할 수 있다. 현장 방문에는 청소 완료 공실이 필요하다. 버튼이 비활성화되면 버튼 위 안내나 마우스 오버·Tab 키로 사유를 확인한다. 별도 결제창이나 카드번호 입력 팝업 없이 백엔드가 모의결제를 즉시 자동 처리한다.
-3. 하단 **내 예약**에서 입실·얼리 체크인·숙박 연장·레이트 체크아웃·퇴실을 조작하거나 변경·취소 전에 위약금을 확인한다. `[프로세스 추적]`를 누르면 운영 관찰 탭에서 해당 예약의 이력이 열린다.
+3. 하단 **내 예약**에서 입실·얼리 체크인·숙박 연장·레이트 체크아웃·퇴실을 조작하거나 변경·취소 전에 위약금을 확인한다. `[프로세스 추적]`을 누르면 운영 관찰 탭에서 해당 예약의 이력이 열린다.
 
-연계 이벤트를 선택하면 예약은 입실일 15시부터(얼리는 09시부터), 현장 방문은 즉시 입실을 시도한다. 연장은 1박, 레이트 체크아웃은 13시로 신청한다. 무단 지연을 선택하면 승인 퇴실 시각에서 한 시간 후 퇴실한다. 추가 요금은 해당 업무를 처리할 때 정산한다. 예약 & 투숙 조회, 결제 및 환불 내역, 운영 통계, 이벤트 로그를 같은 화면의 탭으로 연다. 위약금은 순매출에 중복 합산하지 않는다. [상세 조작과 인수 조건](docs/REQUIREMENTS.md#통합-워크스페이스)은 이후 단계의 구현 기준이다.
-
-## 구성
-
-- `frontend/` — React 19, TypeScript, Vite. 개발 서버가 같은 출처의 `/api` 요청을 백엔드로 전달한다.
-- `backend/` — Java 21, Maven Wrapper, Spring Boot 3.5.x, Spring Security, MyBatis 3.0.x, Flyway. Springdoc OpenAPI와 Swagger UI를 제공한다. Spring AI 1.1.8 Google GenAI는 키와 모델·단가 설정이 없으면 로컬 요약으로 동작한다.
-- `docker-compose.yml` — 로컬 PostgreSQL 17 한 개. 기준정보는 공유하고 업무 행은 `sandbox_id`로 격리한다. 가상 고객과 실제 사용자는 같은 업무 서비스를 거친다.
-
-## 로컬 실행
-
-Docker Engine과 Compose v2(`--wait` 지원), JDK 21, Node.js 24 및 npm, 첫 설치용 인터넷 연결이 필요하다. 아래는 Bash 기준이며 각 터미널은 저장소 루트에서 시작한다. Windows에서는 Maven 명령에 `mvnw.cmd`를 사용할 수 있다.
-
-1. DB를 준비한다. 기존 `.env`가 있으면 유지한다. 새 파일에 필요한 항목은 [.env.example](.env.example)을 참고한다. DB 암호는 한 줄의 임의 16진수로 설정한다. AI·관리자 키는 필요 없다.
-
-```bash
-if [ ! -e .env ]; then
-  (umask 077; set -C; printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" > .env)
-fi
-docker compose up -d --wait
-docker compose ps
-```
-
-2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V9를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
-
-```bash
-cd backend
-./mvnw clean verify
-./mvnw spring-boot:run
-```
-
-   AI 보안 9종만 실행하려면 `backend/`에서 `./mvnw -Dtest=AiSecurityIntegrationTest test`를 사용한다. 기본 빌드는 외부 Gemini 호출을 제외한다. [검증 범위와 선택적 라이브 실행](docs/TEST_REPORT.md#step-3-b-보안-검증)을 참고한다.
-
-3. 다른 터미널에서 프론트엔드를 실행한다.
-
-```bash
-cd frontend
-npm ci
-npm run build
-npm run dev
-```
-
-4. 브라우저에서 `http://127.0.0.1:5173`의 ‘호텔 플로우 서울’과 ‘실시간 연결’ 표시를 확인한다. 아래 두 요청 모두 HTTP 200과 `{"status":"UP"}`을 반환해야 한다. DB가 끊기거나 `hotel` 스키마가 없으면 헬스 API는 503과 `{"status":"DOWN"}`을 반환한다.
-
-```bash
-curl -fsS http://127.0.0.1:8090/api/health
-curl -fsS http://127.0.0.1:5173/api/health
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version, description, success FROM public.flyway_schema_history"'
-```
-
-두 개발 서버는 각 터미널에서 Ctrl+C로 종료하고 루트에서 `docker compose down`으로 DB를 내린다. 볼륨은 유지된다. 기존 볼륨의 계정은 `.env` 수정만으로 바뀌지 않는다. 포트 변경과 배포 주의사항은 [배포 가이드](docs/DEPLOYMENT.md)를 따른다.
+연계 이벤트를 선택하면 예약은 입실일 15시부터(얼리는 09시부터), 현장 방문은 즉시 입실을 시도한다. 연장은 1박, 레이트 체크아웃은 13시로 신청한다. 무단 지연을 선택하면 승인 퇴실 시각에서 한 시간 후 퇴실한다. 추가 요금은 해당 업무를 처리할 때 정산한다. 예약 & 투숙 조회, 결제 및 환불 내역, 운영 통계, 이벤트 로그를 같은 화면의 탭으로 연다. 위약금은 순매출에 중복 합산하지 않는다. [상세 조작과 인수 조건](docs/REQUIREMENTS.md#통합-워크스페이스)을 참고한다.
 
 ## Swagger UI로 예약에서 청소까지
 
-백엔드의 `/swagger-ui/index.html`에서 각 작업을 펼치고 **Try it out → Execute**를 누른다. OpenAPI JSON은 `/v3/api-docs`다. 기본 설정에서 서울 가상 시각은 2026-06-18 15:00이다.
+개발 프로필 백엔드의 `/swagger-ui/index.html`에서 각 작업을 펼치고 **Try it out → Execute**를 누른다. OpenAPI JSON은 `/v3/api-docs`다. 기본 설정에서 서울 가상 시각은 2026-06-18 15:00이다.
 
 1. `POST /api/sandboxes`에 `{"seed":42}`를 보낸다. 응답의 `token` 값만 **Authorize**에 붙여 넣는다. 서버가 토큰으로 샌드박스를 결정한다. 토큰을 공유하거나 로그에 남기지 않는다. 아래 예시 시각을 고정하려면 즉시 키 `pause-1`로 `POST /api/simulation/pause`를 호출한다. 재생 중에는 가상 직원이 조회 전에 청소를 시작할 수 있다.
 2. `POST /api/reservations`에서 아래 예시와 `Idempotency-Key` 값 `book-1`을 사용한다. 호실을 생략하면 재고를 확보하고 입실할 때 호실을 확정한다. 가상 이름 `guestName`과 예약 메모 `specialRequest`는 선택 사항이다. 응답의 `reservationNo`를 복사한다.
