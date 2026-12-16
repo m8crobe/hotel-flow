@@ -138,7 +138,8 @@ export function useAi(page: string) {
   function handle(e: unknown, report: (s: string) => void) {
     if (!mounted.current) return
     if (e instanceof ApiError && e.status === 401) expire()
-    else report(e instanceof ApiError ? e.message : '연결이 불안정합니다. 대화 이력을 새로고침해 주세요.')
+    else
+      report(e instanceof ApiError ? e.message : '연결이 불안정합니다. 대화 이력을 새로고침해 주세요.')
   }
   async function reload() {
     if (writing.current) return
@@ -198,27 +199,31 @@ export function useAi(page: string) {
   const free = status?.effectiveRoute === 'FREE'
   const limited = !!status && status.sessionRequests >= status.sessionLimit
   const locked = !status || busy || limited || (free && !ack)
-  async function send(text = draft) {
+  async function send(
+    text = draft,
+    comparison?: { scenario: string; reservationNo?: string; version: string },
+  ) {
     const question = text.trim()
     if (writing.current || locked || !question || text.length > 500) return
     writing.current = true
     version.current++
-    edit('')
+    if (!comparison) edit('')
     setPending(question)
-    show(page !== 'chat')
+    show(!comparison && page !== 'chat')
     fail('')
     try {
       const response = await api<Answer>(
         token,
         'ai/chat',
         'POST',
-        { question, freeNoticeAcknowledged: ack },
+        { question, freeNoticeAcknowledged: ack, comparison },
         AbortSignal.timeout(95000),
       )
       setTurns((prev) => [...prev, { question, response }])
+      return response
     } catch (e) {
       handle(e, fail)
-      edit(question)
+      if (!comparison) edit(question)
     } finally {
       writing.current = false
       setPending('')

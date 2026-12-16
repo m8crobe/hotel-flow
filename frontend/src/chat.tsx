@@ -67,6 +67,15 @@ function SafeText({ text }: { text: string }) {
 }
 
 const fieldNames: Record<string, string> = {
+  preparation: '오늘 15시 입실 위험',
+  cause: '원인',
+  expectedEnd: '청소 완료 예정',
+  nextArrival: '다음 입실일',
+  readyRooms: '즉시 입실 호실',
+  code: '적용 요금제',
+  cutoffHour: '전날 무료 취소 마감 시각',
+  penaltyPct: '첫날 위약금 비율(%)',
+  refundable: '환불 가능',
   metrics: '객실·매출',
   workload: '업무 현황',
   readyNow: '즉시 입실',
@@ -105,7 +114,8 @@ const fieldNames: Record<string, string> = {
   to: '종료',
   averageOccupancy: '평균 점유율',
 }
-function evidence(data: unknown, key = ''): React.ReactNode {
+export function evidence(data: unknown, key = ''): React.ReactNode {
+  if (key === 'readyRooms' && Array.isArray(data)) return data.length ? data.join(', ') + '호' : '없음'
   if (Array.isArray(data))
     return data.length
       ? data.map((v, i) => (
@@ -148,7 +158,7 @@ function InfoList({ items }: { items: string[] }) {
     <p>해당 사항 없음</p>
   )
 }
-const Response = memo(function Response({ value: v }: { value: Answer }) {
+export const Response = memo(function Response({ value: v }: { value: Answer }) {
   const m = v.metadata
   const [source, pick] = useState('')
   const ref = v.sources.find((s) => s.id === source)

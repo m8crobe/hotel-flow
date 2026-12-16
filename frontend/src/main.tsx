@@ -1,3 +1,4 @@
+import { AxPanel } from './ax'
 import { useAi } from './ai'
 import { AiChat, FloatingAi } from './chat'
 import { AiUsage } from './usage'
@@ -30,7 +31,6 @@ import {
   RotateCcw,
   Route,
   SkipForward,
-  Sparkles,
   Sunrise,
   Users,
   X,
@@ -141,7 +141,6 @@ function Sidebar({ active, close, guest }: { active: string; close: () => void; 
                 >
                   <Icon />
                   {title}
-                  {id === 'ax' && <small>예정</small>}
                 </a>
               ))}
           </div>
@@ -472,12 +471,8 @@ function Layout() {
               새로고침
             </button>
           </div>
-          {pages[id] ?? (
-            <section className="empty">
-              <Sparkles />이 메뉴는 Phase 4에서 연결됩니다.
-              <a href="#overview">운영 현황으로 이동</a>
-            </section>
-          )}
+          <AxPanel page={id} ai={ai} />
+          {pages[id]}
         </div>
         {id !== 'chat' && <FloatingAi ai={ai} />}
       </main>

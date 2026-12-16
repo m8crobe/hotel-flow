@@ -102,6 +102,7 @@ export const shift = (day: string, n: number) =>
   new Date(Date.parse(day.slice(0, 10) + 'T00:00Z') + n * 86400000).toISOString().slice(0, 10)
 export const dateText = (s: string) => s.slice(5, 10).replace('-', '.')
 export const time = (s?: string | null) => (s ? dateText(s) + ' ' + s.slice(11, 16) : '—')
+const apiRoot = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '') + '/api/'
 const key = 'sandbox_token'
 export class ApiError extends Error {
   constructor(
@@ -122,7 +123,7 @@ export async function api<T>(
   if (token) headers.set('X-Sandbox-Token', token)
   if (method !== 'GET') headers.set('Idempotency-Key', crypto.randomUUID())
   if (body) headers.set('Content-Type', 'application/json')
-  const res = await fetch('/api/' + path, {
+  const res = await fetch(apiRoot + path, {
     method,
     headers,
     signal: signal ?? AbortSignal.timeout(60000),
@@ -191,7 +192,7 @@ function useStream(token: string, receive: (data: Clock | Trace) => void, expire
       last = ''
     const connect = async () => {
       try {
-        const response = await fetch('/api/sandboxes/current/events/stream', {
+        const response = await fetch(apiRoot + 'sandboxes/current/events/stream', {
           headers: {
             'X-Sandbox-Token': token,
             Accept: 'text/event-stream',
