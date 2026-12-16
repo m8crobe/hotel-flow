@@ -12,9 +12,11 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.security.Principal;
 import java.time.Instant;
 import java.util.*;
@@ -27,7 +29,16 @@ class AiController {
             @Schema(maxLength = 500, example = "현재 호텔의 청소 병목을 알려줘") String question,
             @Schema(description = "무료 경로 데이터 고지를 확인한 경우에만 true") boolean freeNoticeAcknowledged) {}
 
+    record Budget(
+            String period,
+            BigDecimal spentUsd,
+            BigDecimal remainingCreditUsd,
+            BigDecimal thresholdUsd,
+            boolean stopped,
+            boolean currentMonth) {}
+
     record AiStatus(
+            Budget budget,
             Preference preference,
             Set<String> allowedModels,
             ServerMode routingMode,
@@ -41,6 +52,8 @@ class AiController {
             String freeNotice,
             Instant updatedAt) {}
 
+    private final SandboxMapper boxes;
+    private final BigDecimal monthlyCredit;
     private final AiMapper ai;
     private final AiSettings settings;
     private final AiBudgetMapper ledger;
@@ -50,6 +63,8 @@ class AiController {
     private final ObjectMapper json;
 
     AiController(
+            SandboxMapper boxes,
+            @Value("${AI_MONTHLY_CREDIT_USD:10.00}") BigDecimal monthlyCredit,
             AiMapper ai,
             AiSettings settings,
             AiBudgetMapper ledger,
@@ -57,6 +72,8 @@ class AiController {
             AiBudgetGuardService guard,
             AiModelRunner runner,
             ObjectMapper json) {
+        this.boxes = boxes;
+        this.monthlyCredit = monthlyCredit;
         this.ai = ai;
         this.settings = settings;
         this.ledger = ledger;
@@ -111,7 +128,15 @@ class AiController {
                         : (state.spent() + state.reserved()) * 10 >= settings.limit() * 9
                                 ? "NEAR"
                                 : "NORMAL";
+        var spent = AiBudgetGuardService.usd(state.spent());
         return new AiStatus(
+                new Budget(
+                        state.period(),
+                        spent,
+                        monthlyCredit.subtract(spent).max(BigDecimal.ZERO),
+                        AiBudgetGuardService.usd(settings.limit()),
+                        state.stopped(),
+                        state.month().equals(state.period())),
                 p,
                 settings.modelAllowlist().keySet(),
                 settings.routingMode(),
@@ -157,14 +182,21 @@ class AiController {
         }
         if (admission.previous() != null)
             return json.convertValue(admission.previous().response(), AiAnalysisResponse.class);
-        String question = AiSafety.unsafe(q) ? AiSafety.REDACTED : q.strip();
+        var box = found(boxes.get(s));
+        var denial = AiScope.denial(q, box.hotelName());
+        String question =
+                denial == AiScope.INPUT_BLOCKED || AiSafety.unsafe(q)
+                        ? AiSafety.REDACTED
+                        : q.strip();
         var result =
-                runner.run(
-                        new SandboxContext(s),
-                        admission.request(),
-                        preference(s),
-                        question,
-                        body.freeNoticeAcknowledged());
+                denial != null
+                        ? runner.decline(box, admission.request(), preference(s), denial)
+                        : runner.run(
+                                new SandboxContext(s),
+                                admission.request(),
+                                preference(s),
+                                question,
+                                body.freeNoticeAcknowledged());
         if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
             throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
         return result;

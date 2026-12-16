@@ -61,6 +61,27 @@ class AiModelRunner {
         String reason = "MODE";
     }
 
+    AiAnalysisResponse decline(Hotel.Sandbox box, String request, Preference pref, AiScope denial) {
+        long start = System.nanoTime();
+        ai.audit(request, denial.name());
+        guard.fallback(request, denial.name(), 0);
+        return new AiAnalysisResponse(
+                box.hotelName(),
+                denial.answer,
+                "",
+                List.of(),
+                List.of(),
+                List.of(),
+                metadata(
+                        request,
+                        box.virtualNow(),
+                        pref,
+                        FALLBACK,
+                        start,
+                        new Usage(),
+                        denial.name()));
+    }
+
     AiAnalysisResponse run(
             SandboxContext context,
             String request,
@@ -69,49 +90,50 @@ class AiModelRunner {
             boolean notice) {
         long start = System.nanoTime();
         var base = reads.summary(context);
+        question = question.replace(base.hotelName(), "현재 호텔");
         Usage usage = new Usage();
-        if (question.equals(AiSafety.REDACTED)) {
-            usage.reason = "INPUT_BLOCKED";
-            ai.audit(request, usage.reason);
-        } else {
-            for (Route route : routing.candidates(pref.mode())) {
-                String q = route == FREE ? safety.freeIntent(question) : question;
-                if (route == FREE && (!notice || q == null)) {
-                    String why = notice ? "FREE_DATA_DENIED" : "FREE_NOTICE_REQUIRED";
-                    guard.skip(request, route, why);
-                    ai.audit(request, why);
-                    if (usage.calls == 0 && usage.reason.equals("MODE")) usage.reason = why;
-                    continue;
-                }
-                var tools =
-                        new HotelAiReadTools(
-                                context,
-                                reads,
-                                policies,
-                                base,
-                                route == PAID ? safety.reservation(q) : null,
-                                json);
-                var history =
-                        route == PAID ? ai.history(context.id(), 4) : List.<AiMapper.Turn>of();
-                var result = attempt(context, request, pref, usage, route, q, history, tools);
-                if (result != null) {
-                    var metadata = metadata(request, base, pref, route, start, usage, "OK");
-                    return new AiAnalysisResponse(
-                            base.hotelName(),
-                            result.answer(),
-                            result.summary() + " " + summary(base),
-                            result.risks(),
-                            result.recommendations(),
-                            tools.sources().stream()
-                                    .filter(
-                                            e ->
-                                                    e.id().equals("S1")
-                                                            || result.sourceIds().contains(e.id()))
-                                    .toList(),
-                            metadata);
-                }
-                if (usage.reason.startsWith("AI_") || usage.calls >= MAX_TOOLS + 1) break;
+        if (question.contains("방금")
+                && question.contains("예약")
+                && safety.reservation(question) == null) {
+            String latest = ai.latestUserReservation(context.id());
+            if (latest != null) question += " " + latest;
+        }
+        for (Route route : routing.candidates(pref.mode())) {
+            String q = route == FREE ? safety.freeIntent(question) : question;
+            if (route == FREE && (!notice || q == null)) {
+                String why = notice ? "FREE_DATA_DENIED" : "FREE_NOTICE_REQUIRED";
+                guard.skip(request, route, why);
+                ai.audit(request, why);
+                if (usage.calls == 0 && usage.reason.equals("MODE")) usage.reason = why;
+                continue;
             }
+            var tools =
+                    new HotelAiReadTools(
+                            context,
+                            reads,
+                            policies,
+                            base,
+                            route == PAID ? safety.reservation(q) : null,
+                            json);
+            var history = route == PAID ? ai.history(context.id(), 4) : List.<AiMapper.Turn>of();
+            var result = attempt(context, request, pref, usage, route, q, history, tools);
+            if (result != null) {
+                var metadata = metadata(request, base.virtualAt(), pref, route, start, usage, "OK");
+                return new AiAnalysisResponse(
+                        base.hotelName(),
+                        result.answer(),
+                        result.summary() + " " + summary(base),
+                        result.risks(),
+                        result.recommendations(),
+                        tools.sources().stream()
+                                .filter(
+                                        e ->
+                                                e.id().equals("S1")
+                                                        || result.sourceIds().contains(e.id()))
+                                .toList(),
+                        metadata);
+            }
+            if (usage.reason.startsWith("AI_") || usage.calls >= MAX_TOOLS + 1) break;
         }
         guard.fallback(request, usage.reason, elapsed(start));
         var w = base.overview().workload();
@@ -119,27 +141,50 @@ class AiModelRunner {
         if (w.overdue() > 0) risks.add("무단 퇴실 지연으로 다음 입실 준비가 늦어질 수 있습니다.");
         if (w.waiting() > 0) risks.add("청소 대기 객실이 있습니다.");
         if (w.stopped() > 0) risks.add("판매 중지 객실이 있습니다.");
-        String answer =
-                usage.reason.equals("INPUT_BLOCKED")
-                        ? "개인정보 또는 실행 요청은 처리할 수 없습니다."
-                        : "규칙 기반 운영 요약입니다.";
+        List<Source> sources = new ArrayList<>();
+        sources.add(
+                new Source(
+                        "S1",
+                        "getOperationsSummary",
+                        "운영 현황",
+                        base.virtualAt(),
+                        json.valueToTree(base.overview())));
+        String text = "규칙 기반 운영 요약입니다.";
+        String number = safety.reservation(question);
+        if (number != null
+                && (question.contains("추적")
+                        || question.contains("단계")
+                        || question.contains("방금"))) {
+            var trace = reads.trace(context, number);
+            sources.add(
+                    new Source(
+                            "S2",
+                            "getReservationProcessTrace",
+                            number + " 처리 과정",
+                            base.virtualAt(),
+                            json.valueToTree(trace)));
+            text =
+                    trace.isEmpty()
+                            ? "현재 호텔에서 해당 예약을 찾지 못했습니다."
+                            : number + " 예약의 처리 과정을 조회했습니다. 아래 근거에서 단계를 확인하세요.";
+        } else if (needsRates(question)) {
+            text = "정확한 기간별 요금은 고객 체험에서 입실일과 인원을 선택해 확인해 주세요.";
+        }
         return new AiAnalysisResponse(
                 base.hotelName(),
-                answer,
+                text,
                 summary(base),
                 risks,
                 List.of(
                         risks.isEmpty()
                                 ? "운영 현황에서 입퇴실 예정을 확인하세요."
                                 : "배정 캘린더와 청소 대기열에서 다음 입실 준비 시간을 확인하세요."),
-                List.of(
-                        new Source(
-                                "S1",
-                                "getOperationsSummary",
-                                "운영 현황",
-                                base.virtualAt(),
-                                json.valueToTree(base.overview()))),
-                metadata(request, base, pref, FALLBACK, start, usage, usage.reason));
+                sources,
+                metadata(request, base.virtualAt(), pref, FALLBACK, start, usage, usage.reason));
+    }
+
+    private static boolean needsRates(String q) {
+        return q.matches("(?s).*(요금|가격|금액|잔여|수량).*") && !q.contains("정책");
     }
 
     private AiSafety.Interpretation attempt(
@@ -205,6 +250,28 @@ class AiModelRunner {
                 var message = response.getResult().getOutput();
                 if (!message.hasToolCalls()) {
                     answer = safety.validate(message.getText(), tools.sources());
+                    var cited = answer.sourceIds();
+                    if (needsRates(q))
+                        require(
+                                tools.sources().stream()
+                                        .anyMatch(
+                                                source ->
+                                                        cited.contains(source.id())
+                                                                && Set.of(
+                                                                                "getRoomAvailability",
+                                                                                "getTomorrowCapacityCheck")
+                                                                        .contains(source.tool())),
+                                "AI_OUTPUT");
+                    if (safety.reservation(q) != null)
+                        require(
+                                tools.sources().stream()
+                                        .anyMatch(
+                                                source ->
+                                                        cited.contains(source.id())
+                                                                && source.tool()
+                                                                        .equals(
+                                                                                "getReservationProcessTrace")),
+                                "AI_OUTPUT");
                 } else {
                     outcome = "TOOL";
                     require(
@@ -263,7 +330,7 @@ class AiModelRunner {
 
     private Metadata metadata(
             String request,
-            AiReadService.Snapshot base,
+            java.time.LocalDateTime virtualAt,
             Preference pref,
             Route route,
             long start,
@@ -272,7 +339,7 @@ class AiModelRunner {
         var cost = usd(route == PAID ? usage.micros : 0);
         return new Metadata(
                 request,
-                base.virtualAt(),
+                virtualAt,
                 Instant.now(),
                 pref.mode(),
                 route,

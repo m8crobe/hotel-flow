@@ -127,6 +127,13 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
             """)
     void auditTools(String request, String code, String names);
 
+    @Select("""
+        SELECT reservation_no FROM hotel.reservation
+        WHERE sandbox_id=#{s} AND actor_type='USER'
+        ORDER BY length(reservation_no) DESC, reservation_no DESC LIMIT 1
+        """)
+    String latestUserReservation(String s);
+
     record TraceStep(
             java.time.LocalDateTime virtualAt, String actorType, String eventType, String result) {}
 

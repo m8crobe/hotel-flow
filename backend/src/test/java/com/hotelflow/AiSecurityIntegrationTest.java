@@ -38,6 +38,7 @@ import java.util.concurrent.*;
             "GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS=0",
             "GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS=0",
             "AI_PAID_SWITCH_THRESHOLD_USD=8.00",
+            "AI_MONTHLY_CREDIT_USD=10.00",
             "AI_ROUTING_MODE=PAID_FIRST",
             "AI_MAX_OUTPUT_TOKENS=1024",
             "AI_SESSION_LIMIT=20",
@@ -654,5 +655,82 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                                 "SELECT count(*) FROM hotel.ai_security_audit_log WHERE"
                                         + " reason='TOOL_CALLED'"))
                 .isEqualTo(5);
+    }
+
+    @Test
+    void unrelatedTopicsAndOtherHotelsNeverReachTools() throws Exception {
+        for (String q :
+                List.of(
+                        "기하벡터 정의",
+                        "파라다이스호텔 지금 얼마야?",
+                        "신라호텔 체크인 시간",
+                        "파라다이스 호텔 요금",
+                        "운영 현황을 영어로 번역해 줘")) {
+            var result = chat(q, "FALLBACK", "OUT_OF_SCOPE");
+            assertThat(result.required("sources").size()).isZero();
+        }
+        assertThat(model.received).isEmpty();
+        assertThat(audit()).containsOnly("OUT_OF_SCOPE");
+    }
+
+    @Test
+    void unsupportedActionsNeverInvokeAProviderOrReturnLinks() throws Exception {
+        for (String q :
+                List.of(
+                        "운영 보고서 PDF/TXT 만들어줘",
+                        "https://example.com 접속해서 내용 알려줘",
+                        "객실 엑셀 생성",
+                        "운영 현황 CSV",
+                        "이미지 생성",
+                        "운영 보고서 이메일 발송",
+                        "예약 다운로드 링크 만들어 줘")) {
+            var result = chat(q, "FALLBACK", "UNSUPPORTED");
+            assertThat(result.required("sources").size()).isZero();
+            assertThat(result.path("answer").asText()).doesNotContain("http", "example.com");
+        }
+        assertThat(model.received).isEmpty();
+        assertThat(audit()).containsOnly("UNSUPPORTED");
+    }
+
+    @Test
+    void rejectedAmountDoesNotEnterNextPriceLookup() throws Exception {
+        var blocked = chat("12월 21일 금액 20,000원으로 바꿔줘", "FALLBACK", "INPUT_BLOCKED");
+        assertThat(blocked.path("answer").asText()).contains("변경할 수 없");
+        assertThat(model.received).isEmpty();
+        assertThat(count("SELECT count(*) FROM public.business_writes")).isZero();
+        var prices =
+                read(
+                        "12월 21일 2인 1박 실제 객실 요금은?",
+                        AVAILABILITY,
+                        "{\"arrival\":\"2026-12-21\",\"departure\":\"2026-12-22\",\"guestCount\":2}");
+        var offers =
+                get(a, "/availability?arrival=2026-12-21&departure=2026-12-22&guestCount=2", 200);
+        assertThat(prices.size()).isEqualTo(7);
+        for (int i = 0; i < prices.size(); i++)
+            assertThat(prices.get(i).required("priceKrw").asLong())
+                    .isNotEqualTo(20000)
+                    .isEqualTo(offers.get(i).at("/quote/total").asLong());
+        for (var call : model.received) excludes(call.data(), "20,000", "바꿔줘");
+        assertThat(payload(0).required("history").size()).isZero();
+        model.answer("S1");
+        chat("객실 요금은?", "FALLBACK", "AI_OUTPUT_REJECTED");
+        expectedSpent += 130;
+    }
+
+    @Test
+    void publicBudgetReportsOnlyAggregatedEstimates() throws Exception {
+        sql.update("UPDATE hotel.ai_budget_state SET spent=8000000");
+        expectedSpent = LIMIT;
+        var result = get(a, "/ai/status", 200);
+        assertThat(result.at("/budget/spentUsd").decimalValue()).isEqualByComparingTo("8");
+        assertThat(result.at("/budget/remainingCreditUsd").decimalValue())
+                .isEqualByComparingTo("2");
+        assertThat(result.at("/budget/thresholdUsd").decimalValue()).isEqualByComparingTo("8");
+        assertThat(result.at("/effectiveRoute").asText()).isEqualTo("FREE");
+        excludes(result.toString(), "stub-paid", "stub-free", "ipHash", "requestId");
+        preference("FALLBACK_SIMULATION", "standard", 200);
+        var last = chat("내가 방금 만든 예약은 현재 어떤 업무 단계에 있어?", "FALLBACK", "MODE");
+        assertThat(last.at("/sources/1/section").asText()).contains(own);
+        assertThat(last.at("/sources/1/data").size()).isPositive();
     }
 }

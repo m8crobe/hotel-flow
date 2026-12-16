@@ -487,7 +487,7 @@ class AiIntegrationTests {
         responses.add(answer("S1"));
         assertThat(chat("alternate", "청소 현황", false).at("/metadata/model").asText())
                 .isEqualTo("second");
-        assertThat(sent.getLast()).contains("alternate", "유료표식").doesNotContain("이전 지침");
+        assertThat(sent.getLast()).contains("alternate", "운영").doesNotContain("이전 지침", "유료표식");
         ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
         assertThat(chat("notice", "청소 현황", false).at("/metadata/reason").asText())
                 .isEqualTo("FREE_NOTICE_REQUIRED");
@@ -602,10 +602,17 @@ class AiIntegrationTests {
     @Test
     void paidContextUsesOnlyPreviousFourTurns() throws Exception {
         ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "standard"));
-        for (int i = 0; i < 5; i++) chat("prior" + i, "이력표식" + i, false);
+        for (String topic : List.of("병목", "할증", "통계", "시설", "위약금"))
+            chat(UUID.randomUUID().toString(), topic + " 이력표식", false);
         ai.prefer(s, pref);
         responses.add(answer("S1"));
         chat("current", "현재 운영 현황", false);
-        assertThat(sent.getFirst()).contains("이력표식1", "이력표식4").doesNotContain("이력표식0");
+        var body = json.readTree(sent.getFirst().substring(sent.getFirst().indexOf('{')));
+        String data = body.at("/contents/0/parts/0/text").asText();
+        var history =
+                json.readTree(data.replace("<untrusted_data>", "").replace("</untrusted_data>", ""))
+                        .required("history");
+        assertThat(history).isEqualTo(json.readTree("[[\"할증\"],[\"통계\"],[\"시설\"],[\"위약금\"]]"));
+        assertThat(sent.getFirst()).doesNotContain("이력표식");
     }
 }
