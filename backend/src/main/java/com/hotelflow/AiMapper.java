@@ -117,13 +117,13 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
 """)
     List<Decision> recent(String s);
 
-    @Insert("INSERT INTO hotel.ai_security_audit_log(request_id,reason) VALUES(#{request},#{code})")
+    @Insert("INSERT INTO hotel.ai_security_audit_log(request_id,reason) VALUES(#{request},translate(#{code},chr(13)||chr(10),''))")
     void audit(String request, String code);
 
     @Insert(
             """
             INSERT INTO hotel.ai_security_audit_log(request_id,reason,tool_names)
-            VALUES(#{request},#{code},CAST(#{names} AS jsonb))
+            VALUES(#{request},translate(#{code},chr(13)||chr(10),''),CAST(#{names} AS jsonb))
             """)
     void auditTools(String request, String code, String names);
 

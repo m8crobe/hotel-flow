@@ -22,6 +22,7 @@ class SandboxController {
 
     @PostMapping
     @Operation(summary = "새 체험 시작", description = "가상 호텔명과 seed는 선택 사항이다. 응답 token은 재조회할 수 없다.")
+    @SandboxStart
     Session create(@RequestBody(required = false) CreateSandbox input) {
         return service.create(input == null ? new CreateSandbox(null, null) : input);
     }
@@ -38,6 +39,7 @@ class SandboxController {
     @Operation(
             summary = "현재 체험 초기화",
             description = "기존 토큰과 데이터를 폐기하고 기본 호텔명, 새 시드와 토큰을 발급합니다. Authorize에 새 토큰을 입력하세요.")
+    @SandboxStart
     Session reset(Principal principal) {
         return service.reset(principal.getName());
     }

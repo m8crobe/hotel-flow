@@ -67,10 +67,16 @@ WHERE id=#{id} AND state=#{expected}
     @Update(
             """
 UPDATE hotel.ai_budget_state SET
-paid_until=CASE WHEN #{route}='PAID' THEN clock_timestamp()+interval '1 minute' ELSE paid_until END,
-free_until=CASE WHEN #{route}='FREE' THEN clock_timestamp()+interval '1 minute' ELSE free_until END
+paid_until=CASE WHEN #{route}='PAID' AND (#{immediate} OR (#{failed} AND paid_failures>=2))
+                THEN clock_timestamp()+interval '1 minute' ELSE paid_until END,
+free_until=CASE WHEN #{route}='FREE' AND (#{immediate} OR (#{failed} AND free_failures>=2))
+                THEN clock_timestamp()+interval '1 minute' ELSE free_until END,
+paid_failures=CASE WHEN #{route}<>'PAID' THEN paid_failures
+                   WHEN #{failed} AND NOT #{immediate} AND paid_failures<2 THEN paid_failures+1 ELSE 0 END,
+free_failures=CASE WHEN #{route}<>'FREE' THEN free_failures
+                   WHEN #{failed} AND NOT #{immediate} AND free_failures<2 THEN free_failures+1 ELSE 0 END
 """)
-    void cooldown(Route route);
+    void recordOutcome(Route route, boolean failed, boolean immediate);
 
     @Select(
             """

@@ -1,0 +1,45 @@
+server:
+  port: ${PORT:${SERVER_PORT:8090}}
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      internal-proxies: '${TRUSTED_PROXY_REGEX:(?!)}'
+    threads:
+      max: 32
+      min-spare: 2
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+    include-exception: false
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:4}
+      minimum-idle: 1
+      connection-timeout: 5000
+  mvc:
+    log-request-details: false
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+management:
+  endpoints:
+    access:
+      default: none
+    web:
+      exposure:
+        include: health
+      discovery:
+        enabled: false
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+hotel:
+  sandbox:
+    starts-per-minute: ${SANDBOX_STARTS_PER_MINUTE:10}

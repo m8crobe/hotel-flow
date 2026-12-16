@@ -128,6 +128,7 @@ class SimulationController {
 
     @PostMapping("/reset")
     @Operation(summary = "호텔명을 유지하고 새 세션 발급. sameSeed=false이면 새 시드")
+    @SandboxStart
     Session resetSimulation(Principal p, @RequestParam(defaultValue = "true") boolean sameSeed) {
         return sessions.restart(p.getName(), sameSeed);
     }

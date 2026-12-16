@@ -149,7 +149,10 @@ class AiBudgetGuardService {
                         result);
         if (changed == 0) return 0;
         if (known && t.route() == PAID) ledger.settle(t.estimate(), actual, settings.limit());
-        if (!known) ledger.cooldown(t.route());
+        // Settle and count in completion order under the same global row lock.
+        boolean immediate = result.equals("HTTP_429") || result.equals("USAGE_MISSING");
+        boolean failed = !result.equals("OK") && !result.equals("TOOL");
+        ledger.recordOutcome(t.route(), failed, immediate);
         ledger.decision(t.request(), t.route().name(), result);
         return known ? actual : 0;
     }

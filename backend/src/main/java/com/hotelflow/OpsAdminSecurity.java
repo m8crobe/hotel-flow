@@ -28,7 +28,7 @@ class OpsAdminSecurity {
     @Bean
     @Order(1)
     SecurityFilterChain opsChain(HttpSecurity http, AdminAuthenticator auth) throws Exception {
-        return http.securityMatcher("/api/ops-admin/**")
+        return ApiSecurity.headers(http).securityMatcher("/api/ops-admin/**")
                 .sessionManagement(c -> c.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(c -> c.disable())
                 .cors(c -> c.disable())

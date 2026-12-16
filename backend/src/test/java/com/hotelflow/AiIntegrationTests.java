@@ -32,6 +32,8 @@ import java.util.concurrent.*;
 @SpringBootTest(
         properties = {
             "hotel.simulation.auto=false",
+            "FRONTEND_ORIGINS=https://demo.example.com",
+            "hotel.sandbox.starts-per-minute=2",
             "hotel.seed-groups=0",
             "hotel.initial-time=2026-06-18T15:00:00",
             "hotel-flow.ai.model-allowlist.second.paid.model=alternate",
@@ -614,5 +616,45 @@ class AiIntegrationTests {
                         .required("history");
         assertThat(history).isEqualTo(json.readTree("[[\"할증\"],[\"통계\"],[\"시설\"],[\"위약금\"]]"));
         assertThat(sent.getFirst()).doesNotContain("이력표식");
+    }
+
+    @Test
+    void breakerResetsOnSuccessAndOpensOnlyForTheFailingProject() {
+        ledger.recordOutcome(FREE, true, false);
+        ledger.recordOutcome(FREE, true, false);
+        ledger.recordOutcome(FREE, false, false);
+        ledger.recordOutcome(FREE, true, false);
+        ledger.recordOutcome(FREE, true, false);
+        assertThat(ledger.state().freeUntil()).isNull();
+        ledger.recordOutcome(FREE, true, false);
+        var state = ledger.state();
+        assertThat(state.freeUntil()).isBetween(state.now().plusSeconds(58), state.now().plusSeconds(60));
+        assertThat(state.paidUntil()).isNull();
+        ai.audit(null, "LINE\r\nBREAK");
+        assertThat(sql.queryForObject("SELECT reason FROM hotel.ai_security_audit_log ORDER BY seq DESC LIMIT 1", String.class))
+                .isEqualTo("LINEBREAK");
+    }
+
+    @Test
+    void originAllowlistHeadersAndSharedStartLimit() throws Exception {
+        String path = "/api/sandboxes";
+        String origin = "https://demo.example.com";
+        mvc.perform(options(path).header("Origin", origin)
+                        .header("Access-Control-Request-Method", "POST"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", origin))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("X-Frame-Options", "DENY"));
+        mvc.perform(options(path).header("Origin", origin + ".invalid")
+                        .header("Access-Control-Request-Method", "POST"))
+                .andExpect(status().isForbidden());
+        sql.execute("TRUNCATE hotel.sandbox_start_limit");
+        mvc.perform(post(path)).andExpect(status().isOk());
+        mvc.perform(post(path + "/current/reset").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk());
+        mvc.perform(post(path).header("X-Forwarded-For","192.0.2.1")).andExpect(status().isTooManyRequests());
+        sql.update("UPDATE hotel.sandbox_start_limit SET started_at=now()-interval '61 seconds'");
+        mvc.perform(post(path)).andExpect(status().isOk());
+        sql.execute("TRUNCATE hotel.sandbox_start_limit");
     }
 }
