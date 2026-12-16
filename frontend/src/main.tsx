@@ -1,3 +1,6 @@
+import { useAi } from './ai'
+import { AiChat, FloatingAi } from './chat'
+import { AiUsage } from './usage'
 import { Guest } from './guest'
 import { Reservations, Payments, Stats, Events } from './reports'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -50,6 +53,7 @@ import { Overview } from './overview'
 import { Rooms, Calendar, Process } from './operations'
 import '@fontsource-variable/pretendard/dynamic-subset.css'
 import './style.css'
+import './ai.css'
 
 const tabs = [
   ['overview', '운영 현황', LayoutDashboard],
@@ -137,7 +141,7 @@ function Sidebar({ active, close, guest }: { active: string; close: () => void; 
                 >
                   <Icon />
                   {title}
-                  {['chat', 'usage', 'ax'].includes(id) && <small>예정</small>}
+                  {id === 'ax' && <small>예정</small>}
                 </a>
               ))}
           </div>
@@ -324,7 +328,8 @@ function Controls() {
           ) : (
             <>
               <p>
-                현재 호텔명, 예약과 운영 이력이 삭제됩니다. 새 샌드박스로 시작할까요? 되돌릴 수 없습니다.
+                현재 호텔명, 예약, 운영 이력과 AI 대화가 삭제됩니다. 새 샌드박스로 시작할까요? 되돌릴 수
+                없습니다.
               </p>
               <div className="row">
                 <button className="btn" onClick={close}>
@@ -389,7 +394,10 @@ function Layout() {
     window.addEventListener('hashchange', move)
     return () => window.removeEventListener('hashchange', move)
   }, [])
+  const ai = useAi(id)
   const pages: Record<string, ReactNode> = {
+    chat: <AiChat ai={ai} />,
+    usage: <AiUsage ai={ai} />,
     reservations: <Reservations />,
     payments: <Payments />,
     stats: <Stats />,
@@ -455,6 +463,7 @@ function Layout() {
             <button
               onClick={() => {
                 refresh()
+                void ai.reload()
                 tell('최신 데이터를 요청했습니다.')
               }}
               className="btn"
@@ -465,11 +474,12 @@ function Layout() {
           </div>
           {pages[id] ?? (
             <section className="empty">
-              <Sparkles />이 메뉴는 {['chat', 'usage', 'ax'].includes(id) ? 'AI 분석 단계' : 'Step 2-C'}
-              에서 연결됩니다.<a href="#overview">운영 현황으로 이동</a>
+              <Sparkles />이 메뉴는 Phase 4에서 연결됩니다.
+              <a href="#overview">운영 현황으로 이동</a>
             </section>
           )}
         </div>
+        {id !== 'chat' && <FloatingAi ai={ai} />}
       </main>
       {guest && <Guest resume={guest === 'resume'} close={closeGuest} />}
       {help && (

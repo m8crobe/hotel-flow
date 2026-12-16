@@ -1,0 +1,141 @@
+"""Run against a keyless stack. Provider/hostile response fixtures stay in browser memory."""
+import os
+
+from playwright.sync_api import expect, sync_playwright
+
+URL = os.getenv("HOTEL_UI_URL", "http://127.0.0.1:5173")
+
+
+def real_session(p):
+    p.goto(URL + "/#overview")
+    expect(p.locator(".ai-dock")).to_have_count(1)
+    expect(p.locator(".ai-dock .ai-path")).to_have_text("폴백")
+    p.locator(".ai-example").click()
+    examples = p.locator("#ai-examples button")
+    expect(examples).to_have_count(8)
+    examples.first.click()
+    expect(p.locator(".ai-answer")).to_contain_text("규칙 기반")
+    p.locator(".ai-sources button").first.click()
+    expect(p.locator(".ai-evidence")).to_contain_text("getOperationsSummary")
+    p.locator(".ai-detail summary").click()
+    expect(p.locator(".ai-evidence")).not_to_be_visible()
+    p.locator(".ai-detail summary").click()
+    for page in ("rooms", "calendar", "trace", "reservations", "payments", "stats", "events"):
+        p.locator('nav a[href="#'+page+'"]').click()
+        expect(p.locator(".ai-glass")).to_be_visible()
+    p.locator(".ai-tools a").click()
+    expect(p.locator(".ai-dock")).to_have_count(0)
+    expect(p.locator(".ai-full .ai-answer")).to_have_count(1)
+    p.get_by_label("AI 모드").select_option("FALLBACK_SIMULATION")
+    question = p.get_by_label("AI 질문")
+    expect(question).to_be_enabled()
+    question.fill("신라호텔 체크인 시간")
+    question.press("Enter")
+    expect(p.locator(".ai-answer").last).to_contain_text("가상 호텔")
+    p.reload()
+    expect(p.locator(".ai-answer")).to_have_count(2)
+    expect(p.get_by_label("AI 모드")).to_have_value("FALLBACK_SIMULATION")
+    p.locator('nav a[href="#usage"]').click()
+    expect(p.locator(".ai-usage")).to_contain_text("실제 GCP 청구액")
+    expect(p.locator(".ai-table tbody tr").first).to_be_visible()
+    p.locator(".ai-star").click()
+    p.get_by_text("이전 대화 펼치기", exact=True).click()
+    expect(p.locator(".ai-glass .ai-question")).to_have_count(2)
+    p.get_by_label("답변 닫기").click()
+    p.set_viewport_size({"width":390, "height":844})
+    p.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    assert p.locator(".ai-table").bounding_box()["y"] + p.locator(".ai-table").bounding_box()["height"] <= p.locator(".ai-compose").bounding_box()["y"]
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    p.set_viewport_size({"width":1440,"height":900})
+    p.get_by_role("button", name="처음부터 초기화").click()
+    p.get_by_role("button", name="초기화 확인").click()
+    expect(p.locator("h1")).to_have_text("운영 현황")
+    p.locator('nav a[href="#chat"]').click()
+    expect(p.locator(".ai-start")).to_be_visible()
+    expect(p.locator(".ai-answer")).to_have_count(0)
+    p.get_by_label("AI 모드").select_option("FALLBACK_SIMULATION")
+    expect(p.get_by_label("AI 모드")).to_have_value("FALLBACK_SIMULATION")
+    for index in range(8):
+        p.locator(".ai-example").click()
+        p.locator("#ai-examples button").nth(index).click()
+        expect(p.locator(".ai-reply")).to_have_count(index+1)
+        expect(p.locator(".ai-reply").last.locator(".ai-detail")).to_be_visible()
+        expect(p.get_by_label("AI 질문")).to_be_enabled()
+    expect(p.locator(".ai-reply").nth(4).locator(".ai-sources button")).to_have_count(3)
+
+
+def simulated_routes(p):
+    # Real fallback JSON shape with synthetic provider metadata. No provider request is made.
+    p.goto(URL + "/#chat")
+    expect(p.locator(".ai-start")).to_be_visible()
+    token = p.evaluate("localStorage.getItem('sandbox_token')")
+    headers = {"X-Sandbox-Token":token}
+    status = p.request.get(URL+"/api/ai/status",headers=headers).json()
+    response = p.request.post(URL+"/api/ai/chat",headers=headers,data={"question":"운영 현황"}).json()
+    status.update(allowedModels=["standard","other"], effectiveRoute="PAID",restrictions={})
+    turns=[]
+    def handle(route):
+        req=route.request
+        if req.url.endswith("ai-preference"):
+            status["preference"].update(req.post_data_json)
+            status["effectiveRoute"]="FREE" if status["preference"]["mode"]=="FREE_ONLY" else "PAID"
+        if req.url.endswith("/history"):
+            return route.fulfill(json=turns)
+        if req.url.endswith("/chat"):
+            body=req.post_data_json
+            if status["effectiveRoute"]=="FREE":
+                assert body["freeNoticeAcknowledged"]
+            meta=dict(response["metadata"],apiType=status["effectiveRoute"],model=status["preference"]["model"],requestId=str(len(turns)),reason="OK")
+            unsafe='**분석 완료** ![x](https://example.invalid/tracker) <img src="https://example.invalid/raw"> [unsafe](javascript:alert) [data](data:text/plain,test) [ok](https://example.invalid/ok)'
+            answer=dict(response,metadata=meta,answer=unsafe)
+            turns.append(dict(question=body['question'],response=answer))
+            return route.fulfill(json=answer)
+        route.fulfill(json=status)
+    leaks=[]
+    p.on("request",lambda r: leaks.append(True) if "example.invalid" in r.url else None)
+    p.route("**/api/ai/**",handle)
+    p.route("**/api/sandboxes/current/ai-preference",handle)
+    p.reload()
+    p.get_by_label("AI 모델").select_option("other")
+    expect(p.get_by_label("AI 모델")).to_have_value("other")
+    p.locator(".ai-start button").first.click()
+    answer=p.locator(".ai-answer").first
+    expect(answer.locator("strong")).to_have_text("분석 완료")
+    expect(answer.locator("img")).to_have_count(0)
+    expect(answer.locator("a")).to_have_count(1)
+    expect(answer.locator("a")).to_have_attribute("rel","noopener noreferrer")
+    expect(answer.locator("a")).to_have_attribute("href","https://example.invalid/ok")
+    p.get_by_label("AI 모드").select_option("FREE_ONLY")
+    expect(p.locator(".ai-full>.ai-disclosure")).to_contain_text("현재 무료 API 모드")
+    p.locator('nav a[href="#rooms"]').click()
+    expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text("실제 개인정보나 기밀")
+    p.get_by_label("AI 질문").fill("청소 현황")
+    expect(p.get_by_label("질문 보내기")).to_be_disabled()
+    p.locator(".ai-dock .ai-disclosure input").check()
+    p.get_by_label("질문 보내기").click()
+    expect(p.locator(".ai-glass .ai-by")).to_contain_text("무료 API")
+    p.locator(".ai-tools a").click()
+    expect(p.locator(".ai-answer")).to_have_count(2)
+    status.update(budgetStatus="BLOCKED",restrictions={"PAID":"BUDGET_LOCK"})
+    p.reload()
+    expect(p.locator('option[value="AUTO_PAID_FIRST"]')).to_be_disabled()
+    expect(p.locator(".ai-path")).to_contain_text("유료 예산 잠금")
+    assert not leaks
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        page=browser.new_page(viewport={"width":1440,"height":900})
+        errors=[]
+        page.on("pageerror",lambda _:errors.append(True))
+        page.set_default_timeout(12000)
+        real_session(page)
+        page.close()
+        mock_page=browser.new_page(viewport={"width":1440,"height":900})
+        mock_page.on("pageerror",lambda _:errors.append(True))
+        mock_page.set_default_timeout(12000)
+        simulated_routes(mock_page)
+        assert not errors
+        print("Shared chat, reset, budget, consent, safe Markdown and mobile layout OK")
+        browser.close()
