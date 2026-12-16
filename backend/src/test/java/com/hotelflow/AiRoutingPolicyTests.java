@@ -61,4 +61,11 @@ class AiRoutingPolicyTests {
         assertThat(settings.price("standard", PAID).reserve(1, 1)).isEqualTo(4);
         assertThat(settings.limit()).isEqualTo(8000000);
     }
+
+    @Test
+    void displayNamesInServerConfigResolveToCanonicalModelIds() {
+        assertThat(new AiSettings.Model("Gemini 3.5 Flash-Lite", "0", "0").model())
+                .isEqualTo("gemini-3.5-flash-lite");
+        assertThat(new AiSettings.Model("test-model", "0", "0").model()).isEqualTo("test-model");
+    }
 }

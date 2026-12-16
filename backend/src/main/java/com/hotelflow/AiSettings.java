@@ -30,7 +30,13 @@ record AiSettings(
 
     record Models(Model paid, Model free) {}
 
-    record Model(String model, String inputUsdPerMillionTokens, String outputUsdPerMillionTokens) {}
+    record Model(String model, String inputUsdPerMillionTokens, String outputUsdPerMillionTokens) {
+        // Normalize a display name from server configuration, never a user-supplied alias.
+        Model {
+            if (model != null && model.matches("(?i)gemini [0-9]+(?:\\.[0-9]+)? [a-z][a-z0-9-]*"))
+                model = model.toLowerCase(java.util.Locale.ROOT).replace(' ', '-');
+        }
+    }
 
     record Price(String model, BigDecimal input, BigDecimal output) {
         // A USD price per million tokens is numerically the micro-USD rate per token.
