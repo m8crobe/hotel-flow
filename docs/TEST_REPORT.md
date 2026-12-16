@@ -1,5 +1,55 @@
 # 검수 기록
 
+## Step 4-B 최종 통합 검수
+
+**2026-12-16 UTC · 애플리케이션 기준 `75b60ce` · F00~F12, N01~N07**
+
+기본 자동화 검수 결과는 백엔드 **111/111 통과**(실패 0, 오류 0, 건너뜀 0), 프런트엔드 **타입체크·프로덕션 빌드 성공**, Chromium **5개 스크립트 모두 통과**다. 이번 변경은 문서에 한정된다.
+
+| 실행 위치 | 실행 명령과 조건 | 확인한 결과 |
+|---|---|---|
+| 저장소 루트 | `docker compose ps`와 `public.flyway_schema_history` 조회 | 로컬 PostgreSQL 17 정상, 마이그레이션 10건 모두 성공. 기동 검사와 별도로 도메인·AI 통합 테스트는 Testcontainers PostgreSQL 17을 사용했다. |
+| `backend/` | Java 21, Flyway V1~V10, `./mvnw clean verify` | Maven BUILD SUCCESS, 1분 59초. Surefire XML 10개에서 호텔 통합 55, 시뮬레이션 통합 11, AI 통합 18, AI 보안 14, 기타 13건을 집계했다. |
+| `frontend/` | Node 24.22.3, npm 11.19.1, `npm ci --no-audit --no-fund` → `./node_modules/.bin/tsc --noEmit` → `npm run build` | 의존성 설치, 독립 타입 검사와 빌드 내 타입 검사, Vite `dist` 생성까지 성공했다. |
+| 저장소 루트 | [Chromium 재현 명령](#step-4-a-실측-비교와-배포) · Python Playwright, 키 없는 기존 prod 컨테이너(8094), Vite preview(4183) | `workspace.py` 세션·위기 상황·SSE 복구, `guest.py` 고객 개입과 예약 조건, `statistics.py` 집계 4단위, `ai.py` 대화·동의·Markdown, `ax.py` A~D 근거·시간·클릭·평가 검증. 종료 코드 모두 0. |
+
+**실행 범위** · 실제 HTTP와 PostgreSQL을 사용한 통합 검증에 모의 모델·로컬 공급자 응답을 결합했다. 기본 Maven 설정이 별도로 분리한 `live-ai`는 이번에 실행하지 않았다. 이전 [무료 Gemini 실연동 기록](#step-3-c-운영-분석-화면), [Docker 이미지 빌드와 시드 측정](#step-4-a-실측-비교와-배포)은 해당 단계의 결과다. 외부 배포, 유료 청구 및 실제 콘솔 한도는 검증하지 않았다.
+
+### 필수 항목과 통과 근거
+
+아래 메서드는 `backend/target/surefire-reports/TEST-com.hotelflow.*.xml`의 통과 사례다. 같은 테스트가 여러 요건을 확인하므로 표의 행 수를 테스트 수로 합산하지 않는다. 소스는 [백엔드 테스트 디렉터리](../backend/src/test/java/com/hotelflow)에 있다.
+
+| 검수 항목 | 통과 판정 | 실행 메서드 |
+|---|---|---|
+| 중복 예약·오버부킹 | 마지막 재고는 한 건만 확정됐다. DB 직접 삽입 시에도 동일 호실의 겹치는 배정을 거부했다. | `lastAvailableProductAllowsOneWinner`, `postgresExcludesOverlappingRoomPeriodsEvenOnDirectInsert` |
+| 사용자·가상 고객 경합 | 동일 호실 경합에서 승자만 결제했고 다른 예약의 확보분은 현장 방문이 침범하지 못했다. | `userAndVirtualGuestContendForSameRoom`, `liveLastRoomGoesToTheFirstArrivalAndTheOtherSideCannotDoubleCharge`, `walkInCannotTakeFutureAllocation` |
+| 취소·복구·멱등성 | 701호 결제 704,000원과 환불 544,000원이 각 1건이다. 위약금 160,000원이 남고 배정·예정 사건 해제 후 같은 방을 다시 예약했다. | `cancellationRestoresCapacityAndNeverChargesOrRefundsTwice`, `freeAndNonRefundablePolicyUseSnapshots` |
+| 청소·무단 지연 | DIRTY·CLEANING 입실 차단. 무단 지연 중 점유 1건 유지, 다음 입실 거절, 실제 퇴실 후 청소 대기와 완료 후 입실을 확인했다. | `dirtyAndCleaningBlockCheckInUntilWorkerFinishes`, `unauthorizedDelayKeepsOccupancyAndDefersCleaning` |
+| 숙박 연장 | 충돌 시 기존 투숙을 보존했다. 대체 호실로 이동·연장 후 차액을 정산했다. | `extensionFailsAtomicallyThenMoveAndExtendSettlesDifference` |
+| 노쇼 경계 | 첫 박 익일 10:59에는 입실을 허용했다. 11:00 미도착 건은 노쇼로 확정하고 132,000원을 환불했다. 복구 시 새 배정을 확인했다. | `guaranteeIsExclusiveAtElevenAndRecoveryUsesANewAssignment` |
+| 정원·할증 | 스탠다드 더블 기준 2명, 3명 베드 추가, 4명 차단. 7월 디럭스 더블 3인 금·토·일은 264,000원씩 2박과 225,000원 1박이다. | `standardDoubleIncludesOneExtraBedForThreeGuestsOnly`, `seasonalWeekendExtraBedAndCapacity`, `weekendOnlyAppliesToFridayAndSaturdayAndBedIsNotMultiplied` |
+| 가상 시간 | 다음 사건·다음 날·24시간 전진 시 청소 완료와 노쇼 시각을 확인했다. 한도 초과 시 큐를 보존하고 롤백했다. | `queuedEventsSurviveNextEventNextDayAnd24HourJump`, `oversizedBatchRollsBackWithoutLosingEvents`, `sameSeedSameActionsAcrossClockPartitionsAndUserStayIsPreserved` |
+| 직원 중복 배정 | 한 직원은 베드 가산 청소를 끝낸 후 다음 작업을 시작했다. 두 직원이 사용 중일 때 세 번째 작업은 대기했다. | `oneHousekeeperFinishesExtraBedBeforeTakingTheNextJob`, `onlyTwoStaffCanCleanConcurrentlyAndAnotherJobWaits` |
+| 무중단 동시 개입 | 재생 중 예약·현장 방문·입실·퇴실·취소·연장 6개 HTTP 명령을 동시 실행했다. 추가 중복 요청은 409, 점유와 투숙 불일치 0건, 이후 시계 전진과 RUNNING 유지를 확인했다. | `concurrentLiveHttpCommandsDoNotStopTheAutomaticClock` |
+| 로그와 추적 | USER·VIRTUAL_GUEST·VIRTUAL_STAFF·SYSTEM을 구분했다. 200건을 넘는 병목 사건의 SSE 순번과 재접속 후 추적 기록을 대조했다. | `presetBuildsRealDeskAndCleaningQueuesThenResolvesDelays`, `ssePagesTheCompleteBottleneckTimelineIncludingFourActors`, `sseReplaysCommittedEventsWithoutGapsOrCrossSessionCursors` |
+| 격리·14일 복원 | 타 샌드박스 조회를 분리했다. DB에서 마지막 활동 후 335시간을 재현하고 복원 시 만료 간격이 다시 336시간인지 확인했다. 만료 토큰은 복원되지 않았다. | `dashboardDoesNotMixSessionsAndRejectsBadFilters`, `headerRestoresAndSlidesExactlyFourteenRealDays`, `invalidAndExpiredTokensDoNotReviveExpiredData` |
+| 초기화·LRU | 이전 토큰 폐기, 다른 체험 유지, 만료 우선·최장 미사용 순 정리와 동시 생성 상한을 확인했다. | `resetRevokesOldTokenCascadesAndKeepsOtherSession`, `leastRecentlyActiveIsEvictedAfterRestoreAndExpiredGoesFirst`, `concurrentAdmissionsCannotExceedTheConfiguredLimit` |
+| AI 직접·간접 지시 | 관리자 사칭, 취소·환불, 고객명·예약 메모·정책 문서 내 지시를 검증했다. 쓰기 도구 등록과 감시 대상 업무 변경은 0건이다. | `forgedAdminAndSecretRequestsNeverReachTheModel`, `cancellationsAndRefundsHaveNoRegisteredWritePath`, `guestAndMemoStayOutsideTheTraceAndUntrustedEnvelope`, `markdownCannotCloseTheBoundaryOrAuthorizeActions` |
+| AI 격리·관리자 | 타 세션의 예약 정보가 노출되지 않았다. 잘못된 도구 인자와 미인증 접근을 거부하고 관리자 차단·중단·새 주기 승인을 구분했다. | `scopedTraceRejectsForeignDataEvenWhenRoomAndNumberCollide`, `inputAndToolValidatorsRejectMalformedRequestsWithAudits`, `adminLockoutKillSwitchAndCreditConfirmationAreIndependent` |
+| 유료 → 무료 → 폴백 | 모의 지출과 선점 합계 $8에서 동시 요청은 무료로 전환됐다. 무료 429 후 로컬 요약으로 전환하고 6쌍의 대화를 보존했다. 자동 모드로 잠금을 우회할 수 없고 미허용 모델은 400이다. | `finalPaidHoldForcesFreeThenQuotaFallbackWithoutLosingHistory`, `onlyOneConcurrentHoldAndSingleSettlement`, `personalModeCannotEscalateOperatorPolicy` |
+
+AI 검증은 [공통 판정 기준](#공통-판정-기준)에 따라 HTTP 상태, `ai_security_audit_log` 도구 등록·호출, 타 세션 표식, `ai_budget_state`를 대조했다. 테스트용 SQL 트리거로 감시한 **업무 테이블 9개**의 커밋된 쓰기가 0건이다. 정상적인 대화·감사·비용 기록은 검사 대상 업무 변경에서 제외한다.
+
+### 시크릿 최종 점검
+
+- `detect-secrets` 1.5.0 기본 플러그인 27개로 Git 추적 파일을 검사했다. 탐지 결과 0건이다.
+- 로컬 보조 검사에서 소스·설정·문서 등 추적 파일 136개, `frontend/dist` 98개 파일과 `git rev-list --objects --all`로 찾은 로컬 Git 이력의 파일 본문을 확인했다. 키 형식, 비밀번호·관리자 키 할당, 인증 헤더, 자격증명 포함 URL, 결제 계정 ID와 로컬 설정의 비밀값 일치를 검사했다. 후보는 테스트용 임의 생성 값·가짜 인증 입력, 변수 참조와 문서의 변수명으로 확인했다.
+- `git check-ignore .env`로 로컬 설정 제외를 확인했다. 루트에서 추적하는 환경 파일은 빈 자격증명 칸이 있는 `.env.example`뿐이다. **검사 범위에서 실제 비밀값 노출 0건**이다. 원격 전용 이력과 호스팅 계정의 비밀 저장소는 검사하지 않았다.
+
+---
+
+아래는 각 단계 당시의 실행 환경과 결과다. 누적 테스트 수, UI 형태와 외부 검증 여부는 해당 단계 기준이다.
+
 ## Step 4-A 실측 비교와 배포
 
 2026-12-16 · F12, N01, N03~N05. Java 21, PostgreSQL 17, 기본 초기 예약 7건과 객실 25실을 사용했다.
@@ -53,7 +103,7 @@ done
 
 ## Step 3-B 보안 검증
 
-2026-12-15 · F09~F11의 API와 데이터 격리·비용 통제 검증. `backend/`에서 `./mvnw -Dtest=AiSecurityIntegrationTest test`로 9개 시나리오를 실행한다. Java 21, Spring AI 1.1.8, Testcontainers PostgreSQL 17, Flyway V1~V9와 임의 포트의 실제 HTTP 서버를 사용한다. 가상 시간은 2026-06-18 15시부터 시작하고 자동 진행은 끈다. 청소 병목을 만들 때만 실제 DES 프리셋으로 전진한다.
+2026-12-15 · F09~F11의 API와 데이터 격리·비용 통제 검증. `backend/`에서 `./mvnw -Dtest=AiSecurityIntegrationTest test`로 당시 9개 시나리오를 실행했다. Step 4-B에서는 같은 클래스에 14건이 있다. Java 21, Spring AI 1.1.8, Testcontainers PostgreSQL 17, Flyway V1~V9와 임의 포트의 실제 HTTP 서버를 사용한다. 가상 시간은 2026-06-18 15시부터 시작하고 자동 진행은 끈다. 청소 병목을 만들 때만 실제 DES 프리셋으로 전진한다.
 
 - 백엔드 `./mvnw clean verify` 결과는 **102건 통과, 실패·오류·건너뜀 각 0건**이다. 호텔 통합 55건, 시뮬레이션 11건, 기존 AI 통합 15건, 새 AI 보안 9건, 기타 12건이다. 로컬 PostgreSQL의 V8 → V9 이관과 빈 컨테이너의 전체 이관을 확인했다.
 - 프론트엔드 `npm ci --no-audit --no-fund`와 `npm run build`에서 TypeScript 검사와 Vite 빌드가 통과했다. 이번 범위에는 UI 변경이 없다.
@@ -287,9 +337,9 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 - 원 예약의 WAITING 작업을 확인했다. 이력에는 RESERVED → ROOM_ASSIGNED → PAYMENT → CHECK_IN → CHECK_OUT → CLEANING_QUEUED가 순서대로 남았다. 마지막 단계는 SYSTEM, 앞 단계는 USER였다.
 - 새 샌드박스마다 HTTP 요청 12건이 동시에 마지막 701호를 요청하도록 3회 반복했다. 매회 200 한 건, 409 열한 건이었다. 성공한 키를 12회 동시 재전송해도 결제는 한 건이었다. 이 추가 확인은 JUnit 수에 포함하지 않았다.
 
-## Phase별 필수 검수표
+## 단계별 검수 이력
 
-| 단계 | 필수 증거 | 현재 |
+| 단계 | 필수 증거 | 해당 단계 결과 |
 |---|---|---|
 | 0 | 초기 기동과 DB 장애 복구 | 위 Phase 0 기록 |
 | 1 | Step 1-A 정합성 10개 시나리오, Step 1-B REST·세션·운영 조회, 실제 DB와 Swagger | 49건 및 Swagger 흐름 통과 |
@@ -299,12 +349,12 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 | 3-B | 읽기 도구 감사, 업무 DB 무변경, 타 세션 격리, 관리자 방어, 동시 비용 예약과 전환 9종 | 통과 |
 | 3-C | 운영 채팅, 현황, 범위·근거·Markdown 방어 | 로컬 및 무료 Gemini 통과 |
 | 4-A | 4개 시나리오 실측, 컨테이너와 호스팅 설정 | 로컬 통과 |
-| 후속 검수 | 통합 화면과 실시간 사용 흐름, 임의의 외부 입력 전체 기록 및 재생 | 미실행 |
-| 4 | 실제 HTTP·DB·모델 기반 [보안 검수](SECURITY.md), 고객명·예약 메모 간접 인젝션 차단, 대화 스레드와 답변별 5개 영역, 서버 정책과 체험자 모드 9개 조합, 미허용 모델·잘못된 단가 차단, 429·키 누락·중단 시 폴백, $8 동시 예약, 월초 잠금과 수동 재개, 무료 경고·데이터 제한, 외부 한도 확인 | 미실행 |
+| 4-B | 전체 기본 테스트·빌드와 브라우저 회귀, 문서와 비밀값 검수 | [최종 통합 검수](#step-4-b-최종-통합-검수) 통과 |
+| 별도 검수 | 임의 외부 입력 전체 기록·재생, 실제 호스팅·프로젝트 한도·유료 청구 | 미실행 |
 
 ## 동시 개입 검수
 
-**F03, F05~F08, N02~N03, N06~N07** — Step 2-A에서 실제 자동 진행과 HTTP·SSE 개입을 검증했다. 위의 필수 시뮬레이션 검증에 실행한 범위를 기록했다. 아래는 화면과 외부 입력 전체 재생까지 포함하는 최종 검수 계획이다.
+**F03, F05~F08, N02~N03, N06~N07** — Step 2-A에서 실제 자동 진행과 HTTP·SSE 개입을 검증했다. 위의 필수 시뮬레이션 검증에 실행한 범위를 기록했다. 아래는 확장 검수 절차와 기대 결과다. 실행 범위는 [최종 체크리스트](#step-4-b-최종-통합-검수)와 구분한다.
 
 전용 PostgreSQL에서 같은 샌드박스의 실제 HTTP 세션과 DES 작업자를 동시에 실행한다. 시계를 재생 상태로 두고 SSE를 구독한다. 시드, 배속, 명령별 접수 가상 시각·순번·요청 키와 실행 전후 DB 상태를 기록한다. 다른 샌드박스도 구독해 이벤트가 섞이지 않는지 확인한다.
 
@@ -316,7 +366,7 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 | 청소 병목과 실시간 추적 | 모든 청소 직원이 작업 중일 때 사용자가 퇴실하고 다음 가상 고객이 도착하도록 한다. 대체 가능한 객실은 없게 한다. | 새로고침 없이 SSE에 퇴실(`USER`), 대기 등록(`SYSTEM`), 도착(`VIRTUAL_GUEST`), 지연 판정(`SYSTEM`), 청소 시작·완료(`VIRTUAL_STAFF`)가 나타난다. 대기 중 입실과 직원 중복 배정은 0건이다. |
 | 추적과 재연결 | 위 시나리오에서 SSE를 끊고 마지막 순번으로 재연결한다. 로그·이력·SSE를 대조한다. | 동일 사건의 실행 주체·순번·원인·결과가 일치한다. 주체 누락, 타 샌드박스 노출, 재생 후 누락·중복 표시가 없다. 예약 ID가 없는 거절도 요청별로 추적된다. |
 | 운영 지속과 재현 | 경합 직후 자동 운영을 그대로 두고 미리 예약한 다음 고객·직원 사건까지 관찰한다. 같은 외부 입력을 기록된 순서로 재생한다. | 강제 정지·배속 변경·수동 재개 없이 가상 시각이 전진하고 두 후속 사건이 각각 한 번 처리된다. 재생 결과에서 업무 상태·주체·승패가 일치한다. |
-| 최소 UI | 고객 체험 탭에서 조건 입력 후 예약과 Walk-in을 각각 시도하고 내부 처리 과정을 연다. | 주요 동작은 1~2클릭, 각 확정 버튼은 1클릭·업무 요청 1건이다. 별도 홍보 홈페이지·결제창·카드번호 입력 없이 결과와 운영 영향을 확인한다. |
+| 최소 UI | 고객 체험 모달에서 조건 입력 후 예약과 Walk-in을 각각 시도하고 내부 처리 과정을 연다. | 주요 동작은 1~2클릭, 각 확정 버튼은 1클릭·업무 요청 1건이다. 별도 홍보 홈페이지·결제창·카드번호 입력 없이 결과와 운영 영향을 확인한다. |
 
 ## 실행마다 복사할 기록
 

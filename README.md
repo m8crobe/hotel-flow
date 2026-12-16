@@ -45,7 +45,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V10를 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
+2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V10을 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
 
 ```bash
 cd backend
