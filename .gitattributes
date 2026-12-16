@@ -1,2 +1,4 @@
 backend/mvnw text eol=lf
 backend/mvnw.cmd text eol=crlf
+deploy/*.sh text eol=lf
+deploy/*.sql text eol=lf

@@ -23,3 +23,10 @@ frontend/dist/
 .vscode/
 *.iml
 .DS_Store
+
+# Database migration archives and deployment records
+*.dump
+*.dump.sha256
+*.pgpass
+backups/
+deploy/record.local.md

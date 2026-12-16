@@ -1,0 +1,23 @@
+{$SITE_ADDRESS} {
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+	}
+
+	@private path /api/ops-admin /api/ops-admin/* /actuator/* /swagger-ui/* /v3/api-docs*
+	handle @private {
+		respond 404
+	}
+	handle /api/* {
+		reverse_proxy api:8090 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Port {http.request.port}
+			flush_interval -1
+		}
+	}
+	handle {
+		root * /srv
+		file_server
+	}
+}

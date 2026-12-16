@@ -1,0 +1,79 @@
+name: hotelflow
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hotel_flow
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Run ./init.sh first}
+      HOTEL_OWNER_PASSWORD: ${HOTEL_OWNER_PASSWORD:?Missing owner password}
+      HOTEL_APP_PASSWORD: ${HOTEL_APP_PASSWORD:?Missing application password}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=$$HOTEL_APP_PASSWORD psql -h 127.0.0.1 -U hotel_app -d hotel_flow -c 'SELECT 1' >/dev/null"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      data: {}
+      edge:
+        ipv4_address: ${EDGE_PREFIX:-172.30.67}.3
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: hotel_app
+      POSTGRES_PASSWORD: ${HOTEL_APP_PASSWORD}
+      SPRING_FLYWAY_USER: hotel_owner
+      SPRING_FLYWAY_PASSWORD: ${HOTEL_OWNER_PASSWORD}
+      TRUSTED_PROXY_REGEX: '\Q${EDGE_PREFIX:-172.30.67}.2\E'
+      SERVER_TOMCAT_REMOTEIP_PORTHEADER: X-Forwarded-Port
+      AI_PAID_SWITCH_THRESHOLD_USD: "0"
+      GEMINI_FREE_API_KEY: ${HF_FREE_API_KEY:-}
+      GEMINI_FREE_MODEL: ${HF_FREE_MODEL:-}
+      GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS: ${HF_FREE_INPUT_USD_PER_MILLION_TOKENS:-}
+      GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS: ${HF_FREE_OUTPUT_USD_PER_MILLION_TOKENS:-}
+    mem_limit: 512m
+    stop_grace_period: 45s
+
+  web:
+    build: ../frontend
+    restart: unless-stopped
+    depends_on: [api]
+    networks:
+      edge:
+        ipv4_address: ${EDGE_PREFIX:-172.30.67}.2
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Missing site address}
+      NO_PROXY: api,localhost,127.0.0.1
+      no_proxy: api,localhost,127.0.0.1
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${HTTP_PORT:-8088}:80"
+      - "${BIND_IP:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", "http://api:8090/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 25
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_PREFIX:-172.30.67}.0/24
+  data:
+    internal: true
+volumes:
+  db:
+  certificates:
