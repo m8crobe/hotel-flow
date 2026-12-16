@@ -369,6 +369,13 @@ AND guest_name LIKE ? AND special_request LIKE ?
                                 "{\"arrival\":\"2026-06-18\",\"departure\":\"2026-07-20\",\"guestCount\":2}"),
                         Map.entry(POLICY, "{\"query\":\"UNION SELECT\",\"version\":1,\"k\":1}"),
                         Map.entry(POLICY, "{\"query\":\"취소' OR '1'='1\",\"version\":1,\"k\":1}"))) {
+            // Finish exercising the remaining inputs after the production breaker opens.
+            if (expectedSpent == 3 * 130) {
+                var state = ledger.state();
+                assertThat(state.paidUntil()).isAfter(state.now());
+                assertThat(state.freeUntil()).isNull();
+                sql.update("UPDATE hotel.ai_budget_state SET paid_until=now()-interval '1 second'");
+            }
             model.tool(invalidTool.getKey(), invalidTool.getValue());
             var result = chat("운영 현황", "FALLBACK", "AI_TOOL_REJECTED");
             toolAudit(result, "TOOL_ARGUMENT_REJECTED", invalidTool.getKey());

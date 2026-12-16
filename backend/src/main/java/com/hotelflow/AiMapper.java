@@ -48,7 +48,7 @@ interface AiMapper {
 
     @Select(
             "SELECT count(*) AS total,count(*) FILTER(WHERE ip_hash=#{ip}) AS by_ip FROM"
-                + " hotel.ai_request WHERE created_at>="
+                    + " hotel.ai_request WHERE created_at>="
                     + TODAY)
     Counts requests(String ip);
 
@@ -117,7 +117,9 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
 """)
     List<Decision> recent(String s);
 
-    @Insert("INSERT INTO hotel.ai_security_audit_log(request_id,reason) VALUES(#{request},translate(#{code},chr(13)||chr(10),''))")
+    @Insert(
+            "INSERT INTO hotel.ai_security_audit_log(request_id,reason)"
+                + " VALUES(#{request},translate(#{code},chr(13)||chr(10),''))")
     void audit(String request, String code);
 
     @Insert(
@@ -127,12 +129,53 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
             """)
     void auditTools(String request, String code, String names);
 
-    @Select("""
-        SELECT reservation_no FROM hotel.reservation
-        WHERE sandbox_id=#{s} AND actor_type='USER'
-        ORDER BY length(reservation_no) DESC, reservation_no DESC LIMIT 1
-        """)
+    @Select(
+            """
+            SELECT reservation_no FROM hotel.reservation
+            WHERE sandbox_id=#{s} AND actor_type='USER'
+            ORDER BY length(reservation_no) DESC, reservation_no DESC LIMIT 1
+            """)
     String latestUserReservation(String s);
+
+    record Preparation(int room, String cause, java.time.LocalDateTime expectedEnd) {}
+
+    @Select(
+            """
+SELECT r.room_no,
+  CASE WHEN stay.overdue THEN '무단 퇴실 지연으로 청소 시작 불가'
+       WHEN stay.room_no IS NOT NULL THEN '이전 투숙객 점유 중'
+       WHEN task.status='WAITING' THEN '청소 대기 중'
+       WHEN task.status='IN_PROGRESS' THEN '청소 완료 예정 시각 초과'
+       ELSE '청소 미완료' END AS cause, task.expected_end
+FROM hotel.reservation r
+JOIN hotel.room_runtime_state st USING(sandbox_id,room_no)
+LEFT JOIN hotel.cleaning_task task ON task.sandbox_id=r.sandbox_id
+  AND task.room_no=r.room_no AND task.status<>'DONE'
+LEFT JOIN hotel.reservation stay ON stay.sandbox_id=r.sandbox_id
+  AND stay.room_no=r.room_no AND stay.status='CHECKED_IN'
+WHERE r.sandbox_id=#{s} AND r.arrival_date=#{day} AND r.status='CONFIRMED'
+  AND (stay.overdue OR (stay.room_no IS NOT NULL AND
+         greatest(#{now},stay.due_at)+stay.cleaning_minutes*interval '1 minute'>#{deadline})
+    OR (st.cleaning_status<>'CLEAN' AND (task.task_id IS NULL OR task.expected_end>#{deadline}
+      OR (task.status='WAITING' AND #{now}+task.minutes*interval '1 minute'>#{deadline}))))
+ORDER BY r.room_no
+""")
+    List<Preparation> preparation(
+            String s,
+            java.time.LocalDate day,
+            java.time.LocalDateTime now,
+            java.time.LocalDateTime deadline);
+
+    @Select(
+            """
+            SELECT stay.room_no,stay.due_at,stay.ready_delayed,min(future.arrival_date)
+            FROM hotel.reservation stay
+            LEFT JOIN hotel.reservation future ON future.sandbox_id=stay.sandbox_id
+              AND future.room_no=stay.room_no AND future.status='CONFIRMED'
+            WHERE stay.sandbox_id=#{s} AND stay.status='CHECKED_IN' AND stay.overdue
+            GROUP BY stay.room_no,stay.due_at,stay.ready_delayed ORDER BY stay.room_no
+            """)
+    List<AiReadService.Overdue> overdue(String s);
 
     record TraceStep(
             java.time.LocalDateTime virtualAt, String actorType, String eventType, String result) {}
@@ -140,7 +183,7 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
     @Select(
             """
             SELECT virtual_at,actor_type,event_type,result FROM hotel.ai_trace
-            WHERE sandbox_id=#{s} AND reservation_no=#{no} ORDER BY seq LIMIT 20
+            WHERE sandbox_id=#{s} AND reservation_no=#{no} ORDER BY seq
             """)
     List<TraceStep> trace(String s, String no);
 }

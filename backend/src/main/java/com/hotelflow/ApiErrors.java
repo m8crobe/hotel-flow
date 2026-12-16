@@ -29,6 +29,7 @@ class ApiErrors {
                     case "AI_MODEL_DENIED" -> "허용된 모델 별칭을 선택해 주세요.";
                     case "SANDBOX_RATE_LIMIT" -> "체험 생성·초기화 한도에 도달했습니다. 1분 후 다시 시도해 주세요.";
                     case "AI_RATE_LIMIT" -> "세션 또는 일일 AI 이용 한도에 도달했습니다.";
+                    case "AX_CHANGED" -> "호텔 상태가 달라졌습니다. 비교 기준을 다시 설정해 주세요.";
                     case "AI_PENDING" -> "처리 중인 요청입니다. 잠시 후 이력을 확인해 주세요.";
                     case "AI_CREDIT_CONFIRM" -> "현재 UTC 월과 크레딧 지급 및 비용 대조 확인이 필요합니다.";
                     case "AI_PERIOD_LOCK" -> "이미 열린 주기이거나 처리 중인 비용 예약이 있습니다.";

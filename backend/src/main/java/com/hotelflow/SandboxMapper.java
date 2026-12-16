@@ -30,6 +30,9 @@ interface SandboxMapper {
             """)
     void staff(String s, int count);
 
+    @Select("SELECT next_event FROM hotel.sandbox WHERE sandbox_id=#{s}")
+    long eventRevision(String s);
+
     @Update("UPDATE hotel.sandbox SET tick_at=clock_timestamp() WHERE sandbox_id=#{s}")
     void anchor(String s);
 

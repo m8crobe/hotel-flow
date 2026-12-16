@@ -62,7 +62,8 @@ class AiReadService {
             long readyNow,
             long secured,
             long stopped,
-            long priceKrw) {}
+            long priceKrw,
+            List<Integer> readyRooms) {}
 
     List<Capacity> capacity(
             SandboxContext context, LocalDate arrival, LocalDate departure, int guestCount) {
@@ -86,18 +87,17 @@ class AiReadService {
                                         o.readyNow(),
                                         o.secured(),
                                         o.stopped(),
-                                        o.quote().total()))
+                                        o.quote().total(),
+                                        arrival.equals(box.virtualNow().toLocalDate())
+                                                ? pricing.readyRooms(box, departure, o)
+                                                : List.of()))
                 .toList();
     }
 
-    record Overdue(int room, LocalDateTime dueAt, boolean readyDelayed) {}
+    record Overdue(int room, LocalDateTime dueAt, boolean readyDelayed, LocalDate nextArrival) {}
 
     List<Overdue> overdue(SandboxContext context) {
-        return dashboard
-                .stays(context.id(), null, null, Dashboard.View.OVERDUE, null, 20, 0)
-                .stream()
-                .map(r -> new Overdue(r.roomNo(), r.dueAt(), r.readyDelayed()))
-                .toList();
+        return ai.overdue(context.id());
     }
 
     record Cleaning(
@@ -105,11 +105,14 @@ class AiReadService {
             long inProgress,
             double averageWaitMinutes,
             long availableStaff,
-            long delayedRooms) {}
+            long delayedRooms,
+            List<AiMapper.Preparation> preparation) {}
 
     Cleaning cleaning(SandboxContext context) {
         String s = context.id();
-        var w = dashboard.workload(s, found(boxes.get(s)).virtualNow().toLocalDate());
+        var now = found(boxes.get(s)).virtualNow();
+        var day = now.toLocalDate();
+        var w = dashboard.workload(s, day);
         long available =
                 dashboard.staff(s).stream()
                         .filter(a -> a.role().equals("HOUSEKEEPING") && a.status().equals("IDLE"))
@@ -121,7 +124,12 @@ class AiReadService {
                         .distinct()
                         .count();
         return new Cleaning(
-                w.waiting(), w.inProgress(), w.averageCleaningWaitMinutes(), available, risks);
+                w.waiting(),
+                w.inProgress(),
+                w.averageCleaningWaitMinutes(),
+                available,
+                risks,
+                ai.preparation(s, day, now, day.atTime(15, 0)));
     }
 
     record Period(
@@ -150,6 +158,10 @@ class AiReadService {
                 cancelled,
                 days.stream().mapToDouble(Dashboard.PeriodStats::occupancyRate).average().orElse(0),
                 reservations == 0 ? 0 : (double) cancelled / reservations);
+    }
+
+    Hotel.Policy policy(SandboxContext context, String no) {
+        return found(bookings.get(context.id(), no)).policy();
     }
 
     List<AiMapper.TraceStep> trace(SandboxContext context, String no) {

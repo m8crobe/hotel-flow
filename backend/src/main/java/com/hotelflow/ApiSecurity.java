@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -19,13 +20,12 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.web.cors.CorsConfiguration;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @SecurityScheme(
@@ -45,10 +45,16 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
                                     + " 2026-06-18 15:00입니다."))
 class ApiSecurity {
     static HttpSecurity headers(HttpSecurity http) throws Exception {
-        return http.headers(h -> h.contentTypeOptions(c -> {})
-                .frameOptions(frame -> frame.deny())
-                .contentSecurityPolicy(c -> c.policyDirectives(
-                        "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")));
+        return http.headers(
+                h ->
+                        h.contentTypeOptions(c -> {})
+                                .frameOptions(frame -> frame.deny())
+                                .contentSecurityPolicy(
+                                        c ->
+                                                c.policyDirectives(
+                                                        "default-src 'self'; img-src 'self' data:;"
+                                                            + " object-src 'none'; frame-ancestors"
+                                                            + " 'none'; base-uri 'self'")));
     }
 
     private UrlBasedCorsConfigurationSource cors(List<String> origins) {
@@ -56,13 +62,17 @@ class ApiSecurity {
         for (String origin : origins) {
             if (origin.isBlank()) continue;
             var uri = java.net.URI.create(origin);
-            if (uri.getHost() == null || !origin.equals("https://" + uri.getRawAuthority())
-                    || uri.getUserInfo() != null || origin.contains("*") || origin.contains(","))
+            if (uri.getHost() == null
+                    || !origin.equals("https://" + uri.getRawAuthority())
+                    || uri.getUserInfo() != null
+                    || origin.contains("*")
+                    || origin.contains(","))
                 throw new IllegalArgumentException("CORS requires exact HTTPS origins");
             policy.addAllowedOrigin(origin);
         }
         policy.setAllowedMethods(List.of("GET", "POST", "PATCH"));
-        policy.setAllowedHeaders(List.of("Content-Type", "X-Sandbox-Token", "Idempotency-Key", "Last-Event-ID"));
+        policy.setAllowedHeaders(
+                List.of("Content-Type", "X-Sandbox-Token", "Idempotency-Key", "Last-Event-ID"));
         policy.setMaxAge(600L);
         var source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", policy);
@@ -70,11 +80,15 @@ class ApiSecurity {
     }
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, SandboxService sessions, ObjectMapper json,
+    SecurityFilterChain security(
+            HttpSecurity http,
+            SandboxService sessions,
+            ObjectMapper json,
             @Value("${FRONTEND_ORIGINS:}") List<String> origins)
             throws Exception {
         // Support old Bearer clients, but never fall back when an explicit token is invalid.
-        return headers(http).cors(c -> c.configurationSource(cors(origins)))
+        return headers(http)
+                .cors(c -> c.configurationSource(cors(origins)))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
                 .addFilterBefore(

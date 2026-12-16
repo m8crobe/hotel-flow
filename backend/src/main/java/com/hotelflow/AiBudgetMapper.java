@@ -98,7 +98,7 @@ SELECT route,reason,created_at FROM hotel.ai_switch_history WHERE request_id IS 
 
     @Update(
             "UPDATE hotel.ai_budget_state SET period=#{period},"
-                + " spent=0,reserved=0,paid_locked=false")
+                    + " spent=0,reserved=0,paid_locked=false")
     void newPeriod(String period);
 
     @Update(

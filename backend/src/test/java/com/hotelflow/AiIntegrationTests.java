@@ -628,10 +628,15 @@ class AiIntegrationTests {
         assertThat(ledger.state().freeUntil()).isNull();
         ledger.recordOutcome(FREE, true, false);
         var state = ledger.state();
-        assertThat(state.freeUntil()).isBetween(state.now().plusSeconds(58), state.now().plusSeconds(60));
+        assertThat(state.freeUntil())
+                .isBetween(state.now().plusSeconds(58), state.now().plusSeconds(60));
         assertThat(state.paidUntil()).isNull();
         ai.audit(null, "LINE\r\nBREAK");
-        assertThat(sql.queryForObject("SELECT reason FROM hotel.ai_security_audit_log ORDER BY seq DESC LIMIT 1", String.class))
+        assertThat(
+                        sql.queryForObject(
+                                "SELECT reason FROM hotel.ai_security_audit_log ORDER BY seq DESC"
+                                    + " LIMIT 1",
+                                String.class))
                 .isEqualTo("LINEBREAK");
     }
 
@@ -639,22 +644,83 @@ class AiIntegrationTests {
     void originAllowlistHeadersAndSharedStartLimit() throws Exception {
         String path = "/api/sandboxes";
         String origin = "https://demo.example.com";
-        mvc.perform(options(path).header("Origin", origin)
-                        .header("Access-Control-Request-Method", "POST"))
+        mvc.perform(
+                        options(path)
+                                .header("Origin", origin)
+                                .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", origin))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("X-Frame-Options", "DENY"));
-        mvc.perform(options(path).header("Origin", origin + ".invalid")
-                        .header("Access-Control-Request-Method", "POST"))
+        mvc.perform(
+                        options(path)
+                                .header("Origin", origin + ".invalid")
+                                .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden());
         sql.execute("TRUNCATE hotel.sandbox_start_limit");
         mvc.perform(post(path)).andExpect(status().isOk());
         mvc.perform(post(path + "/current/reset").header("X-Sandbox-Token", session.token()))
                 .andExpect(status().isOk());
-        mvc.perform(post(path).header("X-Forwarded-For","192.0.2.1")).andExpect(status().isTooManyRequests());
+        mvc.perform(post(path).header("X-Forwarded-For", "192.0.2.1"))
+                .andExpect(status().isTooManyRequests());
         sql.update("UPDATE hotel.sandbox_start_limit SET started_at=now()-interval '61 seconds'");
         mvc.perform(post(path)).andExpect(status().isOk());
         sql.execute("TRUNCATE hotel.sandbox_start_limit");
+    }
+
+    @Test
+    void frozenComparisonUsesServerEvidenceAndRefusesChangedStateBeforeBilling() throws Exception {
+        var token = session.token();
+        String path = "/api/operations/comparison?scenario=C";
+        mvc.perform(get(path).header("X-Sandbox-Token", token)).andExpect(status().isConflict());
+        mvc.perform(
+                        post("/api/simulation/pause")
+                                .header("Idempotency-Key", "freeze")
+                                .header("X-Sandbox-Token", token))
+                .andExpect(status().isOk());
+        var frame =
+                json.readTree(
+                        mvc.perform(get(path).header("X-Sandbox-Token", token))
+                                .andExpect(status().isOk())
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsByteArray());
+        assertThat(frame.required("seed").asText()).isEqualTo("12");
+        var input =
+                json.writeValueAsString(
+                        Map.of(
+                                "comparison",
+                                        Map.of(
+                                                "scenario",
+                                                "C",
+                                                "version",
+                                                frame.required("version")),
+                                "question", frame.required("question")));
+        responses.add(answer("S2"));
+        var answer =
+                json.readTree(
+                        mvc.perform(
+                                        post("/api/ai/chat")
+                                                .header("X-Sandbox-Token", token)
+                                                .contentType("application/json")
+                                                .content(input))
+                                .andExpect(status().isOk())
+                                .andReturn()
+                                .getResponse()
+                                .getContentAsByteArray());
+        assertThat(answer.required("sources")).isEqualTo(frame.required("sources"));
+        assertThat(answer.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        assertThat(answer.at("/metadata/inputTokens").asInt()).isEqualTo(100);
+        assertThat(ledger.state().spent()).isEqualTo(130);
+        sessions.rename(s, new Hotel.Rename("새 이름"));
+        mvc.perform(
+                        post("/api/ai/chat")
+                                .header("X-Sandbox-Token", token)
+                                .contentType("application/json")
+                                .content(input))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("AX_CHANGED"));
+        assertThat(sent).hasSize(1);
+        assertThat(ledger.state().spent()).isEqualTo(130);
     }
 }

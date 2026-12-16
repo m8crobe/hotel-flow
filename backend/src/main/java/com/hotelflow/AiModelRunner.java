@@ -87,9 +87,14 @@ class AiModelRunner {
             String request,
             Preference pref,
             String question,
-            boolean notice) {
+            boolean notice,
+            AxComparison.Frame frame) {
         long start = System.nanoTime();
-        var base = reads.summary(context);
+        var base = frame == null ? reads.summary(context) : frame.base();
+        if (frame != null) {
+            var names = frame.sources().stream().map(Source::tool).distinct().toList();
+            ai.auditTools(request, "LOCAL_READ", json.valueToTree(names).toString());
+        }
         question = question.replace(base.hotelName(), "현재 호텔");
         Usage usage = new Usage();
         if (question.contains("방금")
@@ -108,15 +113,21 @@ class AiModelRunner {
                 continue;
             }
             var tools =
-                    new HotelAiReadTools(
-                            context,
-                            reads,
-                            policies,
-                            base,
-                            route == PAID ? safety.reservation(q) : null,
-                            json);
-            var history = route == PAID ? ai.history(context.id(), 4) : List.<AiMapper.Turn>of();
-            var result = attempt(context, request, pref, usage, route, q, history, tools);
+                    frame != null
+                            ? frame.tools()
+                            : new HotelAiReadTools(
+                                    context,
+                                    reads,
+                                    policies,
+                                    base,
+                                    route == PAID ? safety.reservation(q) : null,
+                                    json);
+            var history =
+                    frame == null && route == PAID
+                            ? ai.history(context.id(), 4)
+                            : List.<AiMapper.Turn>of();
+            var result =
+                    attempt(context, request, pref, usage, route, q, history, tools, frame != null);
             if (result != null) {
                 var metadata = metadata(request, base.virtualAt(), pref, route, start, usage, "OK");
                 return new AiAnalysisResponse(
@@ -128,7 +139,8 @@ class AiModelRunner {
                         tools.sources().stream()
                                 .filter(
                                         e ->
-                                                e.id().equals("S1")
+                                                frame != null
+                                                        || e.id().equals("S1")
                                                         || result.sourceIds().contains(e.id()))
                                 .toList(),
                         metadata);
@@ -143,11 +155,16 @@ class AiModelRunner {
         if (w.stopped() > 0) risks.add("판매 중지 객실이 있습니다.");
         String traceNo =
                 question.matches("(?s).*(추적|단계|방금|처리 과정).*") ? safety.reservation(question) : null;
-        var local = new HotelAiReadTools(context, reads, policies, base, traceNo, json);
-        local.localEvidence(question, needsRates(question));
+        var local =
+                frame != null
+                        ? frame.tools()
+                        : new HotelAiReadTools(context, reads, policies, base, traceNo, json);
+        if (frame == null) local.localEvidence(question, needsRates(question));
         var sources = local.sources();
         String text = "규칙 기반 운영 요약입니다.";
-        if (sources.size() > 1) {
+        if (frame != null) {
+            text = frame.localSummary();
+        } else if (sources.size() > 1) {
             var names = sources.stream().skip(1).map(Source::tool).toList();
             ai.auditTools(request, "LOCAL_READ", json.valueToTree(names).toString());
             var extra = sources.get(1);
@@ -190,8 +207,9 @@ class AiModelRunner {
             Route route,
             String q,
             List<AiMapper.Turn> history,
-            HotelAiReadTools tools) {
-        var callbacks = tools.callbacks();
+            HotelAiReadTools tools,
+            boolean frozen) {
+        var callbacks = frozen ? List.<ToolCallback>of() : tools.callbacks();
         while (usage.calls < MAX_TOOLS + 1) {
             var available = usage.tools == MAX_TOOLS ? List.<ToolCallback>of() : callbacks;
             String data = safety.data(q, history, tools.sources());

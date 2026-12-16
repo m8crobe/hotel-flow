@@ -135,7 +135,7 @@ final class HotelAiReadTools {
                 rows);
     }
 
-    @Tool(description = "현재 무단 퇴실 지연 객실과 예정 시각, 최대 20건")
+    @Tool(description = "현재 무단 퇴실 지연 객실과 예정 시각, 다음 입실일")
     public String getOverdueCheckouts() {
         return add("getOverdueCheckouts", "무단 지연", reads.overdue(context));
     }
@@ -171,6 +171,11 @@ final class HotelAiReadTools {
         for (var m : matches) add("searchHotelPolicies", m.section() + " " + m.title(), m.text());
         if (matches.isEmpty()) return add("searchHotelPolicies", "일치하는 정책 없음", matches);
         return json.valueToTree(matches).toString();
+    }
+
+    void addPolicy(String no) {
+        require(no.equals(allowedReservation), "AI_TOOL_DENIED");
+        add("getReservationProcessTrace", "예약 당시 취소 조건", reads.policy(context, no));
     }
 
     private static final Pattern ARRIVAL =

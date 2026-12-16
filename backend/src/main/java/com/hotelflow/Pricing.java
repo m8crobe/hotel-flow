@@ -89,6 +89,16 @@ class Pricing {
                 r.guestCount());
     }
 
+    List<Integer> readyRooms(Sandbox box, LocalDate departure, Offer offer) {
+        var end = departure.atTime(11, 0).plusMinutes(offer.quote().cleaningMinutes());
+        return inventory
+                .rooms(box.sandboxId(), offer.product().code(), box.virtualNow(), end, "")
+                .stream()
+                .filter(room -> room.ready() && !room.reserved())
+                .map(Room::roomNo)
+                .toList();
+    }
+
     List<Offer> search(Sandbox box, LocalDate from, LocalDate to, int guests) {
         return search(box.sandboxId(), box.virtualNow(), from, to, guests);
     }
@@ -106,9 +116,8 @@ class Pricing {
             LocalDateTime end = to.atTime(11, 0).plusMinutes(q.cleaningMinutes());
             List<Room> rooms = inventory.rooms(s, p.code(), start, end, "");
             long ready =
-                    inventory.rooms(s, p.code(), now, end, "").stream()
-                            .filter(r -> r.ready() && !r.reserved())
-                            .count();
+                    (start.equals(now) ? rooms : inventory.rooms(s, p.code(), now, end, ""))
+                            .stream().filter(r -> r.ready() && !r.reserved()).count();
             offers.add(
                     new Offer(
                             p,

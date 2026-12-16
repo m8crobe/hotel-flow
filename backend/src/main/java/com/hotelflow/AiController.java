@@ -27,7 +27,8 @@ import java.util.*;
 class AiController {
     record Question(
             @Schema(maxLength = 500, example = "현재 호텔의 청소 병목을 알려줘") String question,
-            @Schema(description = "무료 경로 데이터 고지를 확인한 경우에만 true") boolean freeNoticeAcknowledged) {}
+            @Schema(description = "무료 경로 데이터 고지를 확인한 경우에만 true") boolean freeNoticeAcknowledged,
+            AxComparison.Selection comparison) {}
 
     record Budget(
             String period,
@@ -52,6 +53,7 @@ class AiController {
             String freeNotice,
             Instant updatedAt) {}
 
+    private final AxComparison comparison;
     private final SandboxMapper boxes;
     private final BigDecimal monthlyCredit;
     private final AiMapper ai;
@@ -63,6 +65,7 @@ class AiController {
     private final ObjectMapper json;
 
     AiController(
+            AxComparison comparison,
             SandboxMapper boxes,
             @Value("${AI_MONTHLY_CREDIT_USD:10.00}") BigDecimal monthlyCredit,
             AiMapper ai,
@@ -72,6 +75,7 @@ class AiController {
             AiBudgetGuardService guard,
             AiModelRunner runner,
             ObjectMapper json) {
+        this.comparison = comparison;
         this.boxes = boxes;
         this.monthlyCredit = monthlyCredit;
         this.ai = ai;
@@ -167,7 +171,20 @@ class AiController {
             throw new Problem(400, "AI_QUESTION_LENGTH");
         }
         require(key == null || key.matches("[A-Za-z0-9._-]{1,100}"), "INVALID_IDEMPOTENCY_KEY");
-        String fingerprint = History.hash(body.freeNoticeAcknowledged() + "|" + q);
+        var selection = body.comparison();
+        AxComparison.Frame frame = null;
+        if (selection != null) {
+            frame = comparison.capture(user, selection.scenario(), selection.reservationNo());
+            check(
+                    frame.version().equals(selection.version()) && frame.question().equals(q),
+                    "AX_CHANGED");
+        }
+        String fingerprint =
+                History.hash(
+                        body.freeNoticeAcknowledged()
+                                + "|"
+                                + q
+                                + (frame == null ? "" : "|" + frame.version()));
         AiBudgetGuardService.Admission admission;
         try {
             admission =
@@ -196,7 +213,8 @@ class AiController {
                                 admission.request(),
                                 preference(s),
                                 question,
-                                body.freeNoticeAcknowledged());
+                                body.freeNoticeAcknowledged(),
+                                frame);
         if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
             throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
         return result;
