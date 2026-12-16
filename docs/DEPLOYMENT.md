@@ -36,16 +36,40 @@
 
 키와 모델 코드, 경로별 입력·출력 단가가 모두 유효해야 해당 외부 경로가 활성화된다. 빈 값이면 규칙 기반 요약을 사용할 수 있다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
 
-## 0원 목표 배포안 (미배포)
+## Step 4-A 무료 배포 구성
 
-SSE 경로는 프록시 버퍼링을 끄고 10초 하트비트가 통과하도록 타임아웃을 설정한다. 앱의 IP 한도는 연결 상대 주소 기준이다. 역방향 프록시 뒤에서는 사용자들이 같은 주소로 보일 수 있으므로 배포 전에 신뢰할 프록시와 전달 헤더 처리를 검증한다. 연결 상한은 서버 프로세스별로 적용된다. [실시간 구독 설정](SIMULATION.md#sse-구독과-복구)을 참고한다.
+무료 티어 구성은 Render 웹 서비스, Neon PostgreSQL, Cloudflare Pages 조합을 기준으로 한다. 호스팅 가입과 공개 배포는 별도다. 공개하기 전에 각 계정의 무료 한도, 수면 정책, 전송량과 자동 과금 조건을 확인한다. 저장소의 `render.yaml`은 무료 인스턴스, 수동 배포, 유료 AI 한도 0 USD를 지정한다. Gemini 키를 비워 두면 운영 요약은 규칙 기반으로 실행된다.
 
-후보 조합은 Cloudflare Pages 정적 프런트, Render 무료 웹 서비스의 Java 21 백엔드, Neon 무료 PostgreSQL이다. 월 사용량·지역·슬립·콜드 스타트·빌드 시간·동시 연결·SSE 허용 시간과 카드 요구 조건을 배포 당일 재확인한다. 무료 한도를 넘길 수 있으면 자동 과금 없이 중지하는 구성을 선택한다.
+### 백엔드
 
-1. 전용 DB와 역할을 만들고 TLS 인증서 검증을 켠다. `btree_gist` 지원, 연결 풀 상한과 Flyway DDL 권한을 확인한다. 배포 전 백업하고 별도 마이그레이션 실행 후 애플리케이션은 최소 권한으로 연결한다.
-2. Java 21 빌드 환경에서 폐기 가능한 검증 DB로 `./mvnw clean verify` 후 실행 JAR를 배포한다. 플랫폼 지정 포트를 SERVER_PORT에 연결하고 헬스 경로를 `/api/health`로 설정한다. 사용자 트래픽 전 200 UP을 확인한다.
-3. Node 24에서 `npm ci && npm run build` 후 `frontend/dist`를 게시한다. 토큰은 `X-Sandbox-Token` 헤더로 보낸다. 기존 Bearer 인증은 호환용이다. 배포 전 Swagger UI와 명세의 공개 범위를 제한한다. 개발용 Vite 프록시는 번들에 포함되지 않는다. 동일 출처의 `/api/*`를 백엔드에 전달하는 HTTPS 프록시를 별도로 구성하고 쿠키·CSRF·SSE 스트리밍·버퍼링 해제를 검증한다. 관리자 경로는 공개 프록시에서 제외한다.
-4. 무료 인스턴스가 잠들면 가상 시계도 멈춘다. 재시작 시 만료 정리와 SSE 재접속을 시험한다. 외부 AI는 기본적으로 끈다. 과금 없는 시연에는 규칙 요약 또는 조건을 확인한 무료 전용 후보만 사용한다. 롤백은 직전 호환 JAR·정적 번들을 사용하고 스키마는 새 마이그레이션으로 교정한다.
+1. PostgreSQL에서 `btree_gist`와 Flyway V1~V10 실행 권한을 확인한다. 배포 DB에 TLS 호스트 검증이 적용된 JDBC URL을 사용한다. 기존 데이터가 있으면 마이그레이션 전에 백업한다.
+2. Render Blueprint로 루트의 `render.yaml`을 읽는다. `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`에 관리형 DB 값을 주입한다. 계정 분리 시 Flyway 전용 접속 정보는 `SPRING_FLYWAY_URL`, `SPRING_FLYWAY_USER`, `SPRING_FLYWAY_PASSWORD`로 설정한다.
+3. `FRONTEND_ORIGINS`에 실제 프런트 HTTPS 출처를 쉼표로 구분해 지정한다. 경로·마지막 슬래시·와일드카드를 제외한다. 예시는 `https://hotel.example.org`다. 생략 시 같은 출처로 제공한다. 관리자 API는 브라우저 교차 출처 허용 대상에서 제외한다.
+4. 로컬 이미지 검증은 저장소 루트에서 다음 명령으로 한다. `/secure/hotel.env`는 저장소 밖에 두고 위 DB 환경변수와 도메인을 넣는다. Docker 컨테이너에서 DB에 도달할 수 있어야 한다.
+
+```sh
+docker build -t hotel-flow:4a backend
+docker run --rm --memory=512m --env-file /secure/hotel.env -p 127.0.0.1:8090:8090 hotel-flow:4a
+```
+
+Maven 3.9.11과 JDK 21로 패키징하고 JRE 21 이미지에 JAR만 복사한다. BuildKit 환경에서 사설 프록시가 필요할 때는 `maven_settings`, `truststore` 빌드 시크릿과 프록시 DNS를 설정한다. 컨테이너는 UID 10001, prod, Serial GC, 최대 힙 75%로 실행된다. 포트 우선순위는 `PORT`, `SERVER_PORT`, 8090이다. 512MB에서 HikariCP 최소 유휴 1개·최대 4개(`DB_POOL_SIZE`), 요청 스레드 최대 32개다. 초기 예약은 `HOTEL_SEED_GROUPS=1`로 7건이다.
+
+### 프런트엔드
+
+`VITE_API_BASE_URL`은 빌드 시점의 공개 API 출처다. 예를 들어 `https://hotel-api.example.org`로 설정하면 일반 요청과 SSE 모두 그 출처의 `/api/`를 사용한다. 값을 생략하면 같은 출처에서 `/api/`를 프록시한다. 설정을 바꿀 때는 다시 빌드한다. 프런트 번들에는 서버 비밀값을 넣지 않는다.
+
+| 호스트 | 빌드와 게시 설정 |
+|---|---|
+| Cloudflare Pages | 루트 `frontend`, Node 22.12 이상, `npm ci && npm run build`, 게시 `dist`. `public/_headers`를 복사한다. |
+| Vercel | 루트 `frontend`, Vite, 설치 `npm ci`, 빌드 `npm run build`, 출력 `dist`. `vercel.json`을 적용한다. |
+| AWS Amplify Hosting | 저장소 루트의 `amplify.yml`과 `customHttp.yml`로 빌드와 보안 헤더를 지정한다. 출력은 `frontend/dist`다. |
+
+### 공개 전 점검
+
+- prod에서 `GET /actuator/health`의 200과 UP을 확인한다. 서비스 DB 스키마 확인은 `/api/health`를 사용한다. Swagger와 Actuator 상세 응답을 닫는다. CSP에서 이미지 출처는 self와 data로 한정하고, 프런트의 연결 출처는 빌드 시 지정한 API만 추가한다.
+- Tomcat native 전달 헤더 처리는 기본적으로 어떤 프록시도 신뢰하지 않는다. 프록시가 외부에서 들어온 전달 헤더를 덮어쓰는지 확인한 뒤 `TRUSTED_PROXY_REGEX`에 직접 연결하는 프록시 IP만 일치하는 정규식을 설정한다. 예시는 `^10[.]0[.]0[.]7$`이다. 미설정 시 프록시 뒤 사용자는 같은 IP 한도를 공유한다.
+- 샌드박스 생성과 두 초기화 경로는 IP 해시별 첫 요청부터 1분간 합산 10회(`SANDBOX_STARTS_PER_MINUTE`, 개발 60회)다. 초과 시 429와 Retry-After를 보낸다. 14일 비활성 만료와 최대 100개 LRU는 별도로 적용한다.
+- SSE는 프로세스당 100개, IP당 4개다. `X-Accel-Buffering: no` 응답과 10초 하트비트를 확인하고 중계 서버의 버퍼링을 끈다. 무료 인스턴스 재기동 후 시계·토큰 복원과 재구독을 확인한다.
 
 ## 유료 경로를 열기 전
 

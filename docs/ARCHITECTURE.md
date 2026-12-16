@@ -174,3 +174,11 @@ erDiagram
 - `occupied`와 `occupancyRate`는 일평균 점유 객실 수와 일평균 점유율이다. `payments`는 결제 및 추가 결제 합계, `refunds`는 환불 합계, `revenue`는 두 값의 차다. `reservations`에 현장 방문도 포함한다. `cancellationRate`는 기간 전체의 `cancelled / reservations`이며 분모가 0이면 0이다. 두 비율은 0~1로 전송한다. `noShows`는 해당 기간에 성공한 NO_SHOW 확정 사건 수다. AI 통계는 기존 31일 조회 제한을 유지한다.
 
 업무 상태를 바꾸는 예약·입퇴실·시설·시계 명령에는 `Idempotency-Key`가 필요하다. 점유율은 점유 객실 수 / 전체 물리 객실 수, 취소율은 CANCELLED 건수 / 전체 예약 건수다. 분모가 0이면 0이다. 세션을 교체하는 초기화에는 요청 키를 요구하지 않는다. AI와 관리자 API는 [AI 설계](AI_DESIGN.md)를 따른다.
+
+## Step 4-A 비교 조건과 재현성
+
+`GET /api/operations/comparison?scenario=A`는 현재 샌드박스가 PAUSED일 때만 읽는다. A~D 중 D는 `reservationNo`가 필요하다. 서버는 REPEATABLE READ에서 시드, 가상 시각, 운영 근거, 고정 질문과 버전을 만든다. 시드는 JavaScript 정밀도 손실을 피하기 위해 문자열로 보낸다. 버전에는 샌드박스와 사건 순번도 포함한다.
+
+`POST /api/ai/chat`의 선택 필드 `comparison`에 scenario, version과 D의 reservationNo를 보낸다. 서버가 같은 자료를 다시 구성해 버전과 질문을 확인한다. 불일치 시 비용 예약 전에 409 AX_CHANGED로 거절한다. 비교 질의에서는 이미 조회한 근거만 전달하고 후속 콜백과 이전 대화를 제외한다. 일반 채팅은 기존의 도구 선택 경로를 사용한다. 무료 경로는 예약번호 질의를 외부에 전송하지 않는다.
+
+수동 측정은 자료 준비 직후부터 완료 버튼까지 브라우저의 단조 시계로 잰다. 계측 제어 버튼을 제외한 클릭과 최상위 메뉴 해시 변경을 따로 집계한다. AI 시간은 질의 POST 직전부터 응답 해석 후까지이며 서버 처리 시간과 구분한다. 두 측정값은 시나리오와 예약번호별로 현재 워크스페이스 메모리에 남는다.
