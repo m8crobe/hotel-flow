@@ -59,7 +59,6 @@ import java.util.concurrent.*;
             "AI_ROUTING_MODE=PAID_FIRST",
             "AI_MAX_OUTPUT_TOKENS=1024",
             "AI_KRW_PER_USD=1500",
-            "AI_SESSION_LIMIT=20",
             "AI_IP_DAILY_LIMIT=100",
             "AI_DAILY_LIMIT=1000"
         })
@@ -755,7 +754,12 @@ class AiIntegrationTests {
                                         json.writeValueAsString(
                                                 Map.of("question", "가".repeat(501)))))
                 .andExpect(status().isBadRequest());
-        for (int i = 1; i < 20; i++) guard.admit(s, "ip", "key" + i, "fingerprint");
+        for (int i = 1; i < 99; i++) guard.admit(s, "ip", "key" + i, "fingerprint");
+        chat("hundredth", "안녕하세요", false);
+        mvc.perform(get("/api/ai/status").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sessionRequests").value(100))
+                .andExpect(jsonPath("$.sessionLimit").value(100));
         mvc.perform(
                         post("/api/ai/chat")
                                 .header("X-Sandbox-Token", session.token())

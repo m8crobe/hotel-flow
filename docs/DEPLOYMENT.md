@@ -34,7 +34,7 @@ EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이�
 | AI_PAID_SWITCH_THRESHOLD_USD | 8.00 | 서버 전체 전환 기준. 값이 유효하지 않으면 유료 차단 |
 | AI_MONTHLY_CREDIT_USD | 10.00 | 현황 화면에서 잔여액을 추정할 때 사용하는 월 크레딧 가정값. 실제 지급액을 확인해 조정한다. 유료 전환 한도는 별도다 |
 | AI_KRW_PER_USD | 1500 | 원화 표시용 추정 환율, 실시간 환율이 아님 |
-| AI_SESSION_LIMIT | 20 | 샌드박스별 질문 상한 |
+| AI_SESSION_LIMIT | 100 | 샌드박스별 질문 상한 |
 | AI_IP_DAILY_LIMIT, AI_DAILY_LIMIT | 100, 1000 | UTC 일별 IP·전체 상한. 질문과 외부 호출 수에 각각 적용 |
 | AI_MAX_OUTPUT_TOKENS | 1024 | 회차당 최대 출력, 1~8192 |
 | OPS_ADMIN_KEY | 비어 있음 | 서버 전용 고강도 비밀. 미설정 시 관리자 접근 차단 |
