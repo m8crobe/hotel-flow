@@ -174,7 +174,8 @@ class AiModelRunner {
                                 ? "현재 호텔에서 해당 예약을 찾지 못했습니다."
                                 : safety.reservation(question)
                                         + " 예약의 처리 과정을 조회했습니다. 아래 근거에서 단계를 확인하세요.";
-            } else if (extra.tool().equals("getRoomAvailability")) {
+            } else if (extra.tool().equals("getRoomAvailability")
+                    || extra.tool().equals("getTomorrowCapacityCheck")) {
                 text = extra.section() + " 기준으로 조회했습니다. 아래 근거에서 상품별 잔여 수량과 총액을 확인하세요.";
             }
         } else if (question.contains("방금") && question.contains("예약")) {
@@ -264,6 +265,12 @@ class AiModelRunner {
                 if (!message.hasToolCalls()) {
                     answer = safety.validate(message.getText(), tools.sources());
                     var cited = answer.sourceIds();
+                    // AX always returns its complete, server-verified evidence frame.
+                    if (!frozen) {
+                        var tomorrow = HotelAiReadTools.tomorrowGuests(q);
+                        if (tomorrow.isPresent())
+                            require(tools.citedTomorrow(cited, tomorrow.getAsInt()), "AI_OUTPUT");
+                    }
                     if (needsRates(q))
                         require(
                                 tools.sources().stream()

@@ -38,6 +38,7 @@ final class HotelAiReadTools {
     private final ObjectMapper json;
     private java.time.LocalDateTime at;
     private final List<Source> evidence = new ArrayList<>();
+    private final Map<String, Integer> tomorrowGuestCounts = new HashMap<>();
 
     HotelAiReadTools(
             SandboxContext context,
@@ -149,7 +150,9 @@ final class HotelAiReadTools {
     public String getTomorrowCapacityCheck(int guestCount) {
         LocalDate day = at.toLocalDate().plusDays(1);
         var rows = reads.capacity(context, day, day.plusDays(1), guestCount);
-        return add("getTomorrowCapacityCheck", day + " · " + guestCount + "인", rows);
+        String result = add("getTomorrowCapacityCheck", day + " · " + guestCount + "인", rows);
+        tomorrowGuestCounts.put(evidence.getLast().id(), guestCount);
+        return result;
     }
 
     @Tool(description = "과거부터 가상 오늘까지 from, to(YYYY-MM-DD), 양 끝 포함 최대 31일 점유율과 취소율, 매출")
@@ -183,6 +186,25 @@ final class HotelAiReadTools {
     private static final Pattern GUESTS = Pattern.compile("(\\d+)\\s*(?:인|명)");
     private static final Pattern NIGHTS = Pattern.compile("(\\d+)\\s*박");
 
+    static OptionalInt tomorrowGuests(String question) {
+        if (!question.contains("내일")
+                || !(question.contains("만실")
+                        || (question.contains("객실") && question.contains("가용")))
+                || question.contains("정책")
+                || ARRIVAL.matcher(question).find()) return OptionalInt.empty();
+        var nights = NIGHTS.matcher(question);
+        if (nights.find() && !nights.group(1).equals("1")) return OptionalInt.empty();
+        var guests = GUESTS.matcher(question);
+        if (!guests.find()) return OptionalInt.of(2);
+        String count = guests.group(1);
+        if (!count.matches("[1-4]") || guests.find()) return OptionalInt.empty();
+        return OptionalInt.of(Integer.parseInt(count));
+    }
+
+    boolean citedTomorrow(List<String> cited, int guests) {
+        return cited.stream().anyMatch(id -> tomorrowGuestCounts.getOrDefault(id, 0) == guests);
+    }
+
     // Local fallback uses only server-selected methods and the same read-only snapshot.
     void localEvidence(String question, boolean rates) {
         reads.inSnapshot(
@@ -190,6 +212,7 @@ final class HotelAiReadTools {
                 now -> {
                     at = now;
                     LocalDate today = at.toLocalDate();
+                    var tomorrow = tomorrowGuests(question);
                     if (allowedReservation != null) {
                         getReservationProcessTrace(allowedReservation);
                     } else if (question.contains("청소") && question.contains("지연")) {
@@ -199,6 +222,8 @@ final class HotelAiReadTools {
                         getOverdueCheckouts();
                     } else if (question.contains("일주일") && question.contains("점유율")) {
                         getPeriodStatistics(today.minusDays(6).toString(), today.toString());
+                    } else if (tomorrow.isPresent() && !question.contains("현재")) {
+                        getTomorrowCapacityCheck(tomorrow.getAsInt());
                     } else if (rates || question.contains("바로 입실")) {
                         var guests = GUESTS.matcher(question);
                         var nights = NIGHTS.matcher(question);

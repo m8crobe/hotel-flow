@@ -302,6 +302,30 @@ class AiIntegrationTests {
     }
 
     @Test
+    void tomorrowRequiresCapacityEvidenceForTheRequestedGuests() throws Exception {
+        String q = "내일 2인 객실 가용 현황을 확인해 주세요";
+        responses.add(answer("S1"));
+        var summaryOnly = chat("missing-capacity", q, true);
+        assertThat(summaryOnly.at("/metadata/apiType").asText()).isEqualTo("FALLBACK");
+        assertThat(summaryOnly.at("/metadata/reason").asText()).isEqualTo("AI_OUTPUT_REJECTED");
+        assertThat(summaryOnly.at("/sources/1/tool").asText()).isEqualTo("getTomorrowCapacityCheck");
+        assertThat(summaryOnly.at("/sources/1/section").asText()).isEqualTo("2026-06-19 · 2인");
+
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
+        responses.add(function("getTomorrowCapacityCheck", Map.of("guestCount", 3)));
+        responses.add(answer("S2"));
+        var wrongCount = chat("wrong-count", q, true);
+        assertThat(wrongCount.at("/metadata/apiType").asText()).isEqualTo("FALLBACK");
+        assertThat(wrongCount.at("/sources/1/section").asText()).isEqualTo("2026-06-19 · 2인");
+
+        responses.add(function("getTomorrowCapacityCheck", Map.of("guestCount", 2)));
+        responses.add(answer("S2"));
+        var valid = chat("right-count", q, true);
+        assertThat(valid.at("/metadata/apiType").asText()).isEqualTo("FREE");
+        assertThat(valid.at("/sources/1/tool").asText()).isEqualTo("getTomorrowCapacityCheck");
+    }
+
+    @Test
     void actualSpringClientUsesToolsAndSettlesEachRound() throws Exception {
         responses.add(function("getCleaningBottleneckAnalysis", Map.of()));
         responses.add(answer("S2"));
