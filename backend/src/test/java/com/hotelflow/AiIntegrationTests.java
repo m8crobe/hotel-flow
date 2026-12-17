@@ -363,6 +363,7 @@ class AiIntegrationTests {
         assertThat(sent).isEmpty();
         assertThat(AiScope.localReply("안녕, 매출 알려줘", "테스트")).isNull();
         assertThat(AiScope.localReply("너무 별로야", "테스트")).isNull();
+        assertThat(AiScope.localReply("지금 우리 호텔의 점유율은?", "테스트")).isNull();
     }
 
     @Test
@@ -510,6 +511,12 @@ class AiIntegrationTests {
         var stats = json.valueToTree(reads.statistics(new SandboxContext(s), day, day));
         assertThat(stats.path("revenue").asLong()).isEqualTo(-700000);
         assertThat(stats.path("totalNetRevenueKrw").asLong()).isEqualTo(18500000);
+        sql.update(insert, s, no, "large", "ADDITIONAL", 100000000, "2026-06-18 15:10");
+        ai.prefer(s, new Preference(Mode.AUTO_PAID_FIRST, "test-paid"));
+        responses.add(response(Map.of("text", "누적 결제 금액은 119250000원입니다.")));
+        var gross = chat("gross", "누적 결제 금액은 얼마야?", false);
+        assertThat(gross.at("/metadata/reason").asText()).isEqualTo("OK");
+        assertThat(gross.path("answer").asText()).isEqualTo("누적 결제 금액은 119,250,000원입니다.");
     }
 
     @Test
@@ -542,12 +549,13 @@ class AiIntegrationTests {
 
     @Test
     void revenueNeverEchoesUntrustedModelAmounts() throws Exception {
-        responses.add(
-                response(Map.of("text", "{\"answer\":\"매출은 999원입니다.\",\"sourceIds\":[\"S1\"]}")));
-        var result = chat("invalid", "저희 호텔 매출은?", true);
-        assertThat(result.at("/metadata/reason").asText()).isEqualTo("REVENUE");
-        assertThat(sent).isEmpty();
-        assertThat(result.path("answer").asText()).contains("누적 순매출은 0원").doesNotContain("999");
+        responses.add(response(Map.of("text", "순매출은 999원입니다. 환불 내역을 확인하세요.")));
+        var result = chat("invalid", "저희 호텔 매출 분석해 줘", true);
+        assertThat(result.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        assertThat(result.path("answer").asText())
+                .contains("누적 순매출은 0원", "환불 내역")
+                .doesNotContain("999");
+        assertThat(sent).hasSize(1);
     }
 
     @Test
@@ -861,14 +869,113 @@ class AiIntegrationTests {
     @Test
     void rejectForgedEvidenceAndExcessToolLoop() throws Exception {
         responses.add(answer("S9"));
-        assertThat(chat("fiction", "운영 현황", true).at("/metadata/reason").asText())
-                .isEqualTo("AI_OUTPUT_REJECTED");
-        for (int i = 0; i < 5; i++) responses.add(function("getOverdueCheckouts", Map.of()));
+        var reply = chat("fiction", "운영 현황", true);
+        assertThat(reply.at("/metadata/reason").asText()).isEqualTo("OK");
+        assertThat(reply.path("sources").findValuesAsText("id")).containsExactly("S1");
+        assertThat(reply.toString()).doesNotContain("S9");
+        for (int i = 1; i <= 4; i++)
+            responses.add(function("getTomorrowCapacityCheck", Map.of("guestCount", i)));
+        responses.add(function("getOverdueCheckouts", Map.of()));
         var result = chat("loop", "지연 현황", true);
         assertThat(result.at("/metadata/reason").asText()).isEqualTo("AI_TOOL_REJECTED");
         assertThat(sent).hasSize(6);
         assertThat(ledger.state().spent()).isEqualTo(780);
         assertThat(ledger.state().reserved()).isZero();
+    }
+
+    @Test
+    void repeatedToolRoundStopsWithoutAnotherCharge() throws Exception {
+        responses.add(function("getOverdueCheckouts", Map.of()));
+        responses.add(function("getOverdueCheckouts", Map.of()));
+        var reply = chat("repeat-tool", "무단 퇴실 지연 현황", false);
+        assertThat(reply.at("/metadata/reason").asText()).isEqualTo("AI_TOOL_REPEAT");
+        assertThat(reply.at("/metadata/priorAttemptUsd").decimalValue())
+                .isEqualByComparingTo("0.000260");
+        assertThat(sent).hasSize(2);
+        assertThat(ledger.state().spent()).isEqualTo(260);
+    }
+
+    @Test
+    void plainTextAndOptionalDetailsDoNotRequireJsonOrCitations() throws Exception {
+        responses.add(response(Map.of("text", "현재 객실은 25실입니다.")));
+        var plain = chat("plain", "객실 전체는 몇 실이야?", false);
+        assertThat(plain.path("answer").asText()).isEqualTo("현재 객실은 25실입니다.");
+        assertThat(plain.path("summary").asText()).isBlank();
+        assertThat(plain.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        responses.add(response(Map.of("text", "현재 객실은 25실입니다.\n청소 일정과 입실 시간의 겹침을 확인하세요.")));
+        var detailed = chat("analysis", "객실 현황 분석해 줘", false);
+        assertThat(detailed.path("answer").asText()).contains("25실");
+        assertThat(detailed.path("summary").asText()).contains("청소 일정");
+        assertThat(detailed.at("/sources/0/tool").asText()).isEqualTo("getOperationsSummary");
+        responses.add(response(Map.of("text", "{\"answer\":\"객실은 25실입니다.\",\"extra\":true}")));
+        var legacy = chat("legacy", "객실 알려줘", false);
+        assertThat(legacy.path("answer").asText()).contains("25실");
+        assertThat(legacy.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        responses.add(response(Map.of("text", "현재 주차장 정보가 등록되어 있지 않아 알 수 없습니다.")));
+        var unknown = chat("unknown", "주차장이 있어?", false);
+        assertThat(unknown.at("/metadata/reason").asText()).isEqualTo("OK");
+        assertThat(unknown.path("answer").asText()).contains("알 수 없습니다");
+        assertThat(sent).hasSize(4);
+    }
+
+    @Test
+    void paidAttemptsSettleEvenWhenTruncatedOrUnsafeAndNeverLogRawPayloads() throws Exception {
+        var logger =
+                (ch.qos.logback.classic.Logger)
+                        org.slf4j.LoggerFactory.getLogger(AiCallMetrics.class);
+        var events =
+                new ch.qos.logback.core.read.ListAppender<
+                        ch.qos.logback.classic.spi.ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            for (var code :
+                    List.of(
+                            "AI_OUTPUT_TRUNCATED",
+                            "AI_OUTPUT_UNSAFE",
+                            "AI_EMPTY",
+                            "AI_OUTPUT_FORMAT")) {
+                String raw =
+                        switch (code) {
+                            case "AI_OUTPUT_TRUNCATED" -> "미완성 응답표식 2,3";
+                            case "AI_OUTPUT_UNSAFE" -> "API 키 응답표식";
+                            case "AI_EMPTY" -> " ";
+                            default -> "{\"answer\":";
+                        };
+                var result = response(Map.of("text", raw));
+                responses.add(
+                        code.endsWith("TRUNCATED") ? result.replace("STOP", "MAX_TOKENS") : result);
+                var rejected = chat(code, "질문표식 객실 현황", false);
+                assertThat(rejected.at("/metadata/reason").asText()).isEqualTo(code);
+                assertThat(rejected.path("answer").asText()).doesNotContain("응답표식");
+                assertThat(rejected.at("/metadata/priorAttemptUsd").decimalValue())
+                        .isEqualByComparingTo("0.000130");
+                assertThat(rejected.at("/metadata/estimatedUsd").decimalValue()).isZero();
+            }
+            var logs = events.list.stream().map(e -> e.getFormattedMessage()).toList().toString();
+            assertThat(logs)
+                    .contains(
+                            "finishReason=MAX_TOKENS",
+                            "finishReason=STOP",
+                            "prompt=100 candidates=12 thoughts=3",
+                            "retries=0",
+                            "AI_OUTPUT_FORMAT",
+                            "AI_EMPTY",
+                            "AI_OUTPUT_UNSAFE")
+                    .doesNotContain("질문표식", "응답표식");
+            assertThat(ai.stats(s).usd()).isEqualByComparingTo("0.000520");
+            assertThat(ledger.state().spent()).isEqualTo(520);
+            assertThat(ledger.state().reserved()).isZero();
+            assertThat(ledger.state().paidUntil()).isNull();
+            responses.add(
+                    response(Map.of("text", "객실은 25실입니다. 나머지는 1,2")).replace("STOP", "MAX_TOKENS"));
+            var recovered = chat("complete", "전체 객실 수?", false);
+            assertThat(recovered.path("answer").asText()).isEqualTo("객실은 25실입니다.");
+            assertThat(recovered.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 
     @Test

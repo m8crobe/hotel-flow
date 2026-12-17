@@ -63,8 +63,7 @@ enum AiScope {
         if (SHORT_FEEDBACK.matcher(exact).matches()) return FEEDBACK;
         if (exact.matches(
                 "안녕(하세요|하십니까)?|하이|반가워(요)?|반갑습니다|도움말|뭐(를)? 할 수 있(어|나요|어요)|무엇을 할 수"
-                    + " 있나요|(?i:hi|hello|help)"))
-            return GREETING;
+                        + " 있나요|(?i:hi|hello|help)")) return GREETING;
         if (exact.matches("고마워(요)?|고맙습니다|감사(해|해요|합니다)?|(?i:thanks?)")) return THANKS;
         String phrase = AiDialogue.compact(exact);
         if (HOTEL_NAME_QUESTION.matcher(phrase).matches()) return HOTEL_NAME;
@@ -74,7 +73,9 @@ enum AiScope {
 
         String name = AiDialogue.compact(hotelName);
         String subject = name.equals("호텔") ? phrase : phrase.replace(name, "현재호텔");
-        subject = subject.replaceAll("(?:나의|내|우리의?|저희|현재|이|가상|지금|해당|오늘|내일|이곳의)호텔", "호텔");
+        subject =
+                subject.replaceFirst(
+                        "^(?:현재|지금|오늘|내일)?(?:나의|내|우리의?|저희|현재|이|가상|지금|해당|오늘|내일|이곳의)호텔", "호텔");
         // Do not reject an operational question merely for containing the word "호텔".
         if (OTHER.matcher(subject).find()
                 || subject.matches(

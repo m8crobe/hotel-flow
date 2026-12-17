@@ -38,7 +38,7 @@ final class HotelAiReadTools {
     private final ObjectMapper json;
     private java.time.LocalDateTime at;
     private final List<Source> evidence = new ArrayList<>();
-    private final Map<String, Integer> tomorrowGuestCounts = new HashMap<>();
+    private final Set<Integer> tomorrowGuestCounts = new HashSet<>();
 
     HotelAiReadTools(
             SandboxContext context,
@@ -150,7 +150,7 @@ final class HotelAiReadTools {
         LocalDate day = at.toLocalDate().plusDays(1);
         var rows = reads.capacity(context, day, day.plusDays(1), guestCount);
         String result = add("getTomorrowCapacityCheck", day + " · " + guestCount + "인", rows);
-        tomorrowGuestCounts.put(evidence.getLast().id(), guestCount);
+        tomorrowGuestCounts.add(guestCount);
         return result;
     }
 
@@ -200,8 +200,8 @@ final class HotelAiReadTools {
         return OptionalInt.of(Integer.parseInt(count));
     }
 
-    boolean citedTomorrow(List<String> cited, int guests) {
-        return cited.stream().anyMatch(id -> tomorrowGuestCounts.getOrDefault(id, 0) == guests);
+    boolean checkedTomorrow(int guests) {
+        return tomorrowGuestCounts.contains(guests);
     }
 
     // Local fallback uses only server-selected methods and the same read-only snapshot.

@@ -73,6 +73,19 @@ final class AiDialogue {
         return recent;
     }
 
+    record Query(String text, List<AiMapper.Turn> history, Lookup lookup, StandardRoom room) {
+        static Query prepare(String input, List<AiMapper.Turn> history, boolean frozen) {
+            if (frozen) return new Query(input, List.of(), null, null);
+            String resolved = resolve(input, history);
+            return new Query(
+                    resolved, history, AiDialogue.lookup(resolved), standardRate(resolved));
+        }
+
+        boolean local() {
+            return lookup != null || room != null;
+        }
+    }
+
     enum StandardRoom {
         ALL,
         DOUBLE,
@@ -187,7 +200,7 @@ final class AiDialogue {
     }
 
     static Intent revenue(String q) {
-        String compact = q.replaceAll("\\s+", "");
+        String compact = compact(q);
         if (!SALES.matcher(compact).find()) return Intent.GENERAL;
         if (compact.matches(".*(어제|지난|최근|일주일|이번주|전월|[0-9]+[월일]|[0-9]{4}-).*"))
             return Intent.REVENUE_PERIOD;
@@ -236,16 +249,15 @@ final class AiDialogue {
     }
 
     static String direct(
-            String question,
-            AiReadService.Snapshot base,
-            List<Source> sources,
-            Intent modelIntent,
-            String answer) {
+            String question, AiReadService.Snapshot base, List<Source> sources, String answer) {
         Intent intent = revenue(question);
-        if (intent == Intent.GENERAL) intent = modelIntent;
         if (intent != Intent.GENERAL) {
             String amount = amount(base, intent, sources);
-            return analysis(question) && !answer.isBlank() ? amount + " " + answer : amount;
+            if (analysis(question) || question.contains("왜")) {
+                if (answer.contains("알 수 없")) return answer;
+                if (!answer.isBlank()) return amount + " " + answer;
+            }
+            return amount;
         }
         if (analysis(question) || question.contains("왜")) return answer;
         var overview = base.overview();

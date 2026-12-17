@@ -118,6 +118,7 @@ const reasons: Record<string, string> = {
   AI_EMPTY: '모델 응답 없음',
   AI_OUTPUT_BLOCKED: '제공사 응답 제한',
   AI_TOOL_LIMIT: '조회 횟수 한도 도달',
+  AI_TOOL_REPEAT: '중복 조회를 중단하고 현재 자료로 응답',
   USAGE_MISSING: '사용량 미확인',
   AI_MODEL_DENIED: '허용되지 않은 모델',
   REVOKED: '전송 승인 취소',

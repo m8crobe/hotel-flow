@@ -87,12 +87,12 @@ class AiModelRunner {
             SandboxContext context,
             String request,
             Preference pref,
-            String question,
-            List<AiMapper.Turn> history,
-            AiDialogue.Lookup lookup,
-            AiDialogue.StandardRoom standardRoom,
+            AiDialogue.Query query,
             AxComparison.Frame frame) {
         long start = System.nanoTime();
+        String question = query.text();
+        var standardRoom = query.room();
+        var lookup = query.lookup();
         if (standardRoom != null) {
             var quote = reads.standardQuote(context, standardRoom);
             var reason = "ROOM_QUOTE";
@@ -135,8 +135,7 @@ class AiModelRunner {
                             base.virtualAt(),
                             json.valueToTree(base.overview()));
             var sources = List.of(source);
-            String answer =
-                    AiDialogue.direct(question, base, sources, AiDialogue.Intent.GENERAL, "");
+            String answer = AiDialogue.direct(question, base, sources, "");
             if (lookup == AiDialogue.Lookup.REVENUE_REASON)
                 answer += " 순매출은 해당 기간의 결제와 추가 결제를 합한 뒤 환불액을 뺀 금액입니다.";
             ai.auditTools(
@@ -175,10 +174,13 @@ class AiModelRunner {
         for (Route route : routing.candidates(pref.mode())) {
             String q = route == FREE ? safety.freeIntent(question) : question;
             if (route == FREE && q == null) {
-                String why = "FREE_DATA_DENIED";
+                String why =
+                        safety.reservation(question) != null || AiSafety.unsafe(question)
+                                ? "FREE_DATA_DENIED"
+                                : "FREE_NEEDS_CONTEXT";
                 guard.skip(request, route, why);
                 ai.audit(request, why);
-                if (usage.calls == 0 && usage.reason.equals("MODE")) usage.reason = why;
+                if (usage.calls == 0) usage.reason = why;
                 continue;
             }
             var tools =
@@ -192,7 +194,7 @@ class AiModelRunner {
                                     route == PAID ? safety.reservation(q) : null,
                                     json);
             if (frame == null && operational) tools.getOperationsSummary();
-            var previous = route == PAID ? history : List.<AiMapper.Turn>of();
+            var previous = route == PAID ? query.history() : List.<AiMapper.Turn>of();
             var result =
                     attempt(
                             context,
@@ -203,7 +205,8 @@ class AiModelRunner {
                             q,
                             previous,
                             tools,
-                            frame != null);
+                            frame != null,
+                            analysis);
             if (result != null) {
                 if (result.intent() == AiDialogue.Intent.OUT_OF_SCOPE) {
                     ai.audit(request, "OUT_OF_SCOPE");
@@ -223,23 +226,15 @@ class AiModelRunner {
                                     usage,
                                     "OUT_OF_SCOPE"));
                 }
-                var sources =
-                        tools.sources().stream()
-                                .filter(
-                                        e ->
-                                                frame != null
-                                                        || e.id().equals("S1")
-                                                        || result.sourceIds().contains(e.id()))
-                                .toList();
+                var sources = tools.sources();
                 String answer =
                         frame == null
-                                ? AiDialogue.direct(
-                                        question, base, sources, result.intent(), result.answer())
+                                ? AiDialogue.direct(question, base, sources, result.answer())
                                 : result.answer();
                 return new AiAnalysisResponse(
                         base.hotelName(),
                         answer,
-                        analysis ? result.summary() : "",
+                        analysis && result.summary().isBlank() ? summary(base) : result.summary(),
                         analysis ? result.risks() : List.of(),
                         analysis ? result.recommendations() : List.of(),
                         sources,
@@ -250,9 +245,14 @@ class AiModelRunner {
         guard.fallback(request, usage.reason, elapsed(start));
         if (!operational) {
             String answer =
-                    usage.reason.equals("AI_OUTPUT_REJECTED")
-                            ? "모델 답변을 검증하지 못했습니다. 확인하고 싶은 호텔 운영 항목을 말씀해 주세요."
-                            : "호텔 운영이나 정책 중 어떤 내용을 확인할까요?";
+                    switch (usage.reason) {
+                        case "FREE_NEEDS_CONTEXT" ->
+                                "무료 모드에서는 확인할 항목을 함께 적어 주세요. 예를 들어 ‘현재 매출 얼마야?’라고 물어보세요.";
+                        case "AI_OUTPUT_TRUNCATED" -> "출력 한도에 도달해 답변을 끝까지 받지 못했습니다.";
+                        case "AI_OUTPUT_UNSAFE", "AI_OUTPUT_BLOCKED" ->
+                                "보호 정보가 포함될 수 있어 답변을 표시하지 않았습니다.";
+                        default -> "현재 조회할 수 있는 호텔 정보에서 답을 찾지 못했습니다.";
+                    };
             return new AiAnalysisResponse(
                     base.hotelName(),
                     answer,
@@ -319,10 +319,7 @@ class AiModelRunner {
             text = "현재 퇴실 지연, 청소 대기, 판매 중지로 인한 위험 징후는 없습니다.";
         return new AiAnalysisResponse(
                 base.hotelName(),
-                frame == null
-                        ? AiDialogue.direct(
-                                question, base, sources, AiDialogue.Intent.GENERAL, text)
-                        : text,
+                frame == null ? AiDialogue.direct(question, base, sources, text) : text,
                 analysis && !text.equals(summary(base)) ? summary(base) : "",
                 analysis ? risks : List.of(),
                 analysis && !risks.isEmpty()
@@ -333,7 +330,7 @@ class AiModelRunner {
     }
 
     private static boolean needsRates(String q) {
-        return q.matches("(?s).*(요금|가격|금액|잔여|수량).*")
+        return q.matches("(?s).*(요금|가격|잔여|(?:객실|숙박|스탠다드|디럭스|패밀리|스위트).*(금액|수량)).*")
                 && !q.contains("정책")
                 && AiDialogue.revenue(q) == AiDialogue.Intent.GENERAL;
     }
@@ -347,8 +344,10 @@ class AiModelRunner {
             String q,
             List<AiMapper.Turn> history,
             HotelAiReadTools tools,
-            boolean frozen) {
+            boolean frozen,
+            boolean detailed) {
         var callbacks = frozen ? List.<ToolCallback>of() : tools.callbacks();
+        var performed = new HashSet<List<String>>();
         while (usage.calls < MAX_TOOLS + 1) {
             var available = usage.tools == MAX_TOOLS ? List.<ToolCallback>of() : callbacks;
             String data = safety.data(q, history, tools.sources());
@@ -401,42 +400,16 @@ class AiModelRunner {
             String outcome = "OK";
             try {
                 require(response.getResult() != null, "AI_EMPTY");
+                require(
+                        Set.of("STOP", "UNKNOWN", "MAX_TOKENS").contains(metrics.finish()),
+                        "AI_OUTPUT_BLOCKED");
                 var message = response.getResult().getOutput();
                 if (!message.hasToolCalls()) {
-                    answer = safety.validate(message.getText(), tools.sources());
-                    var cited = answer.sourceIds();
-                    // AX always returns its complete, server-verified evidence frame.
-                    if (answer.intent() != AiDialogue.Intent.OUT_OF_SCOPE) {
-                        if (!frozen) {
-                            var tomorrow = HotelAiReadTools.tomorrowGuests(q);
-                            if (tomorrow.isPresent())
-                                require(
-                                        tools.citedTomorrow(cited, tomorrow.getAsInt()),
-                                        "AI_OUTPUT");
-                        }
-                        if (needsRates(q))
-                            require(
-                                    tools.sources().stream()
-                                            .anyMatch(
-                                                    source ->
-                                                            cited.contains(source.id())
-                                                                    && Set.of(
-                                                                                    "getRoomAvailability",
-                                                                                    "getTomorrowCapacityCheck")
-                                                                            .contains(
-                                                                                    source.tool())),
-                                    "AI_OUTPUT");
-                        if (safety.reservation(q) != null)
-                            require(
-                                    tools.sources().stream()
-                                            .anyMatch(
-                                                    source ->
-                                                            cited.contains(source.id())
-                                                                    && source.tool()
-                                                                            .equals(
-                                                                                    "getReservationProcessTrace")),
-                                    "AI_OUTPUT");
+                    answer = safety.read(message.getText(), detailed, metrics, usage.calls);
+                    if (!frozen && answer.intent() != AiDialogue.Intent.OUT_OF_SCOPE) {
+                        require(hasEvidence(q, tools), "AI_OUTPUT_REJECTED");
                     }
+                    answer = AiSafety.grounded(answer, tools.sources(), metrics, usage.calls);
                 } else {
                     outcome = "TOOL";
                     require(
@@ -447,6 +420,12 @@ class AiModelRunner {
                         // Never persist untrusted names, arguments, or tool results.
                         if (!registered.contains(call.name()))
                             throw new Problem(400, "AI_TOOL_DENIED");
+                        // No third round for an identical tool request. Arguments stay in memory.
+                        if (!performed.add(List.of(call.name(), call.arguments()))) {
+                            outcome = "AI_TOOL_REPEAT";
+                            metrics.warn(usage.calls, outcome);
+                            break;
+                        }
                         String name = json.valueToTree(List.of(call.name())).toString();
                         try {
                             tools.execute(available, call.name(), call.arguments());
@@ -458,7 +437,9 @@ class AiModelRunner {
                     }
                 }
             } catch (Exception invalid) {
-                outcome = outcome.equals("TOOL") ? "AI_TOOL_REJECTED" : "AI_OUTPUT_REJECTED";
+                if (outcome.equals("TOOL")) outcome = "AI_TOOL_REJECTED";
+                else if (invalid instanceof Problem p) outcome = p.getMessage();
+                else outcome = "AI_OUTPUT_FORMAT";
                 metrics.warn(usage.calls, outcome);
             }
             usage.micros += guard.settle(ticket, input, output, modelMs, outcome);
@@ -466,6 +447,17 @@ class AiModelRunner {
             if (answer != null) return answer;
         }
         return blocked(request, usage, "AI_TOOL_LIMIT");
+    }
+
+    // Verify what the server actually read. No citation formatting is required from the model.
+    private boolean hasEvidence(String q, HotelAiReadTools tools) {
+        var tomorrow = HotelAiReadTools.tomorrowGuests(q);
+        if (tomorrow.isPresent() && !tools.checkedTomorrow(tomorrow.getAsInt())) return false;
+        var names = tools.sources().stream().map(Source::tool).toList();
+        if (needsRates(q)
+                && !names.contains("getRoomAvailability")
+                && !names.contains("getTomorrowCapacityCheck")) return false;
+        return safety.reservation(q) == null || names.contains("getReservationProcessTrace");
     }
 
     // UTF-8 bytes upper-bound text tokens. Add system, full schemas and framing on every round.

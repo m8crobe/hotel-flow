@@ -101,8 +101,18 @@ def real_session(p):
     expect(p.locator(".ai-reply").nth(4)).to_contain_text("예약 가능")
     for index, (q, answer) in enumerate([
         ("안녕", "안녕하세요"),
+        ("고마워!", "매출"),
+        ("너무별로야", "매출"),
+        ("짜증", "매출"),
+        ("내 호텔 이름이 뭐야", "호텔 플로우 서울"),
+        ("내 호텔 몇 년 된 거야", "알 수 없습니다"),
+        ("스탠다드 얼마야", re.compile(r"더블 [0-9,]+원.*트윈 [0-9,]+원")),
+        ("스탠다드얼마야", re.compile(r"더블 [0-9,]+원.*트윈 [0-9,]+원")),
         ("현재 매출얼마야", re.compile(r"기준 누적 순매출은 [0-9,]+원")),
         ("얼마냐고", re.compile(r"누적 순매출은 [0-9,]+원")),
+        ("왜?", "환불액을 뺀"),
+        ("오늘 날씨 어때", "가상 호텔"),
+        ("현재 매출 얼마야", "순매출"),
         ("이번 달은?", re.compile(r"이번 달 순매출은 -?[0-9,]+원")),
         ("아 참, 기하벡터 정의 알려줘", "가상 호텔"),
     ]):
@@ -112,6 +122,15 @@ def real_session(p):
         reply = p.locator(".ai-reply").last
         expect(reply.locator(".ai-answer")).to_contain_text(answer)
         expect(reply.locator(".ai-detail")).to_have_count(0)
+        if index < 4:
+            expect(reply.locator(".ai-by")).to_contain_text("기본 안내")
+            expect(reply.locator(".ai-meta")).to_have_count(0)
+        if "매출" in q or "스탠다드" in q:
+            expect(reply.locator(".ai-by")).to_contain_text("실시간 조회")
+            expect(reply.locator(".ai-meta")).to_contain_text("$0.00")
+    question.fill("객실 현황 분석해 줘")
+    question.press("Enter")
+    expect(p.locator(".ai-reply").last.locator(".ai-detail summary")).to_have_text("상세 분석 보기")
 
 
 def simulated_routes(p):

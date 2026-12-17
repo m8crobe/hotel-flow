@@ -197,12 +197,9 @@ class AiController {
                 localReply == AiScope.INPUT_BLOCKED || AiSafety.unsafe(q)
                         ? AiSafety.REDACTED
                         : q.strip();
-        String resolved =
-                frame != null
-                        ? question
-                        : AiDialogue.resolve(question.replace(box.hotelName(), "현재 호텔"), history);
-        var lookup = frame == null ? AiDialogue.lookup(resolved) : null;
-        var room = frame == null ? AiDialogue.standardRate(resolved) : null;
+        var query =
+                AiDialogue.Query.prepare(
+                        question.replace(box.hotelName(), "현재 호텔"), history, frame != null);
         String fingerprint = History.hash(q + "|" + (frame == null ? "" : frame.version()));
         AiBudgetGuardService.Admission admission;
         try {
@@ -212,7 +209,7 @@ class AiController {
                             History.hash(http.getRemoteAddr()),
                             key == null ? UUID.randomUUID().toString() : History.hash(key),
                             fingerprint,
-                            localReply != null || lookup != null || room != null);
+                            localReply != null || query.local());
         } catch (Problem denied) {
             ai.audit(null, denied.getMessage());
             throw denied;
@@ -226,10 +223,7 @@ class AiController {
                                 new SandboxContext(s),
                                 admission.request(),
                                 preference(s),
-                                resolved,
-                                history,
-                                lookup,
-                                room,
+                                query,
                                 frame);
         if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
             throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
