@@ -273,15 +273,7 @@ export function Grid<T>({
     </div>
   )
 }
-export function Modal({
-  title,
-  close,
-  children,
-}: {
-  title: string
-  close: () => void
-  children: ReactNode
-}) {
+export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current!
@@ -369,7 +361,9 @@ export function RoomFacts({ room: r }: { room: Room }) {
         '청소 상태': <Badge code={r.cleaningStatus} />,
         '시설 상태': <Badge code={r.facilityStatus} />,
         '판매 상태': <Badge code={r.saleStatus} />,
-        '현재 배정': r.reserved ? '확보' : '없음',
+        ...(r.assigned === undefined
+          ? {}
+          : { '1박 기준 배정': r.assigned ? '호실 배정됨' : '확정 배정 없음' }),
         '퇴실 지연': r.delayed ? '지연' : '없음',
       }}
     />

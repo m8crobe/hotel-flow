@@ -6,6 +6,7 @@ import static com.hotelflow.Problem.*;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
+import org.springframework.transaction.annotation.*;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
@@ -47,12 +48,19 @@ class ReservationController {
 
     @GetMapping({"/rooms/availability", "/availability"})
     @Operation(summary = "숙박 기간과 총인원으로 상품·요금·잔여 객실 조회")
-    List<Offer> availability(
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    List<RoomAvailability.Option> availability(
             Principal p,
             @RequestParam LocalDate arrival,
             @RequestParam LocalDate departure,
             @RequestParam int guestCount) {
-        return pricing.search(found(boxes.get(p.getName())), arrival, departure, guestCount);
+        var box = found(boxes.get(p.getName()));
+        return RoomAvailability.options(
+                inventory,
+                box,
+                arrival,
+                departure,
+                pricing.search(box, arrival, departure, guestCount));
     }
 
     @GetMapping("/rooms/products")

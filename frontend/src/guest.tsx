@@ -12,6 +12,9 @@ type Offer = {
   }
   available: number
   readyNow: number
+  vacant: number
+  heldBack: boolean
+  walkInHeldBack: boolean
   quote: {
     total: number
     nights: { total: number; basePrice: number; extraBedFee: number; weekendCharge: number }[]
@@ -105,8 +108,8 @@ function Estimate({ offer, today }: { offer: Offer; today: boolean }) {
           잔여 {available}실{today && ' · 즉시 입실 ' + readyNow + '실'}
         </span>
         <small>
-          주말 {money(weekend)} · 시즌 {money(quote.total - total('basePrice') - bed - weekend)} ·
-          엑스트라 베드 {money(bed)}
+          주말 {money(weekend)} · 시즌 {money(quote.total - total('basePrice') - bed - weekend)} · 엑스트라
+          베드 {money(bed)}
         </small>
       </div>
       <div>
@@ -302,14 +305,24 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
       : !valid
         ? '체크아웃 날짜는 입실 날짜보다 늦어야 합니다.'
         : product.error || list.error
+  const heldReason = `동일 객실 상품에 물리 공실 ${offer?.vacant}실이 있으나, 기존 예약(미입실 보장/입실 예정) 수량 확보로 추가 판매가 불가합니다.`
   const bookingReason =
-    invalid || (!offer ? '객실 조회 중…' : offer.available <= 0 ? '선택 기간 잔여 객실 없음' : '')
+    invalid ||
+    (!offer
+      ? '객실 조회 중…'
+      : offer.heldBack
+        ? heldReason
+        : offer.available <= 0
+          ? '선택 기간 잔여 객실 없음'
+          : '')
   const walkReason =
     bookingReason ||
     (!today
       ? '입실 날짜가 가상 오늘인 경우에만 가능'
       : !offer?.readyNow
-        ? '즉시 입실 가능한 청소 완료 공실 없음'
+        ? offer?.walkInHeldBack
+          ? heldReason
+          : '즉시 입실 가능한 청소 완료 공실 없음'
         : hour < 9 && selected.includes('EARLY')
           ? '얼리 체크인은 09시부터 가능'
           : '')
@@ -500,9 +513,7 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
                         <button
                           className="btn"
                           title={
-                            r.overdue
-                              ? '무단 퇴실 지연 중에는 연장할 수 없습니다'
-                              : '현재 객실에서 1박 연장'
+                            r.overdue ? '무단 퇴실 지연 중에는 연장할 수 없습니다' : '현재 객실에서 1박 연장'
                           }
                           disabled={r.overdue}
                           onClick={() =>
@@ -521,9 +532,7 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
                                 : '정규 퇴실 전 13시로 변경 신청'
                           }
                           disabled={r.overdue || r.dueAt.slice(11, 13) !== '11'}
-                          onClick={() =>
-                            submit(path + 'late-checkout', '레이트 체크아웃 승인', { hour: 13 })
-                          }
+                          onClick={() => submit(path + 'late-checkout', '레이트 체크아웃 승인', { hour: 13 })}
                         >
                           레이트 체크아웃
                         </button>

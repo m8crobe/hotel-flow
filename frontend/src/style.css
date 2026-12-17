@@ -485,19 +485,16 @@ section + section,
 .split section + section {
   margin: 0;
 }
-.metrics,
-.grades {
+.metrics {
   display: flex;
   padding: 21px 0;
 }
-.metrics > div,
-.grades > div {
+.metrics > div {
   flex: 1;
   min-width: 0;
   padding: 0 clamp(12px, 1.45vw, 30px);
 }
-.metrics > div + div,
-.grades > div + div {
+.metrics > div + div {
   border-left: 1px solid var(--border);
 }
 .metricName {
@@ -931,14 +928,18 @@ dd {
   max-width: 95%;
   box-shadow: 0 6px 22px #10233c26;
 }
-.grades > div {
+.grades {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--border);
   color: var(--muted);
+  font-size: 12px;
 }
+.grades b,
 .grades strong {
-  display: block;
-  font-size: 17px;
   color: #233750;
-  margin-top: 6px;
 }
 .floor {
   display: grid;
@@ -1198,13 +1199,6 @@ dd {
   }
   .seg button {
     padding-inline: 7px;
-  }
-  .grades {
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-  .grades > div {
-    min-width: 120px;
   }
   .scenario {
     margin-left: 0;
@@ -1956,5 +1950,88 @@ dialog[aria-label='고객 체험'] > div > .modalTitle {
   .guestAction:not(:last-child) [role='tooltip'] {
     right: auto;
     left: 0;
+  }
+}
+
+.stockSummary .sectionHead small {
+  color: var(--muted);
+}
+.stockGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  border-top: 1px solid var(--border);
+  background: var(--border);
+}
+.stockItem {
+  background: white;
+  padding: 14px 15px;
+  font-size: 13px;
+}
+.stockItem strong {
+  color: #1a304b;
+}
+.stockItem dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.stockItem dd {
+  margin: 0;
+  font-weight: 650;
+  color: #233750;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.stockItem dl :nth-last-child(-n + 2) {
+  color: var(--teal);
+  font-weight: 700;
+}
+.saleFlag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #41638f;
+}
+.saleFlag::before {
+  content: '';
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.saleFlag.held {
+  color: #905306;
+}
+.saleFlag.ready {
+  color: var(--teal);
+}
+td .saleFlag {
+  margin-top: 0;
+}
+.floor .room {
+  height: 100%;
+}
+
+.stockSummary {
+  container-type: inline-size;
+}
+@container (max-width: 1080px) {
+  .stockGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (max-width: 660px) {
+  .stockGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stockItem {
+    padding: 12px 10px;
   }
 }

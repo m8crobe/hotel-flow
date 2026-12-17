@@ -886,6 +886,50 @@ class HotelIntegrationTests {
     }
 
     @Test
+    void stockHoldsDoNotImplyFixedRoomAssignments() throws Exception {
+        var count =
+                rooms.products().stream()
+                        .filter(p -> p.code().equals("STD-D"))
+                        .findFirst()
+                        .orElseThrow();
+        var total =
+                pricing.search(session.sandbox(), today, today.plusDays(1), 2).stream()
+                        .filter(o -> o.product().equals(count))
+                        .findFirst()
+                        .orElseThrow()
+                        .totalRooms();
+        book("specific", request("STD-D", 101, 0, 1, 2));
+        for (int i = 1; i < total; i++) book("hold" + i, request("STD-D", 0, 0, 1, 2));
+        mvc.perform(get("/api/operations/room-board").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$.products[?(@.product=='STD-D')].vacant")
+                                .value(org.hamcrest.Matchers.contains(total)))
+                .andExpect(
+                        jsonPath("$.products[?(@.product=='STD-D')].unassignedHolds")
+                                .value(org.hamcrest.Matchers.contains(total - 1)))
+                .andExpect(
+                        jsonPath("$.products[?(@.product=='STD-D')].readyNow")
+                                .value(org.hamcrest.Matchers.contains(0)))
+                .andExpect(jsonPath("$.rooms[0].assigned").value(true))
+                .andExpect(jsonPath("$.rooms[1].assigned").value(false))
+                .andExpect(jsonPath("$.rooms[1].immediate").value(false));
+        mvc.perform(
+                        get("/api/rooms/availability")
+                                .header("X-Sandbox-Token", session.token())
+                                .param("arrival", today.toString())
+                                .param("departure", today.plusDays(1).toString())
+                                .param("guestCount", "2"))
+                .andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$[?(@.product.code=='STD-D')].heldBack")
+                                .value(org.hamcrest.Matchers.contains(true)))
+                .andExpect(
+                        jsonPath("$[?(@.product.code=='STD-D')].walkInHeldBack")
+                                .value(org.hamcrest.Matchers.contains(true)));
+    }
+
+    @Test
     void provisionalBookingHoldsStockAndConfirmsAReadyAlternative() {
         var r = book("hold", request("STD-D", 0, 0, 2, 1));
         assertThat(r.roomProvisional()).isTrue();

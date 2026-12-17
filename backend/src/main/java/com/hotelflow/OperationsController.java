@@ -60,6 +60,13 @@ class OperationsController {
                 dashboard.alerts(s));
     }
 
+    @GetMapping("/operations/room-board")
+    @Operation(summary = "현재부터 1박 기준 상품별 공실·미배정 확보분·즉시 판매 수량과 호실 확정 배정")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    RoomAvailability.Board roomBoard(Principal p) {
+        return RoomAvailability.board(rooms, found(boxes.get(p.getName())));
+    }
+
     @GetMapping("/operations/rooms")
     @Operation(
             summary = "층·등급별 객실 점유·청소·시설·판매와 확보 상태",

@@ -221,14 +221,37 @@ with sync_playwright() as driver:
     expect(reserve).to_be_enabled()
     product.select_option("STD-D")
     expect(reserve).to_be_disabled()
-    expect(p.locator(".bookingReason")).to_have_text("선택 기간 잔여 객실 없음")
+    reason = f"동일 객실 상품에 물리 공실 {inventory()['vacant']}실이 있으나, 기존 예약(미입실 보장/입실 예정) 수량 확보로 추가 판매가 불가합니다."
+    expect(p.locator(".bookingReason")).to_have_text(reason)
     reserve.hover()
-    expect(p.get_by_role("tooltip")).to_have_text("선택 기간 잔여 객실 없음")
+    expect(p.get_by_role("tooltip")).to_have_text(reason)
     p.mouse.move(1,1)
     expect(p.get_by_role("tooltip")).to_have_count(0)
     p.locator(".guestAction").first.focus()
     p.keyboard.press("Tab")
     expect(p.locator(".guestAction").last).to_be_focused()
-    expect(p.get_by_role("tooltip")).to_have_text("선택 기간 잔여 객실 없음")
+    expect(p.get_by_role("tooltip")).to_have_text(reason)
     print("Same-day booking, dirty-room walk-in refusal, initial selection and sold-out reason OK")
+    # Saturate a clean product without requesting any specific room.
+    new_token = p.request.post(origin + "/api/sandboxes", data={"seed": 12}).json()["token"]
+    now = command("simulation/pause", "pause")["virtualNow"][:10]
+    end = (date.fromisoformat(now) + timedelta(days=1)).isoformat()
+    request.update(arrival=now, departure=end)
+    ready = inventory()["readyNow"]
+    assert ready > 0
+    for i in range(inventory()["available"]):
+        command("reservations", f"hold-{i}", request)
+    p.evaluate("token => localStorage.setItem('sandbox_token', token)", new_token)
+    p.goto(origin + "/#rooms")
+    p.reload()
+    stock = p.locator(".stockItem").filter(has_text="스탠다드 더블")
+    expect(stock).to_contain_text("즉시 판매 가능0실")
+    expect(stock.locator("dd").nth(1)).to_have_text(f"{inventory()['unassignedHolds']}건")
+    held = p.locator(".room").filter(has_text="스탠다드 더블").filter(has_text="상품 재고 확보 중")
+    expect(held.first).to_be_visible()
+    expect(held.first).not_to_contain_text("호실 배정됨")
+    held.first.click()
+    expect(p.locator("dialog")).to_contain_text("이 호실이 지정 배정된 것은 아니며")
+    p.keyboard.press("Escape")
+    print("Product stock holds separated from room assignments OK")
     browser.close()

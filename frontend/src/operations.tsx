@@ -40,8 +40,42 @@ const roomStates = [
   'OPEN',
   'STOPPED',
 ]
+type Stock = { product: string; grade: string; vacant: number; unassignedHolds: number; readyNow: number }
+const holdNote =
+  '이 호실이 지정 배정된 것은 아니며, 동일 객실 상품의 기존 예약 수량 확보로 현장 판매가 제한됩니다.'
+function saleState(room: Room, stock?: Stock) {
+  if (room.assigned) return '호실 배정됨'
+  if (room.immediate) return '즉시 입실 가능'
+  if (
+    stock &&
+    !stock.readyNow &&
+    stock.unassignedHolds > 0 &&
+    room.occupancyStatus === 'VACANT' &&
+    room.cleaningStatus === 'CLEAN' &&
+    room.facilityStatus === 'NORMAL' &&
+    room.saleStatus === 'OPEN'
+  )
+    return '상품 재고 확보 중'
+  return ''
+}
+function SaleBadge({ state }: { state: string }) {
+  if (!state) return null
+  const held = state === '상품 재고 확보 중'
+  return (
+    <span
+      className={'saleFlag ' + (held ? 'held' : state === '즉시 입실 가능' ? 'ready' : 'fixed')}
+      title={held ? holdNote : undefined}
+    >
+      {state}
+    </span>
+  )
+}
 function useRooms(tab: string) {
-  const { value, error } = useData<Room[]>('operations/rooms')
+  const board = useData<{ rooms: Room[]; products: Stock[] }>(tab === 'rooms' ? 'operations/room-board' : '')
+  const calendar = useData<Room[]>(tab === 'calendar' ? 'operations/rooms' : '')
+  const value = board.value?.rooms ?? calendar.value
+  const error = board.error || calendar.error
+  const stocks = board.value?.products ?? []
   const [q, search] = useFilter(tab + '-query'),
     [grade, select] = useFilter(tab + '-grade'),
     [status, filter] = useFilter(tab + '-status'),
@@ -67,19 +101,21 @@ function useRooms(tab: string) {
       <Find value={q} onChange={search} placeholder="객실 번호 · 상품" />
     </div>
   )
-  return { value, data, error, controls }
+  return { value, data, error, controls, stocks }
 }
-function RoomDetail({ room, close }: { room: Room; close: () => void }) {
+function RoomDetail({ room, state, close }: { room: Room; state: string; close: () => void }) {
   const { day } = useWorkspace()
   const slots = useData<Slot[]>('operations/schedule?from=' + day + '&to=' + shift(day, 6))
   return (
     <Modal title="객실 상세" close={close}>
       <RoomFacts room={room} />
-      <h3>7일간 배정</h3>
+      <SaleBadge state={state} />
+      {state === '상품 재고 확보 중' && <p>{holdNote}</p>}
+      <h3>7일간 확정 배정</h3>
       {slots.value ? (
-        slots.value.filter((s) => s.roomNo === room.roomNo).length ? (
+        slots.value.filter((s) => s.roomNo === room.roomNo && !s.roomProvisional).length ? (
           slots.value
-            .filter((s) => s.roomNo === room.roomNo)
+            .filter((s) => s.roomNo === room.roomNo && !s.roomProvisional)
             .map((s) => (
               <a key={s.reservationNo} className="lineLink" href={'#trace/' + s.reservationNo}>
                 {s.reservationNo} · {time(s.startsAt)} ~ {time(s.endsAt)} <ChevronRight />
@@ -95,25 +131,54 @@ function RoomDetail({ room, close }: { room: Room; close: () => void }) {
   )
 }
 export function Rooms() {
-  const { value, data, error, controls } = useRooms('rooms')
+  const { value, data, error, controls, stocks } = useRooms('rooms')
+  const state = (r: Room) =>
+    saleState(
+      r,
+      stocks.find((s) => s.product === r.product),
+    )
   const [grid, view] = useState(false),
     [selected, open] = useState<number>()
   if (!value) return <Pending error={error} />
   const room = value.find((r) => r.roomNo === selected)
   return (
     <>
-      <section className="grades">
-        {grades.map((g) => {
-          const list = value.filter((r) => r.grade === g)
-          return (
-            <div key={g}>
-              {label(g)}
-              <strong>
-                {list.filter((r) => r.occupancyStatus === 'OCCUPIED').length} / {list.length}실 투숙
-              </strong>
-            </div>
-          )
-        })}
+      <section className="stockSummary">
+        <div className="sectionHead">
+          <h2>상품별 가용 현황</h2>
+          <small>현재부터 1박 · 기본 정원 기준</small>
+        </div>
+        <div className="stockGrid">
+          {grades
+            .flatMap((g) => stocks.filter((s) => s.grade === g))
+            .map((s) => (
+              <div key={s.product} className="stockItem">
+                <strong>{label(s.product)}</strong>
+                <dl>
+                  <dt>물리 공실</dt>
+                  <dd>{s.vacant}실</dd>
+                  <dt>미배정 예약 확보</dt>
+                  <dd>{s.unassignedHolds}건</dd>
+                  <dt>즉시 판매 가능</dt>
+                  <dd>{s.readyNow}실</dd>
+                </dl>
+              </div>
+            ))}
+        </div>
+        <div className="grades">
+          <strong>등급별 투숙</strong>
+          {grades.map((g) => {
+            const list = value.filter((r) => r.grade === g)
+            return (
+              <span key={g}>
+                {label(g)}{' '}
+                <b>
+                  {list.filter((r) => r.occupancyStatus === 'OCCUPIED').length}/{list.length}실
+                </b>
+              </span>
+            )
+          })}
+        </div>
       </section>
       <section>
         <div className="sectionHead">
@@ -135,6 +200,7 @@ export function Rooms() {
             columns={[
               ['객실', (r) => r.roomNo, (r) => r.roomNo + '호'],
               ['상품', (r) => r.product, (r) => label(r.product)],
+              ['배정 · 판매 가능 여부', state, (r) => <SaleBadge state={state(r)} />],
               ...axes.map(
                 (a, i) =>
                   [
@@ -161,13 +227,14 @@ export function Rooms() {
                         <Badge key={a} code={r[a]} />
                       ))}
                     </div>
+                    <SaleBadge state={state(r)} />
                   </button>
                 ))}
             </div>
           ))
         )}
       </section>
-      {room && <RoomDetail room={room} close={() => open(undefined)} />}
+      {room && <RoomDetail room={room} state={state(room)} close={() => open(undefined)} />}
     </>
   )
 }
@@ -260,10 +327,7 @@ export function Calendar() {
                     {stops && <span>판매 중지</span>}
                     {slots.map((s) => {
                       const left = Math.max(0, tick(s.startsAt)),
-                        right = Math.min(
-                          7,
-                          Math.max(tick(s.endsAt), s.overdue ? tick(day + 'T23:59:59') : 0),
-                        )
+                        right = Math.min(7, Math.max(tick(s.endsAt), s.overdue ? tick(day + 'T23:59:59') : 0))
                       if (right <= left) return null
                       return (
                         <button

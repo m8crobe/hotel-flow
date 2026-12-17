@@ -32,6 +32,8 @@ export type Room = {
   saleStatus: string
   delayed: boolean
   reserved: boolean
+  assigned?: boolean
+  immediate?: boolean
 }
 export type Slot = {
   roomNo: number
