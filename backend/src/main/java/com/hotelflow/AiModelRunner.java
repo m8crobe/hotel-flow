@@ -340,23 +340,24 @@ class AiModelRunner {
             usage.calls++;
             long start = System.nanoTime();
             ChatResponse response;
-            int input, output;
+            AiCallMetrics metrics;
             try {
                 response =
                         gateway.call(
                                 route, ticket.price().model(), AiSafety.SYSTEM, data, available);
-                var tokens = response.getMetadata().getUsage();
-                input = tokens.getPromptTokens();
-                // Gemini may report reasoning tokens only in the total.
-                output = Math.max(tokens.getCompletionTokens(), tokens.getTotalTokens() - input);
+                metrics = AiCallMetrics.from(response);
             } catch (RuntimeException failure) {
                 String reason = errorCode(failure);
+                AiCallMetrics.from(null).warn(usage.calls, reason);
                 guard.settle(ticket, 0, 0, elapsed(start), reason);
                 usage.uncertain = true;
                 usage.reason = reason;
                 return null;
             }
+            int input = metrics.prompt();
+            int output = metrics.output();
             if (input <= 0 || output <= 0) {
+                metrics.warn(usage.calls, "USAGE_MISSING");
                 guard.settle(ticket, 0, 0, elapsed(start), "USAGE_MISSING");
                 usage.uncertain = true;
                 usage.reason = "USAGE_MISSING";
@@ -368,6 +369,7 @@ class AiModelRunner {
             AiSafety.Interpretation answer = null;
             String outcome = "OK";
             try {
+                require(response.getResult() != null, "AI_EMPTY");
                 var message = response.getResult().getOutput();
                 if (!message.hasToolCalls()) {
                     answer = safety.validate(message.getText(), tools.sources());
@@ -426,6 +428,7 @@ class AiModelRunner {
                 }
             } catch (Exception invalid) {
                 outcome = outcome.equals("TOOL") ? "AI_TOOL_REJECTED" : "AI_OUTPUT_REJECTED";
+                metrics.warn(usage.calls, outcome);
             }
             usage.micros += guard.settle(ticket, input, output, modelMs, outcome);
             if (outcome.startsWith("AI_")) return blocked(request, usage, outcome);

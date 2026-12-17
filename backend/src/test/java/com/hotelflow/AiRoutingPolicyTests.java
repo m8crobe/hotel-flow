@@ -29,6 +29,16 @@ class AiRoutingPolicyTests {
             env.getPropertySources().addLast(source);
         var settings = Binder.get(env).bind("hotel-flow.ai", AiSettings.class).get();
         assertThat(settings.modelAllowlist()).hasSize(5);
+        var hydrogen =
+                settings.modelAllowlist().stream()
+                        .filter(m -> m.model().equals("gemini-4-hydrogen"))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(hydrogen.thinkingLevel().name()).isEqualTo("LOW");
+        assertThat(settings.maxOutputTokens()).isEqualTo(1024);
+        var price = settings.price(hydrogen.model(), PAID);
+        assertThat(price.reserve(0, 1024)).isEqualTo(9216);
+        assertThat(price.reserve(0, 4096)).isEqualTo(36864);
         assertThat(settings.defaultModel(PAID)).isEqualTo("gemini-4-neon");
         assertThat(settings.defaultModel(FREE)).isEqualTo("gemini-3.5-flash-lite");
         assertThat(settings.resolve(new Preference(AUTO_PAID_FIRST, "standard")).model())
@@ -57,8 +67,8 @@ class AiRoutingPolicyTests {
                 "paid-test",
                 "free-test",
                 List.of(
-                        new AiSettings.Model("paid-test", PAID, "보통", paidPrice, "1.5"),
-                        new AiSettings.Model("free-test", FREE, "무료", freePrice, "0")));
+                        new AiSettings.Model("paid-test", PAID, "보통", paidPrice, "1.5", null),
+                        new AiSettings.Model("free-test", FREE, "무료", freePrice, "0", null)));
     }
 
     @Test

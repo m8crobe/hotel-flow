@@ -2,6 +2,7 @@ package com.hotelflow;
 
 import static com.hotelflow.AiRoutingPolicy.*;
 
+import org.springframework.ai.google.genai.common.GoogleGenAiThinkingLevel;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.math.*;
@@ -38,7 +39,8 @@ record AiSettings(
             Route route,
             String costLevel,
             String inputUsdPerMillionTokens,
-            String outputUsdPerMillionTokens) {
+            String outputUsdPerMillionTokens,
+            GoogleGenAiThinkingLevel thinkingLevel) {
         Model {
             if (model == null
                     || !model.matches("[A-Za-z0-9._-]{1,100}")

@@ -27,7 +27,7 @@ class GeminiGateway {
     private record Project(Client sdk, ChatClient chat) {}
 
     private final Map<Route, Project> projects = new EnumMap<>(Route.class);
-    private final int outputLimit;
+    private final AiSettings settings;
 
     @Autowired
     GeminiGateway(
@@ -38,7 +38,7 @@ class GeminiGateway {
     }
 
     GeminiGateway(AiSettings settings, String paid, String free, HttpOptions.Builder http) {
-        outputLimit = settings.maxOutputTokens();
+        this.settings = settings;
         var options =
                 http.timeout(15000).retryOptions(HttpRetryOptions.builder().attempts(1)).build();
         add(Route.PAID, paid.strip(), options);
@@ -73,17 +73,23 @@ class GeminiGateway {
         var options =
                 GoogleGenAiChatOptions.builder()
                         .model(model)
-                        .maxOutputTokens(outputLimit)
+                        .maxOutputTokens(settings.maxOutputTokens())
                         .candidateCount(1)
                         .internalToolExecutionEnabled(false)
                         .temperature(0.1)
                         .includeThoughts(false)
-                        .toolCallbacks(tools)
-                        .build();
+                        .includeExtendedUsageMetadata(true)
+                        .toolCallbacks(tools);
+        settings.modelAllowlist().stream()
+                .filter(m -> m.route() == route && m.model().equals(model))
+                .map(AiSettings.Model::thinkingLevel)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .ifPresent(options::thinkingLevel);
         return client(route)
                 .prompt()
                 .messages(new SystemMessage(system), new UserMessage(data))
-                .options(options)
+                .options(options.build())
                 .call()
                 .chatResponse();
     }

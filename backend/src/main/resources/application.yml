@@ -44,7 +44,7 @@ hotel-flow:
     default-free-model: "${GEMINI_FREE_MODEL:}"
     model-allowlist:
       - { model: gemini-3.8-flash, route: PAID, cost-level: 저렴, input-usd-per-million-tokens: "1.50", output-usd-per-million-tokens: "7.50" }
-      - { model: gemini-4-hydrogen, route: PAID, cost-level: 저렴, input-usd-per-million-tokens: "1.50", output-usd-per-million-tokens: "7.50" }
+      - { model: gemini-4-hydrogen, route: PAID, thinking-level: LOW, cost-level: 저렴, input-usd-per-million-tokens: "1.50", output-usd-per-million-tokens: "7.50" }
       - { model: gemini-3.1-pro-preview, route: PAID, cost-level: 보통, input-usd-per-million-tokens: "2.00", output-usd-per-million-tokens: "12.00" }
       - { model: gemini-4-neon, route: PAID, cost-level: 고가, input-usd-per-million-tokens: "3.00", output-usd-per-million-tokens: "15.00" }
       - { model: gemini-3.5-flash-lite, route: FREE, cost-level: 무료, input-usd-per-million-tokens: "0", output-usd-per-million-tokens: "0" }

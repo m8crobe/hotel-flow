@@ -21,6 +21,7 @@ app=$(openssl rand -hex 32)
     printf 'DB_ADMIN_PASSWORD=%s\nHOTEL_OWNER_PASSWORD=%s\nHOTEL_APP_PASSWORD=%s\n' "$admin" "$owner" "$app"
     echo 'HF_PAID_SWITCH_THRESHOLD_USD=0'
     echo 'HF_MONTHLY_CREDIT_USD=0'
+    echo 'AI_MAX_OUTPUT_TOKENS=1024'
     echo 'HF_PAID_API_KEY='
     echo 'HF_PAID_MODEL='
     echo 'HF_FREE_API_KEY='

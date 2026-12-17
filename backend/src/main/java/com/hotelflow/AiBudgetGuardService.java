@@ -151,7 +151,8 @@ class AiBudgetGuardService {
         if (known && t.route() == PAID) ledger.settle(t.estimate(), actual, settings.limit());
         // Settle and count in completion order under the same global row lock.
         boolean immediate = result.equals("HTTP_429") || result.equals("USAGE_MISSING");
-        boolean failed = !result.equals("OK") && !result.equals("TOOL");
+        // A local output or tool check is not a provider outage.
+        boolean failed = immediate || result.equals("PROVIDER_ERROR");
         ledger.recordOutcome(t.route(), failed, immediate);
         ledger.decision(t.request(), t.route().name(), result);
         return known ? actual : 0;

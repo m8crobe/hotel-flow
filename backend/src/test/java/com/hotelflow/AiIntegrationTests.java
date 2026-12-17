@@ -42,6 +42,7 @@ import java.util.concurrent.*;
             "GEMINI_FREE_MODEL=test-free",
             "hotel-flow.ai.model-allowlist[0].model=test-paid",
             "hotel-flow.ai.model-allowlist[0].route=PAID",
+            "hotel-flow.ai.model-allowlist[0].thinking-level=LOW",
             "hotel-flow.ai.model-allowlist[0].cost-level=test",
             "hotel-flow.ai.model-allowlist[0].input-usd-per-million-tokens=1",
             "hotel-flow.ai.model-allowlist[0].output-usd-per-million-tokens=2",
@@ -573,6 +574,10 @@ class AiIntegrationTests {
         assertThat(sent).hasSize(2);
         assertThat(sent.getFirst())
                 .contains("test-paid", "untrusted_data", "maxOutputTokens", "getPeriodStatistics");
+        var body = json.readTree(sent.getFirst().substring(sent.getFirst().indexOf('{')));
+        var config = body.path("generationConfig");
+        assertThat(config.at("/thinkingConfig/thinkingLevel").asText()).isEqualTo("LOW");
+        assertThat(config.path("maxOutputTokens").asInt()).isEqualTo(1024);
         assertThat(sent.getLast()).contains("availableStaff");
         assertThat(chat("once", "청소 병목 확인", true).at("/metadata/requestId"))
                 .isEqualTo(result.at("/metadata/requestId"));

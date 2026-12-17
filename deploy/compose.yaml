@@ -38,6 +38,7 @@ services:
       SERVER_TOMCAT_REMOTEIP_PORTHEADER: X-Forwarded-Port
       # Explicit opt-in for this deployment. A blank budget keeps paid calls off.
       AI_ROUTING_MODE: PAID_FIRST
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-1024}
       AI_PAID_SWITCH_THRESHOLD_USD: ${HF_PAID_SWITCH_THRESHOLD_USD:-0}
       AI_MONTHLY_CREDIT_USD: ${HF_MONTHLY_CREDIT_USD:-0}
       GEMINI_PAID_API_KEY: ${HF_PAID_API_KEY:-}
