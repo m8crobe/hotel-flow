@@ -13,43 +13,38 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.math.BigDecimal;
-import java.util.Map;
+import java.util.List;
 
 class AiRoutingPolicyTests {
     @Test
-    void deployedRatesOverrideLegacyVariablesInApplicationYaml() throws Exception {
+    void deployedDefaultsCannotChangeTheAllowlistOrItsPrices() throws Exception {
         var env =
                 new MockEnvironment()
-                        .withProperty("GEMINI_PAID_MODEL", "test-paid")
-                        .withProperty("GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS", "3")
-                        .withProperty("GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS", "15");
+                        .withProperty("GEMINI_PAID_MODEL", "gemini-4-neon")
+                        .withProperty("GEMINI_FREE_MODEL", "unlisted")
+                        .withProperty("HF_PAID_INPUT_USD_PER_MILLION_TOKENS", "99");
         for (var source :
                 new YamlPropertySourceLoader()
                         .load("app", new ClassPathResource("application.yml")))
             env.getPropertySources().addLast(source);
-        var legacy =
-                Binder.get(env)
-                        .bind("hotel-flow.ai", AiSettings.class)
-                        .get()
-                        .price("standard", PAID);
-        assertThat(legacy.cost(1246, 941)).isEqualTo(17853);
-        env.setProperty("HF_PAID_INPUT_USD_PER_MILLION_TOKENS", "1.5");
-        env.setProperty("HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS", "5");
-        var deployed =
-                Binder.get(env)
-                        .bind("hotel-flow.ai", AiSettings.class)
-                        .get()
-                        .price("standard", PAID);
-        assertThat(deployed.cost(1246, 941)).isEqualTo(6574);
-        assertThat(deployed.reserve(1246, 941)).isEqualTo(7889);
+        var settings = Binder.get(env).bind("hotel-flow.ai", AiSettings.class).get();
+        assertThat(settings.modelAllowlist()).hasSize(5);
+        assertThat(settings.defaultModel(PAID)).isEqualTo("gemini-4-neon");
+        assertThat(settings.defaultModel(FREE)).isEqualTo("gemini-3.5-flash-lite");
+        assertThat(settings.resolve(new Preference(AUTO_PAID_FIRST, "standard")).model())
+                .isEqualTo("gemini-4-neon");
+        assertThat(settings.price("unlisted", PAID)).isNull();
+        assertThat(settings.price("gemini-3.8-flash", PAID).cost(100, 10)).isEqualTo(225);
+        assertThat(settings.price("gemini-4-hydrogen", PAID).cost(100, 10)).isEqualTo(225);
+        assertThat(settings.price("gemini-3.1-pro-preview", PAID).cost(100, 10)).isEqualTo(320);
+        assertThat(settings.price("gemini-4-neon", PAID).cost(1246, 941)).isEqualTo(17853);
+        assertThat(settings.price("gemini-4-neon", PAID).reserve(100, 10)).isEqualTo(540);
+        assertThat(settings.price("gemini-4-neon", FREE).cost(100, 10)).isZero();
+        assertThat(settings.price("gemini-3.5-flash-lite", PAID)).isNull();
     }
 
     private AiSettings config(
             ServerMode mode, String paidPrice, String freePrice, String threshold) {
-        var models =
-                new AiSettings.Models(
-                        new AiSettings.Model("paid-test", paidPrice, "1.5"),
-                        new AiSettings.Model("free-test", freePrice, "0"));
         return new AiSettings(
                 mode,
                 threshold,
@@ -59,7 +54,11 @@ class AiRoutingPolicyTests {
                 100,
                 1000,
                 1024,
-                Map.of("standard", models));
+                "paid-test",
+                "free-test",
+                List.of(
+                        new AiSettings.Model("paid-test", PAID, "보통", paidPrice, "1.5"),
+                        new AiSettings.Model("free-test", FREE, "무료", freePrice, "0")));
     }
 
     @Test
@@ -83,21 +82,23 @@ class AiRoutingPolicyTests {
     void invalidConfigurationFailsClosedAndPricesRoundConservatively() {
         for (String invalid : new String[] {"", "-1", "NaN", "0", "1e9", null}) {
             var settings = config(ServerMode.PAID_FIRST, invalid, "0.1", invalid);
-            assertThat(settings.price("standard", PAID)).isNull();
-            assertThat(settings.price("standard", FREE)).isNull();
+            assertThat(settings.price("paid-test", PAID)).isNull();
+            assertThat(settings.price("free-test", FREE)).isNull();
             assertThat(settings.limit()).isZero();
         }
         var settings = config(ServerMode.PAID_FIRST, "0.0000001", "0", "8.0000009");
         assertThat(settings.price("other", PAID)).isNull();
-        assertThat(settings.price("standard", PAID).cost(1, 1)).isEqualTo(3);
-        assertThat(settings.price("standard", PAID).reserve(1, 1)).isEqualTo(4);
+        assertThat(settings.price("paid-test", PAID).cost(1, 1)).isEqualTo(3);
+        assertThat(settings.price("paid-test", PAID).reserve(1, 1)).isEqualTo(4);
         assertThat(settings.limit()).isEqualTo(8000000);
     }
 
     @Test
-    void displayNamesInServerConfigResolveToCanonicalModelIds() {
-        assertThat(new AiSettings.Model("Gemini 3.5 Flash-Lite", "0", "0").model())
-                .isEqualTo("gemini-3.5-flash-lite");
-        assertThat(new AiSettings.Model("test-model", "0", "0").model()).isEqualTo("test-model");
+    void modeChangeUsesMatchingProjectOnly() {
+        var settings = config(ServerMode.PAID_FIRST, "1", "0", "8");
+        assertThat(settings.resolve(new Preference(FREE_ONLY, "paid-test")).model())
+                .isEqualTo("free-test");
+        assertThat(settings.resolve(new Preference(AUTO_PAID_FIRST, "free-test")).model())
+                .isEqualTo("paid-test");
     }
 }

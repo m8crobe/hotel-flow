@@ -28,10 +28,8 @@ EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이�
 | hotel.sandbox.ttl | 14d | application.yml의 슬라이딩 만료 기간. 기존 HOTEL_TTL_MINUTES 설정은 더 이상 사용하지 않는다 |
 | HOTEL_MAX_ACTIVE_SANDBOXES | 100 | hotel.sandbox.max-active. 1 이상이며 모든 인스턴스에서 같은 값을 사용한다 |
 | HOTEL_CLEANUP_MS | 600000 | 만료 및 상한 초과 정리 주기(ms). 발급·초기화 때도 정리 |
-| GEMINI_PAID_API_KEY, GEMINI_PAID_MODEL | 비어 있음 | 유료 프로젝트 전용 키와 허용 모델 코드 |
-| GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS, GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS | 비어 있음 | 유료 모델의 입력·출력 100만 토큰당 보수적 USD 단가. 둘 다 양수여야 한다 |
-| GEMINI_FREE_API_KEY, GEMINI_FREE_MODEL | 비어 있음 | 무료 프로젝트 전용 키와 허용 모델 코드 |
-| GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS, GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS | 비어 있음 | 무료 모델의 입력·출력 100만 토큰당 USD 단가. 무료 조건 확인 후 각각 0을 명시한다 |
+| GEMINI_PAID_API_KEY, GEMINI_PAID_MODEL | 비어 있음 | 유료 프로젝트 전용 키와 초기 선택 모델 ID |
+| GEMINI_FREE_API_KEY, GEMINI_FREE_MODEL | 비어 있음 | 무료 프로젝트 전용 키와 초기 선택 모델 ID |
 | AI_ROUTING_MODE | PAID_FIRST | FREE_FIRST, PAID_ONLY도 허용 |
 | AI_PAID_SWITCH_THRESHOLD_USD | 8.00 | 서버 전체 전환 기준. 값이 유효하지 않으면 유료 차단 |
 | AI_MONTHLY_CREDIT_USD | 10.00 | 현황 화면에서 잔여액을 추정할 때 사용하는 월 크레딧 가정값. 실제 지급액을 확인해 조정한다. 유료 전환 한도는 별도다 |
@@ -41,7 +39,7 @@ EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이�
 | AI_MAX_OUTPUT_TOKENS | 1024 | 회차당 최대 출력, 1~8192 |
 | OPS_ADMIN_KEY | 비어 있음 | 서버 전용 고강도 비밀. 미설정 시 관리자 접근 차단 |
 
-키와 모델 코드, 경로별 입력·출력 단가가 모두 유효해야 해당 외부 경로가 활성화된다. 빈 값이면 규칙 기반 요약을 사용할 수 있다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
+키와 허용 목록의 모델별 단가가 유효해야 해당 경로가 열리며, 기본 모델 변수가 비어 있거나 목록에 없으면 경로의 첫 항목을 선택한다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
 
 ## Step 4-A 무료 배포 구성
 
@@ -122,14 +120,12 @@ Maven 3.9.11과 JDK 21로 패키징하고 JRE 21 이미지에 JAR만 복사한�
 
 처음에는 [격리된 라이브 테스트](TEST_REPORT.md#선택적-gemini-검증)로 유료와 무료 프로젝트를 하나씩 확인한다. 공개 서버에서 유료 경로를 열면 모든 방문자가 전역 예산을 공유한다. 앱 추정 한도는 공급자의 실제 결제 차단을 보장하지 않는다.
 
-Compose는 `HF_PAID_INPUT_USD_PER_MILLION_TOKENS`와 `HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS`를 API 컨테이너의 해당 `GEMINI_PAID_*` 변수로 넘긴다. Spring에 두 이름이 모두 주어지면 `HF_PAID_*` 단가가 우선한다. 셸에 같은 이름을 내보내 두면 Compose가 `deploy/.env`보다 셸 값을 우선하므로 확인한다. 단가 변경 후에는 API 컨테이너를 다시 생성한다. 다음 명령으로 다시 생성하고 적용된 단가 두 개만 확인할 수 있다.
+기존 서버에서는 API와 웹을 함께 다시 빌드한다. `deploy/.env`의 키·사이트 주소·DB 비밀번호·예산은 보존한다. 모델 변수는 초기 선택용이다. 이전의 `*_USD_PER_MILLION_TOKENS` 환경변수는 더 이상 사용하지 않는다. 단가는 [모델별 허용 목록](AI_DESIGN.md#모델-허용-목록과-단가)에서 변경한 후 API를 다시 빌드한다.
 
 ```sh
-(
-  cd deploy || exit 1
-  docker compose up -d --force-recreate api
-  docker compose exec api printenv GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS
-)
+cd deploy
+docker compose config --quiet
+docker compose up -d --build api web
 ```
 
 위 프로젝트별 한도와 단가를 확인한 후 기존 `deploy/.env`에 필요한 항목을 추가한다. 기존 DB 비밀번호와 사이트 주소를 보존한다. `deploy/compose.yaml`에 `HF_PAID_API_KEY` 매핑이 포함된 버전부터 지원한다.
@@ -137,9 +133,7 @@ Compose는 `HF_PAID_INPUT_USD_PER_MILLION_TOKENS`와 `HF_PAID_OUTPUT_USD_PER_MIL
 | 설정 | 유료 프로젝트 | 무료 프로젝트 |
 |---|---|---|
 | 별도 키 | `HF_PAID_API_KEY` | `HF_FREE_API_KEY` |
-| 모델 ID | `HF_PAID_MODEL` | `HF_FREE_MODEL` |
-| 입력 100만 토큰당 USD | `HF_PAID_INPUT_USD_PER_MILLION_TOKENS` 양수 | `HF_FREE_INPUT_USD_PER_MILLION_TOKENS=0` |
-| 출력 100만 토큰당 USD | `HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS` 양수 | `HF_FREE_OUTPUT_USD_PER_MILLION_TOKENS=0` |
+| 초기 모델 ID | `HF_PAID_MODEL` | `HF_FREE_MODEL` |
 
 - `HF_PAID_SWITCH_THRESHOLD_USD`는 이 서버 전체의 유료 전환 기준이다. 생략하거나 비워 두면 0으로 잠긴다. `HF_MONTHLY_CREDIT_USD`는 직접 확인한 Gemini 크레딧의 표시용 값이며 기본값은 0이다. AWS 크레딧은 별도로 관리한다.
 - `deploy/`에서 `docker compose config --quiet`로 검사한다. 백엔드 코드도 변경한 경우 `docker compose up -d --build --no-deps api`를 쓴다. 환경변수만 바꾼 경우 `docker compose up -d --no-deps api`로 적용한다. 유료 중단 시 전환 기준을 다시 0으로 지정해 적용한다.

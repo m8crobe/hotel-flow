@@ -87,7 +87,6 @@ class AiModelRunner {
             String request,
             Preference pref,
             String question,
-            boolean notice,
             AxComparison.Frame frame) {
         long start = System.nanoTime();
         var base = frame == null ? reads.summary(context) : frame.base();
@@ -114,8 +113,8 @@ class AiModelRunner {
                         || safety.reservation(question) != null;
         for (Route route : routing.candidates(pref.mode())) {
             String q = route == FREE ? safety.freeIntent(question) : question;
-            if (route == FREE && (!notice || q == null)) {
-                String why = notice ? "FREE_DATA_DENIED" : "FREE_NOTICE_REQUIRED";
+            if (route == FREE && q == null) {
+                String why = "FREE_DATA_DENIED";
                 guard.skip(request, route, why);
                 ai.audit(request, why);
                 if (usage.calls == 0 && usage.reason.equals("MODE")) usage.reason = why;

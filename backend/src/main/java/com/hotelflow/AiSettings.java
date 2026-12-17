@@ -5,7 +5,7 @@ import static com.hotelflow.AiRoutingPolicy.*;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.math.*;
-import java.util.Map;
+import java.util.List;
 
 @ConfigurationProperties("hotel-flow.ai")
 record AiSettings(
@@ -17,25 +17,61 @@ record AiSettings(
         int ipDailyLimit,
         int dailyLimit,
         int maxOutputTokens,
-        Map<String, Models> modelAllowlist) {
+        String defaultPaidModel,
+        String defaultFreeModel,
+        List<Model> modelAllowlist) {
     AiSettings {
         if (krwPerUsd.signum() <= 0
                 || maxOutputTokens < 1
                 || maxOutputTokens > 8192
-                || !modelAllowlist.containsKey("standard")
-                || modelAllowlist.keySet().stream()
-                        .anyMatch(k -> !k.matches("[a-z][a-z0-9-]{0,39}")))
-            throw new IllegalArgumentException("Invalid AI limits or aliases");
+                || modelAllowlist.isEmpty()
+                || modelAllowlist.stream().map(Model::model).distinct().count()
+                        != modelAllowlist.size()
+                || modelAllowlist.stream().noneMatch(m -> m.route() == Route.PAID)
+                || modelAllowlist.stream().noneMatch(m -> m.route() == Route.FREE))
+            throw new IllegalArgumentException("Invalid AI limits or models");
+        modelAllowlist = List.copyOf(modelAllowlist);
     }
 
-    record Models(Model paid, Model free) {}
-
-    record Model(String model, String inputUsdPerMillionTokens, String outputUsdPerMillionTokens) {
-        // Normalize a display name from server configuration, never a user-supplied alias.
+    record Model(
+            String model,
+            Route route,
+            String costLevel,
+            String inputUsdPerMillionTokens,
+            String outputUsdPerMillionTokens) {
         Model {
-            if (model != null && model.matches("(?i)gemini [0-9]+(?:\\.[0-9]+)? [a-z][a-z0-9-]*"))
-                model = model.toLowerCase(java.util.Locale.ROOT).replace(' ', '-');
+            if (model == null
+                    || !model.matches("[A-Za-z0-9._-]{1,100}")
+                    || route == null
+                    || route == Route.FALLBACK
+                    || costLevel == null
+                    || costLevel.isBlank()) throw new IllegalArgumentException("Invalid AI model");
         }
+    }
+
+    boolean allowed(String id, Route route) {
+        return modelAllowlist.stream().anyMatch(m -> m.model().equals(id) && m.route() == route);
+    }
+
+    String defaultModel(Route route) {
+        String configured = route == Route.PAID ? defaultPaidModel : defaultFreeModel;
+        if (configured != null) {
+            String id = configured.strip().toLowerCase(java.util.Locale.ROOT).replace(' ', '-');
+            if (allowed(id, route)) return id;
+        }
+        return modelAllowlist.stream()
+                .filter(m -> m.route() == route)
+                .findFirst()
+                .orElseThrow()
+                .model();
+    }
+
+    // Old sessions stored a routing alias. Resolve it without discarding chat history.
+    Preference resolve(Preference saved) {
+        Mode mode = saved == null ? defaultUserMode : saved.mode();
+        Route route = mode == Mode.FREE_ONLY ? Route.FREE : Route.PAID;
+        String id = saved == null ? null : saved.model();
+        return new Preference(mode, allowed(id, route) ? id : defaultModel(route));
     }
 
     record Price(String model, BigDecimal input, BigDecimal output) {
@@ -72,13 +108,16 @@ record AiSettings(
         }
     }
 
-    Price price(String alias, Route route) {
+    Price price(String id, Route route) {
         if (route == Route.FALLBACK) return new Price("rules", BigDecimal.ZERO, BigDecimal.ZERO);
-        Models models = modelAllowlist.get(alias);
-        if (models == null) return null;
-        Model m = route == Route.PAID ? models.paid() : models.free();
-        if (m == null || m.model() == null || !m.model().matches("[A-Za-z0-9._-]{1,100}"))
-            return null;
+        if (route == Route.FREE && allowed(id, Route.PAID))
+            return price(defaultModel(Route.FREE), route);
+        Model m =
+                modelAllowlist.stream()
+                        .filter(row -> row.route() == route && row.model().equals(id))
+                        .findFirst()
+                        .orElse(null);
+        if (m == null) return null;
         try {
             var input = decimal(m.inputUsdPerMillionTokens()).setScale(6, RoundingMode.UP);
             var output = decimal(m.outputUsdPerMillionTokens()).setScale(6, RoundingMode.UP);

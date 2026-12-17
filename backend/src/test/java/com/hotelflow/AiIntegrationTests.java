@@ -36,17 +36,25 @@ import java.util.concurrent.*;
             "hotel.sandbox.starts-per-minute=2",
             "hotel.seed-groups=0",
             "hotel.initial-time=2026-06-18T15:00:00",
-            "hotel-flow.ai.model-allowlist.second.paid.model=alternate",
-            "hotel-flow.ai.model-allowlist.second.paid.input-usd-per-million-tokens=2",
-            "hotel-flow.ai.model-allowlist.second.paid.output-usd-per-million-tokens=4",
             "GEMINI_PAID_API_KEY=",
             "GEMINI_FREE_API_KEY=",
             "GEMINI_PAID_MODEL=test-paid",
             "GEMINI_FREE_MODEL=test-free",
-            "HF_PAID_INPUT_USD_PER_MILLION_TOKENS=1",
-            "HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS=2",
-            "GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS=0",
-            "GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS=0",
+            "hotel-flow.ai.model-allowlist[0].model=test-paid",
+            "hotel-flow.ai.model-allowlist[0].route=PAID",
+            "hotel-flow.ai.model-allowlist[0].cost-level=test",
+            "hotel-flow.ai.model-allowlist[0].input-usd-per-million-tokens=1",
+            "hotel-flow.ai.model-allowlist[0].output-usd-per-million-tokens=2",
+            "hotel-flow.ai.model-allowlist[1].model=test-free",
+            "hotel-flow.ai.model-allowlist[1].route=FREE",
+            "hotel-flow.ai.model-allowlist[1].cost-level=test",
+            "hotel-flow.ai.model-allowlist[1].input-usd-per-million-tokens=0",
+            "hotel-flow.ai.model-allowlist[1].output-usd-per-million-tokens=0",
+            "hotel-flow.ai.model-allowlist[2].model=alternate",
+            "hotel-flow.ai.model-allowlist[2].route=PAID",
+            "hotel-flow.ai.model-allowlist[2].cost-level=test",
+            "hotel-flow.ai.model-allowlist[2].input-usd-per-million-tokens=2",
+            "hotel-flow.ai.model-allowlist[2].output-usd-per-million-tokens=4",
             "AI_PAID_SWITCH_THRESHOLD_USD=8.00",
             "AI_ROUTING_MODE=PAID_FIRST",
             "AI_MAX_OUTPUT_TOKENS=1024",
@@ -137,7 +145,7 @@ class AiIntegrationTests {
     @Autowired AiSettings settings;
     Hotel.Session session;
     String s;
-    final Preference pref = new Preference(Mode.AUTO_PAID_FIRST, "standard");
+    final Preference pref = new Preference(Mode.AUTO_PAID_FIRST, "test-paid");
 
     @BeforeEach
     void init() {
@@ -152,7 +160,7 @@ class AiIntegrationTests {
 
     @Test
     void onlyOneConcurrentHoldAndSingleSettlement() throws Exception {
-        long estimate = settings.price("standard", PAID).reserve(10000, 1024);
+        long estimate = settings.price("test-paid", PAID).reserve(10000, 1024);
         long spent = settings.limit() - estimate;
         sql.update("UPDATE hotel.ai_budget_state SET spent=?", spent);
         String b = sessions.create(new Hotel.CreateSandbox(null, 12L)).sandbox().sandboxId();
@@ -369,7 +377,7 @@ class AiIntegrationTests {
         responses.add(answer("S1"));
         assertThat(chat("monthly", "이번 달은?", true).path("answer").asText())
                 .contains("이번 달 순매출은 500,000원");
-        ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "standard"));
+        ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "test-paid"));
         assertThat(chat("offline", "현재매출얼마냐고 물었어", false).path("answer").asText())
                 .contains("18,500,000원");
         assertThat(chat("today", "오늘은?", false).path("answer").asText())
@@ -383,7 +391,7 @@ class AiIntegrationTests {
 
     @Test
     void freeFollowupUsesOnlySanitizedCurrentIntent() throws Exception {
-        ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
         responses.add(answer("S1"));
         responses.add(answer("S1"));
         chat("first", "표식정보 현재 매출 얼마야", true);
@@ -429,7 +437,7 @@ class AiIntegrationTests {
                 .isEqualTo("getTomorrowCapacityCheck");
         assertThat(summaryOnly.at("/sources/1/section").asText()).isEqualTo("2026-06-19 · 2인");
 
-        ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
         responses.add(function("getTomorrowCapacityCheck", Map.of("guestCount", 3)));
         responses.add(answer("S2"));
         var wrongCount = chat("wrong-count", q, true);
@@ -494,6 +502,58 @@ class AiIntegrationTests {
         assertThat(ai.history(s, 20)).hasSize(3);
         assertThat(ledger.state().spent()).isEqualTo(8000000);
         assertThat(ledger.state().reserved()).isZero();
+    }
+
+    @Test
+    void selectedModelIsScopedAndBilledAtItsOwnRates() throws Exception {
+        String path = "/api/sandboxes/current/ai-preference";
+        var other = sessions.create(new Hotel.CreateSandbox(null, 8L));
+        ai.prefer(s, new Preference(Mode.AUTO_PAID_FIRST, "standard"));
+        mvc.perform(get("/api/ai/status").header("X-Sandbox-Token", session.token()))
+                .andExpect(jsonPath("$.preference.model").value("test-paid"));
+        for (String id : List.of("standard", "test-free", "not-listed")) {
+            mvc.perform(
+                            patch(path)
+                                    .header("X-Sandbox-Token", session.token())
+                                    .contentType("application/json")
+                                    .content(json.writeValueAsString(Map.of("model", id))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("AI_MODEL_DENIED"));
+        }
+        responses.add(answer("S1"));
+        assertThat(chat("base", "운영 현황", false).at("/metadata/model").asText())
+                .isEqualTo("test-paid");
+        mvc.perform(
+                        patch(path)
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content("{\"model\":\"alternate\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.effectiveModel").value("alternate"));
+        responses.add(answer("S1"));
+        var result = chat("custom", "청소 현황", false);
+        assertThat(result.at("/metadata/estimatedUsd").decimalValue())
+                .isEqualByComparingTo("0.000260");
+        assertThat(result.at("/metadata/model").asText()).isEqualTo("alternate");
+        assertThat(
+                        sql.queryForObject(
+                                "SELECT count(*) FROM hotel.ai_usage_log WHERE"
+                                    + " model_code='alternate' AND input_rate=2 AND output_rate=4"
+                                    + " AND estimate>260 AND state='SETTLED'",
+                                Integer.class))
+                .isOne();
+        assertThat(ledger.state().spent()).isEqualTo(390);
+        assertThat(ledger.state().reserved()).isZero();
+        assertThat(ai.history(s, 20)).hasSize(2);
+        mvc.perform(get("/api/ai/status").header("X-Sandbox-Token", other.token()))
+                .andExpect(jsonPath("$.preference.model").value("test-paid"));
+        mvc.perform(
+                        patch(path)
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content("{\"mode\":\"FREE_ONLY\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.preference.model").value("test-free"));
     }
 
     @Test
@@ -627,17 +687,18 @@ class AiIntegrationTests {
         assertThat(sent).isEmpty();
         responses.add(answer("S1"));
         chat("initial", "유료표식 운영 현황", true);
-        ai.prefer(s, new Preference(Mode.AUTO_PAID_FIRST, "second"));
+        ai.prefer(s, new Preference(Mode.AUTO_PAID_FIRST, "alternate"));
         responses.add(answer("S1"));
         assertThat(chat("alternate", "청소 현황", false).at("/metadata/model").asText())
                 .isEqualTo("alternate");
         assertThat(sent.getLast()).contains("alternate", "운영").doesNotContain("이전 지침", "유료표식");
-        ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
-        assertThat(chat("notice", "청소 현황", false).at("/metadata/reason").asText())
-                .isEqualTo("FREE_NOTICE_REQUIRED");
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
+        responses.add(answer("S1"));
+        assertThat(chat("notice", "청소 현황", false).at("/metadata/apiType").asText())
+                .isEqualTo("FREE");
         responses.add(answer("S1"));
         chat("free", "내일 객실 현황", true);
-        assertThat(sent).hasSize(3);
+        assertThat(sent).hasSize(4);
         assertThat(sent.getLast()).contains("test-free").doesNotContain("유료표식");
         assertThat(ai.history(s, 20)).hasSize(5);
     }
@@ -684,7 +745,7 @@ class AiIntegrationTests {
 
     @Test
     void questionLimitAndSessionQuota() throws Exception {
-        ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "standard"));
+        ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "test-paid"));
         chat("ok", "가".repeat(500), false);
         mvc.perform(
                         post("/api/ai/chat")
@@ -725,10 +786,11 @@ class AiIntegrationTests {
     }
 
     @Test
-    void missingUsageRemainsReservedAndCannotBeBypassedWithAnotherAlias() throws Exception {
+    void missingUsageRemainsReservedAndCannotBeBypassedWithAnotherModel() throws Exception {
         var missing = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(answer("S1"));
         missing.remove("usageMetadata");
         responses.add(missing.toString());
+        responses.add(answer("S1"));
         assertThat(chat("unknown", "운영 현황", false).at("/metadata/usageUncertain").asBoolean())
                 .isTrue();
         assertThat(ledger.state().reserved()).isPositive();
@@ -737,15 +799,15 @@ class AiIntegrationTests {
                         patch("/api/sandboxes/current/ai-preference")
                                 .header("X-Sandbox-Token", session.token())
                                 .contentType("application/json")
-                                .content("{\"model\":\"second\",\"mode\":\"AUTO_PAID_FIRST\"}"))
+                                .content("{\"model\":\"alternate\",\"mode\":\"AUTO_PAID_FIRST\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.effectiveRoute").value("FALLBACK"));
-        assertThat(sent).hasSize(1);
+                .andExpect(jsonPath("$.effectiveRoute").value("FREE"));
+        assertThat(sent).hasSize(2);
     }
 
     @Test
     void paidContextUsesOnlyPreviousSixTurns() throws Exception {
-        ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "standard"));
+        ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "test-paid"));
         for (String topic : List.of("예약", "청소", "병목", "할증", "통계", "시설", "위약금"))
             chat(UUID.randomUUID().toString(), topic + " 이력표식", false);
         ai.prefer(s, pref);

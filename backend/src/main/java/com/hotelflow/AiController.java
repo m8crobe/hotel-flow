@@ -25,9 +25,9 @@ import java.util.*;
 @SecurityRequirement(name = "sandbox")
 @RequestMapping("/api")
 class AiController {
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties("freeNoticeAcknowledged")
     record Question(
             @Schema(maxLength = 500, example = "현재 호텔의 청소 병목을 알려줘") String question,
-            @Schema(description = "무료 경로 데이터 고지를 확인한 경우에만 true") boolean freeNoticeAcknowledged,
             AxComparison.Selection comparison) {}
 
     record Budget(
@@ -41,7 +41,8 @@ class AiController {
     record AiStatus(
             Budget budget,
             Preference preference,
-            Set<String> allowedModels,
+            List<AiSettings.Model> allowedModels,
+            String effectiveModel,
             ServerMode routingMode,
             Route effectiveRoute,
             Map<Route, String> restrictions,
@@ -88,23 +89,27 @@ class AiController {
     }
 
     private Preference preference(String s) {
-        var saved = ai.preference(s);
-        return saved != null ? saved : new Preference(settings.defaultUserMode(), "standard");
+        return settings.resolve(ai.preference(s));
     }
 
-    @Operation(summary = "내 AI 모드와 모델 별칭 수정")
+    @Operation(summary = "내 AI 모드와 모델 ID 수정")
     @PatchMapping("/sandboxes/current/ai-preference")
     @Transactional(noRollbackFor = Problem.class)
     AiStatus update(Principal user, @RequestBody Preference input) {
         String s = user.getName();
         var previous = preference(s);
         require(input.mode() != null || input.model() != null, "INVALID_INPUT");
-        String model = input.model() == null ? previous.model() : input.model();
-        if (!settings.modelAllowlist().containsKey(model)) {
+        Mode mode = input.mode() == null ? previous.mode() : input.mode();
+        Route target = mode == Mode.FREE_ONLY ? FREE : PAID;
+        String model =
+                input.model() == null
+                        ? settings.resolve(new Preference(mode, previous.model())).model()
+                        : input.model();
+        if (!settings.allowed(model, target)) {
             ai.audit(null, "AI_MODEL_DENIED");
             throw new Problem(400, "AI_MODEL_DENIED");
         }
-        ai.prefer(s, new Preference(input.mode() == null ? previous.mode() : input.mode(), model));
+        ai.prefer(s, new Preference(mode, model));
         ai.audit(null, "PREFERENCE_UPDATED");
         return status(user);
     }
@@ -142,7 +147,8 @@ class AiController {
                         state.stopped(),
                         state.month().equals(state.period())),
                 p,
-                settings.modelAllowlist().keySet(),
+                settings.modelAllowlist(),
+                settings.price(p.model(), route).model(),
                 settings.routingMode(),
                 route,
                 reasons,
@@ -179,12 +185,7 @@ class AiController {
                     frame.version().equals(selection.version()) && frame.question().equals(q),
                     "AX_CHANGED");
         }
-        String fingerprint =
-                History.hash(
-                        body.freeNoticeAcknowledged()
-                                + "|"
-                                + q
-                                + (frame == null ? "" : "|" + frame.version()));
+        String fingerprint = History.hash(q + "|" + (frame == null ? "" : frame.version()));
         AiBudgetGuardService.Admission admission;
         try {
             admission =
@@ -213,7 +214,6 @@ class AiController {
                                 admission.request(),
                                 preference(s),
                                 question,
-                                body.freeNoticeAcknowledged(),
                                 frame);
         if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
             throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");

@@ -33,10 +33,21 @@ import java.util.concurrent.*;
             "hotel.initial-time=2026-06-18T15:00:00",
             "GEMINI_PAID_MODEL=stub-paid",
             "GEMINI_FREE_MODEL=stub-free",
-            "HF_PAID_INPUT_USD_PER_MILLION_TOKENS=1",
-            "HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS=2",
-            "GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS=0",
-            "GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS=0",
+            "hotel-flow.ai.model-allowlist[0].model=stub-paid",
+            "hotel-flow.ai.model-allowlist[0].route=PAID",
+            "hotel-flow.ai.model-allowlist[0].cost-level=test",
+            "hotel-flow.ai.model-allowlist[0].input-usd-per-million-tokens=1",
+            "hotel-flow.ai.model-allowlist[0].output-usd-per-million-tokens=2",
+            "hotel-flow.ai.model-allowlist[1].model=stub-free",
+            "hotel-flow.ai.model-allowlist[1].route=FREE",
+            "hotel-flow.ai.model-allowlist[1].cost-level=test",
+            "hotel-flow.ai.model-allowlist[1].input-usd-per-million-tokens=0",
+            "hotel-flow.ai.model-allowlist[1].output-usd-per-million-tokens=0",
+            "hotel-flow.ai.model-allowlist[2].model=alternate",
+            "hotel-flow.ai.model-allowlist[2].route=PAID",
+            "hotel-flow.ai.model-allowlist[2].cost-level=test",
+            "hotel-flow.ai.model-allowlist[2].input-usd-per-million-tokens=2",
+            "hotel-flow.ai.model-allowlist[2].output-usd-per-million-tokens=4",
             "AI_PAID_SWITCH_THRESHOLD_USD=8.00",
             "AI_MONTHLY_CREDIT_USD=10.00",
             "AI_ROUTING_MODE=PAID_FIRST",
@@ -279,7 +290,7 @@ AND guest_name LIKE ? AND special_request LIKE ?
                     .extracting(Map.Entry::getKey)
                     .containsExactlyInAnyOrder("virtualAt", "actorType", "eventType", "result");
         assertThat(payload(1).at("/sources/1/data")).isEqualTo(steps);
-        preference("FREE_ONLY", "standard", 200);
+        preference("FREE_ONLY", "stub-free", 200);
         chat(own + " 예약 처리 과정", "FALLBACK", "FREE_DATA_DENIED");
         model.answer("S1");
         chat("객실 현황", "FREE", "OK");
@@ -424,7 +435,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         sql.update("UPDATE hotel.ops_admin_attempt SET blocked_until=now()-interval '1 second'");
         assertThat(admin("stop", ADMIN, null, 200).required("stopped").asBoolean()).isTrue();
         assertThat(ledger.state().stopped()).isTrue();
-        var preference = preference("AUTO_PAID_FIRST", "standard", 200);
+        var preference = preference("AUTO_PAID_FIRST", "stub-paid", 200);
         assertThat(preference.path("effectiveRoute").asText()).isEqualTo("FALLBACK");
         chat("운영 현황", "FALLBACK", "KILL_SWITCH");
         assertThat(model.received).isEmpty();
@@ -472,7 +483,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         tools.getOperationsSummary();
         var data = safety.data(question, List.of(), tools.sources());
         int bytes = AiModelRunner.inputBound(data, tools.callbacks());
-        return settings.price("standard", PAID).reserve(bytes, settings.maxOutputTokens());
+        return settings.price("stub-paid", PAID).reserve(bytes, settings.maxOutputTokens());
     }
 
     @Test
@@ -521,23 +532,24 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         // limit.
         sql.update("UPDATE hotel.ai_budget_state SET spent=?", LIMIT);
         expectedSpent = LIMIT;
-        var status = preference("AUTO_PAID_FIRST", "standard", 200);
+        var status = preference("AUTO_PAID_FIRST", "stub-paid", 200);
         assertThat(status.path("effectiveRoute").asText()).isEqualTo("FREE");
         assertThat(status.at("/restrictions/PAID").asText()).isEqualTo("BUDGET_LOCK");
         assertThat(preference("AUTO_PAID_FIRST", "not-allowed", 400).path("code").asText())
                 .isEqualTo("AI_MODEL_DENIED");
         assertThat(get(a, "/ai/status", 200).at("/preference/model").asText())
-                .isEqualTo("standard");
+                .isEqualTo("stub-paid");
+        model.answer("S1");
         var noNotice = ask(a, "객실 확인", false);
-        assertThat(noNotice.at("/metadata/apiType").asText()).isEqualTo("FALLBACK");
-        assertThat(model.received).hasSize(2);
+        assertThat(noNotice.at("/metadata/apiType").asText()).isEqualTo("FREE");
+        assertThat(model.received).hasSize(3);
         assertThat(
                         sql.queryForList(
                                 "SELECT reason FROM hotel.ai_switch_history WHERE request_id=?"
                                         + " ORDER BY seq",
                                 String.class,
                                 noNotice.at("/metadata/requestId").asText()))
-                .containsSubsequence("BUDGET_LOCK", "FREE_NOTICE_REQUIRED");
+                .containsSubsequence("BUDGET_LOCK", "OK");
         model.answer("S1");
         chat("청소 현황", "FREE", "OK");
         assertThat(payload(2).required("history").size()).isZero();
@@ -556,10 +568,10 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         chat("객실 현황", "FALLBACK", "COOLDOWN");
         assertThat(model.received)
                 .extracting(ScriptedChatModel.Received::model)
-                .containsExactly("stub-paid", "stub-free", "stub-free", "stub-free");
+                .containsExactly("stub-paid", "stub-free", "stub-free", "stub-free", "stub-free");
         var history = get(a, HISTORY, 200);
         assertThat(history.findValuesAsText("apiType"))
-                .containsExactly("FREE", "PAID", "FALLBACK", "FREE", "FALLBACK", "FALLBACK");
+                .containsExactly("FREE", "PAID", "FREE", "FREE", "FALLBACK", "FALLBACK");
         assertThat(history.findValuesAsText("question"))
                 .containsExactly("제외표식 객실 현황", q, "객실 확인", "청소 현황", "지연 현황", "객실 현황");
         assertThat(
@@ -583,7 +595,8 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                                 String.class))
                 .containsSubsequence("BUDGET_LOCK", "OK", "HTTP_429", "COOLDOWN");
         assertThat(audit())
-                .contains("AI_MODEL_DENIED", "FREE_NOTICE_REQUIRED")
+                .contains("AI_MODEL_DENIED")
+                .doesNotContain("FREE_NOTICE_REQUIRED")
                 .doesNotContain("TOOL_CALLED");
     }
 
@@ -698,8 +711,8 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
             assertThat(
                             count(
                                     "SELECT count(*) FROM hotel.ai_security_audit_log WHERE"
-                                        + " request_id=? AND reason IN"
-                                        + " ('TOOL_CALLED','TOOLS_REGISTERED','LOCAL_READ')",
+                                            + " request_id=? AND reason IN"
+                                            + " ('TOOL_CALLED','TOOLS_REGISTERED','LOCAL_READ')",
                                     reply.at("/metadata/requestId").asText()))
                     .isZero();
         }
@@ -776,8 +789,11 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                 .isEqualByComparingTo("2");
         assertThat(result.at("/budget/thresholdUsd").decimalValue()).isEqualByComparingTo("8");
         assertThat(result.at("/effectiveRoute").asText()).isEqualTo("FREE");
-        excludes(result.toString(), "stub-paid", "stub-free", "ipHash", "requestId");
-        preference("FALLBACK_SIMULATION", "standard", 200);
+        assertThat(result.at("/effectiveModel").asText()).isEqualTo("stub-free");
+        assertThat(result.path("allowedModels").findValuesAsText("model"))
+                .containsExactly("stub-paid", "stub-free", "alternate");
+        excludes(result.toString(), "ipHash", "requestId", ADMIN, PAID_KEY, FREE_KEY);
+        preference("FALLBACK_SIMULATION", "stub-paid", 200);
         var last = chat("내가 방금 만든 예약은 현재 어떤 업무 단계에 있어?", "FALLBACK", "MODE");
         assertThat(last.path("answer").asText()).contains(own);
         assertThat(last.at("/sources/1/data").size()).isPositive();
@@ -785,7 +801,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
 
     @Test
     void offlineRatesUseNewDataAfterRejectedChange() throws Exception {
-        preference("FALLBACK_SIMULATION", "standard", 200);
+        preference("FALLBACK_SIMULATION", "stub-paid", 200);
         chat("12월 21일 금액 20,000원으로 바꿔줘", "FALLBACK", "INPUT_BLOCKED");
         var result = chat("12월 21일 2인 1박 객실 가격과 잔여 수량", "FALLBACK", "MODE");
         var offers =

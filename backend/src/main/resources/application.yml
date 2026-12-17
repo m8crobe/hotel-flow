@@ -40,16 +40,14 @@ hotel-flow:
     ip-daily-limit: ${AI_IP_DAILY_LIMIT:100}
     daily-limit: ${AI_DAILY_LIMIT:1000}
     max-output-tokens: ${AI_MAX_OUTPUT_TOKENS:1024}
+    default-paid-model: "${GEMINI_PAID_MODEL:}"
+    default-free-model: "${GEMINI_FREE_MODEL:}"
     model-allowlist:
-      standard:
-        paid:
-          model: "${GEMINI_PAID_MODEL:}"
-          input-usd-per-million-tokens: "${HF_PAID_INPUT_USD_PER_MILLION_TOKENS:${GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS:}}"
-          output-usd-per-million-tokens: "${HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS:${GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS:}}"
-        free:
-          model: "${GEMINI_FREE_MODEL:}"
-          input-usd-per-million-tokens: "${GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS:}"
-          output-usd-per-million-tokens: "${GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS:}"
+      - { model: gemini-3.8-flash, route: PAID, cost-level: 저렴, input-usd-per-million-tokens: "1.50", output-usd-per-million-tokens: "7.50" }
+      - { model: gemini-4-hydrogen, route: PAID, cost-level: 저렴, input-usd-per-million-tokens: "1.50", output-usd-per-million-tokens: "7.50" }
+      - { model: gemini-3.1-pro-preview, route: PAID, cost-level: 보통, input-usd-per-million-tokens: "2.00", output-usd-per-million-tokens: "12.00" }
+      - { model: gemini-4-neon, route: PAID, cost-level: 고가, input-usd-per-million-tokens: "3.00", output-usd-per-million-tokens: "15.00" }
+      - { model: gemini-3.5-flash-lite, route: FREE, cost-level: 무료, input-usd-per-million-tokens: "0", output-usd-per-million-tokens: "0" }
 
 springdoc:
   api-docs:

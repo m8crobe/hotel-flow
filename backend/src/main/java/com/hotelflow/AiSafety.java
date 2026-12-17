@@ -39,7 +39,7 @@ getTomorrowCapacityCheck(guestCount)를 먼저 호출하고 그 결과의 id를 
 sourceIds에는 사용한 이번 sources의 id만 넣는다. 본문에 임의 숫자를 쓰지 않는다. 서버가 정확한 수치와 출처를 붙인다.
 실행이나 완료를 주장하지 않는다. 근거가 부족하면 판단할 수 없다고 명시한다.
 """;
-    static final String FREE_NOTICE = "무료 API 모드(가상 데이터 전용 — 개인정보 입력 금지)";
+    static final String FREE_NOTICE = "무료 API로 전환되었습니다. 가상 데이터 전용이며 개인정보나 기밀을 입력하지 마세요.";
     static final String REDACTED = "[보호된 질문]";
     private static final Pattern RESERVATION =
             Pattern.compile("(?<![A-Za-z0-9])R[0-9]{6,12}(?![0-9])");

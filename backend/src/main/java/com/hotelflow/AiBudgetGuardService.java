@@ -71,7 +71,7 @@ class AiBudgetGuardService {
         long estimate = price.reserve(inputBound, settings.maxOutputTokens());
         if (route == PAID && estimate > settings.limit() - state.spent() - state.reserved())
             return skip(request, route, "BUDGET_INSUFFICIENT");
-        Ticket t = ticket(request, state, route, pref.model(), price, estimate);
+        Ticket t = ticket(request, state, route, price.model(), price, estimate);
         if (estimate > 0) ledger.hold(estimate);
         return new Attempt(t, null);
     }
@@ -117,7 +117,7 @@ class AiBudgetGuardService {
                         now.freeUntil(),
                         now.now());
         if (!ai.active(s, t.request())
-                || (saved != null && !pref.equals(saved))
+                || (saved != null && !pref.equals(settings.resolve(saved)))
                 || !t.period().equals(now.period())
                 || policy.exclusion(other, pref, t.route()) != null
                 || (t.route() == PAID && now.spent() + now.reserved() > settings.limit())) {

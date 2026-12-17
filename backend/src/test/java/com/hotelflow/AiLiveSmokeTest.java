@@ -39,10 +39,15 @@ class AiLiveSmokeTest extends AiHttpTestSupport {
         excludes(value, System.getenv("GEMINI_" + ROUTE + "_API_KEY"));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired AiSettings settings;
+
     @Test
     void approvedProjectReturnsGroundedReadAndSettlesUsage() throws Exception {
         var status =
-                preference("PAID".equals(ROUTE) ? "AUTO_PAID_FIRST" : "FREE_ONLY", "standard", 200);
+                preference(
+                        "PAID".equals(ROUTE) ? "AUTO_PAID_FIRST" : "FREE_ONLY",
+                        settings.defaultModel(AiRoutingPolicy.Route.valueOf(ROUTE)),
+                        200);
         assertThat(status.required("effectiveRoute").asText()).isEqualTo(ROUTE);
         var answer = ask(a, "내일 2인 객실 가용 현황을 확인해 주세요", true);
         assertThat(answer.at("/metadata/apiType").asText())
