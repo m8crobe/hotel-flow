@@ -33,8 +33,8 @@ import java.util.concurrent.*;
             "hotel.initial-time=2026-06-18T15:00:00",
             "GEMINI_PAID_MODEL=stub-paid",
             "GEMINI_FREE_MODEL=stub-free",
-            "GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS=1",
-            "GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS=2",
+            "HF_PAID_INPUT_USD_PER_MILLION_TOKENS=1",
+            "HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS=2",
             "GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS=0",
             "GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS=0",
             "AI_PAID_SWITCH_THRESHOLD_USD=8.00",
@@ -469,6 +469,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         var context = new SandboxContext(a.sandbox().sandboxId());
         var tools =
                 new HotelAiReadTools(context, reads, policies, reads.summary(context), null, json);
+        tools.getOperationsSummary();
         var data = safety.data(question, List.of(), tools.sources());
         int bytes = AiModelRunner.inputBound(data, tools.callbacks());
         return settings.price("standard", PAID).reserve(bytes, settings.maxOutputTokens());
@@ -662,6 +663,47 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                                 "SELECT count(*) FROM hotel.ai_security_audit_log WHERE"
                                         + " reason='TOOL_CALLED'"))
                 .isEqualTo(5);
+    }
+
+    @Test
+    void friendlyGreetingsCostNothing() throws Exception {
+        for (var q : List.of("안녕", "안녕하세요!", "하이", "반가워", "뭐 할 수 있어?")) {
+            var reply = chat(q, "FALLBACK", "GREETING");
+            assertThat(reply.path("answer").asText()).contains("안녕하세요", "매출");
+            assertThat(reply.at("/metadata/estimatedUsd").decimalValue()).isZero();
+            assertThat(reply.path("sources").size()).isZero();
+        }
+        chat("감사합니다", "FALLBACK", "THANKS");
+        assertThat(model.received).isEmpty();
+        assertThat(audit()).doesNotContain("TOOL_CALLED", "TOOLS_REGISTERED", "LOCAL_READ");
+    }
+
+    @Test
+    void revenueFollowUpAndExplicitTopicSwitch() throws Exception {
+        var paid =
+                count(
+                        "SELECT sum(amount) FROM hotel.payment_transaction WHERE sandbox_id=?",
+                        a.sandbox().sandboxId());
+        String value = String.format(java.util.Locale.KOREA, "%,d원", paid);
+        model.answer("S1");
+        model.answer("S1");
+        expectedSpent += 260;
+        assertThat(chat("현재 매출 얼마야", "PAID", "OK").path("answer").asText()).contains(value);
+        assertThat(chat("얼마냐고", "PAID", "OK").path("answer").asText()).contains(value);
+        assertThat(payload(1).path("history").size()).isOne();
+        assertThat(payload(1).path("question").asText()).contains("매출");
+        for (String q : List.of("아 참, 기하벡터 정의 알려줘", "저녁 메뉴 추천", "파라다이스호텔 얼마야?", "코딩 해줘")) {
+            var reply = chat(q, "FALLBACK", "OUT_OF_SCOPE");
+            assertThat(reply.path("sources").size()).isZero();
+            assertThat(
+                            count(
+                                    "SELECT count(*) FROM hotel.ai_security_audit_log WHERE"
+                                        + " request_id=? AND reason IN"
+                                        + " ('TOOL_CALLED','TOOLS_REGISTERED','LOCAL_READ')",
+                                    reply.at("/metadata/requestId").asText()))
+                    .isZero();
+        }
+        assertThat(model.received).hasSize(2);
     }
 
     @Test

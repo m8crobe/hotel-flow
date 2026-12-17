@@ -103,6 +103,7 @@ WITH days AS (
            sum(amount) FILTER (WHERE kind IN ('PAYMENT','ADDITIONAL')) AS payments,
            sum(amount) FILTER (WHERE kind='REFUND') AS refunds
     FROM hotel.payment_transaction WHERE sandbox_id=#{s}
+      AND paid_at <= (SELECT virtual_now FROM hotel.sandbox WHERE sandbox_id=#{s})
       AND paid_at>=#{from} AND paid_at<#{to}::date+1 GROUP BY paid_at::date
 ), activity AS (
     SELECT e.virtual_at::date AS day,

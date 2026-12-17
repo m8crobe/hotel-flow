@@ -7,11 +7,43 @@ import static com.hotelflow.AiRoutingPolicy.Route.*;
 import static org.assertj.core.api.Assertions.*;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.math.BigDecimal;
 import java.util.Map;
 
 class AiRoutingPolicyTests {
+    @Test
+    void deployedRatesOverrideLegacyVariablesInApplicationYaml() throws Exception {
+        var env =
+                new MockEnvironment()
+                        .withProperty("GEMINI_PAID_MODEL", "test-paid")
+                        .withProperty("GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS", "3")
+                        .withProperty("GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS", "15");
+        for (var source :
+                new YamlPropertySourceLoader()
+                        .load("app", new ClassPathResource("application.yml")))
+            env.getPropertySources().addLast(source);
+        var legacy =
+                Binder.get(env)
+                        .bind("hotel-flow.ai", AiSettings.class)
+                        .get()
+                        .price("standard", PAID);
+        assertThat(legacy.cost(1246, 941)).isEqualTo(17853);
+        env.setProperty("HF_PAID_INPUT_USD_PER_MILLION_TOKENS", "1.5");
+        env.setProperty("HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS", "5");
+        var deployed =
+                Binder.get(env)
+                        .bind("hotel-flow.ai", AiSettings.class)
+                        .get()
+                        .price("standard", PAID);
+        assertThat(deployed.cost(1246, 941)).isEqualTo(6574);
+        assertThat(deployed.reserve(1246, 941)).isEqualTo(7889);
+    }
+
     private AiSettings config(
             ServerMode mode, String paidPrice, String freePrice, String threshold) {
         var models =

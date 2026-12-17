@@ -1,0 +1,219 @@
+package com.hotelflow;
+
+import static com.hotelflow.AiAnalysisResponse.Source;
+
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/** Only server-selected context can be carried from one turn into another. */
+final class AiDialogue {
+    enum Intent {
+        GENERAL,
+        OUT_OF_SCOPE,
+        REVENUE_TOTAL,
+        REVENUE_TODAY,
+        REVENUE_MONTH,
+        REVENUE_PERIOD
+    }
+
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final Pattern FOLLOW_UP =
+            Pattern.compile(
+                    "^(?:그럼|그러면|그래서|아니)?(?:얼마.*|이번달.*|오늘은.*|어제는.*|누적은.*|그객실.*|그방.*|왜(?:그래|그런|지연|늦|줄|늘|떨어|올|높|낮|그렇|이래|그랬|그럴|요|[?？]).*|왜|원인은.*|더자세히.*|다시알려.*|금액만.*|몇개.*|몇실.*|그건.*)$");
+    private static final Pattern SALES = Pattern.compile("매출|매상|판매액|수익|얼마벌|얼마나벌");
+    private static final Pattern ROOM = Pattern.compile("(?<![0-9])([1-9][0-9]{2,3})\\s*호");
+    private static final Pattern ANALYSIS =
+            Pattern.compile("원인|분석|개선|문제|위험|리스크|대책|조치|해결|왜|방안|추천|이유");
+
+    private AiDialogue() {}
+
+    record HistoryItem(List<String> topics, List<String> tools, boolean analysis) {}
+
+    static HistoryItem historyItem(AiMapper.Turn turn) {
+        var tools = new ArrayList<String>();
+        for (var source : turn.response().path("sources")) tools.add(source.path("tool").asText());
+        return new HistoryItem(AiSafety.topics(turn.question()), tools, analysis(turn.question()));
+    }
+
+    static String resolve(String question, List<AiMapper.Turn> history) {
+        String compact = question.replaceAll("\\s+", "");
+        if (SALES.matcher(compact).find() || !FOLLOW_UP.matcher(compact).matches()) return question;
+        String period = "";
+        for (var turn : history.reversed()) {
+            if (turn.response().path("sources").isEmpty()) break;
+            String prior = turn.question().replaceAll("\\s+", "");
+            if (period.isEmpty()) {
+                if (prior.contains("이번달") || prior.contains("금월") || prior.contains("이달"))
+                    period = "이번 달";
+                else if (prior.contains("오늘") || prior.contains("금일")) period = "오늘";
+                else if (prior.contains("누적")) period = "누적";
+                else if (prior.contains("어제")) period = "어제";
+                else if (prior.contains("일주일")) period = "최근 일주일";
+            }
+            if (SALES.matcher(prior).find()) {
+                if (compact.matches(".*(객실|그방|지연|청소|점유율|예약|요금|가격|취소율).*")) return question;
+                if (compact.matches(".*(오늘|이번달|누적|어제).*")) period = "";
+                return ("매출 " + period + " " + question).strip();
+            }
+            if (FOLLOW_UP.matcher(prior).matches()
+                    && AiSafety.topics(prior).stream()
+                            .noneMatch(
+                                    t ->
+                                            Set.of("객실", "예약", "청소", "지연", "점유율", "가격", "요금")
+                                                    .contains(t))) continue;
+            String context = String.join(" ", AiSafety.topics(turn.question()));
+            var room = ROOM.matcher(turn.question());
+            if (room.find()) context += " " + room.group(1) + "호";
+            else if (compact.contains("그객실") || compact.contains("그방")) {
+                var numbers = new HashSet<Integer>();
+                for (var source : turn.response().path("sources")) {
+                    var data = source.path("data");
+                    var rows = data.isArray() ? data : data.path("preparation");
+                    for (var row : rows)
+                        if (row.path("room").isInt()) numbers.add(row.path("room").asInt());
+                }
+                if (numbers.size() == 1) context += " " + numbers.iterator().next() + "호";
+            }
+            return (context + " " + question).strip();
+        }
+        return question;
+    }
+
+    static boolean analysis(String q) {
+        return ANALYSIS.matcher(q).find();
+    }
+
+    static Intent revenue(String q) {
+        String compact = q.replaceAll("\\s+", "");
+        if (!SALES.matcher(compact).find()) return Intent.GENERAL;
+        if (compact.matches(".*(어제|지난|최근|일주일|이번주|전월|[0-9]+[월일]|[0-9]{4}-).*"))
+            return Intent.REVENUE_PERIOD;
+        if (compact.contains("이번달") || compact.contains("금월") || compact.contains("이달"))
+            return Intent.REVENUE_MONTH;
+        if (compact.contains("오늘") || compact.contains("금일")) return Intent.REVENUE_TODAY;
+        return Intent.REVENUE_TOTAL;
+    }
+
+    static String amount(AiReadService.Snapshot base, Intent intent, List<Source> sources) {
+        var sales = base.overview().sales();
+        String stamp = CLOCK.format(base.virtualAt()) + " 기준 ";
+        return switch (intent) {
+            case REVENUE_TODAY -> stamp + "오늘 순매출은 " + won(sales.todayNetRevenueKrw()) + "입니다.";
+            case REVENUE_MONTH -> stamp + "이번 달 순매출은 " + won(sales.monthNetRevenueKrw()) + "입니다.";
+            case REVENUE_TOTAL ->
+                    stamp
+                            + "누적 순매출은 "
+                            + won(sales.totalNetRevenueKrw())
+                            + "(결제 "
+                            + won(sales.totalGrossRevenueKrw())
+                            + " / 환불 "
+                            + won(sales.totalRefundKrw())
+                            + ")입니다.";
+            case REVENUE_PERIOD ->
+                    sources.stream()
+                            .filter(s -> s.tool().equals("getPeriodStatistics"))
+                            .map(
+                                    s ->
+                                            CLOCK.format(s.virtualAt())
+                                                    + " 기준 "
+                                                    + s.data().path("from").asText()
+                                                    + " ~ "
+                                                    + s.data().path("to").asText()
+                                                    + " 순매출은 "
+                                                    + won(s.data().path("revenue").asLong())
+                                                    + "입니다.")
+                            .findFirst()
+                            .orElse("조회할 시작일과 종료일을 31일 이내의 범위로 알려 주세요.");
+            default -> throw new IllegalArgumentException("Expected a revenue intent");
+        };
+    }
+
+    private static String won(long amount) {
+        return String.format(Locale.KOREA, "%,d원", amount);
+    }
+
+    static String direct(
+            String question,
+            AiReadService.Snapshot base,
+            List<Source> sources,
+            Intent modelIntent,
+            String answer) {
+        Intent intent = revenue(question);
+        if (intent == Intent.GENERAL) intent = modelIntent;
+        if (intent != Intent.GENERAL) {
+            String amount = amount(base, intent, sources);
+            return analysis(question) && !answer.isBlank() ? amount + " " + answer : amount;
+        }
+        if (analysis(question)) return answer;
+        var overview = base.overview();
+        var metrics = overview.metrics();
+        if (question.matches("(?s).*(빈\\s*방|공실|빈\\s*객실).*") && !question.contains("내일"))
+            return "현재 빈 객실은 "
+                    + (metrics.rooms() - metrics.occupied())
+                    + "실이고, 1인 1박 기준 즉시 입실 가능한 객실은 "
+                    + overview.readyNow()
+                    + "실입니다.";
+        if (sources.size() == 1 && question.contains("점유율"))
+            return String.format(
+                    Locale.KOREA,
+                    "현재 점유율은 %.1f%%(%d/%d실)입니다.",
+                    metrics.occupancyRate() * 100,
+                    metrics.occupied(),
+                    metrics.rooms());
+        var facts = new ArrayList<String>();
+        for (Source s : sources) {
+            var data = s.data();
+            switch (s.tool()) {
+                case "getRoomAvailability", "getTomorrowCapacityCheck" -> {
+                    boolean walkIn =
+                            question.matches("(?s).*(즉시|바로|현장).*")
+                                    && s.tool().equals("getRoomAvailability");
+                    String key = walkIn ? "readyNow" : "available";
+                    long total = data.valueStream().mapToLong(row -> row.path(key).asLong()).sum();
+                    String text = s.section() + (walkIn ? " 즉시 입실 가능 " : " 예약 가능 ") + total + "실";
+                    if (question.matches("(?s).*(가격|요금|금액|얼마).*"))
+                        text +=
+                                " ("
+                                        + data.valueStream()
+                                                .map(
+                                                        row ->
+                                                                row.path("product").asText()
+                                                                        + " "
+                                                                        + won(
+                                                                                row.path("priceKrw")
+                                                                                        .asLong()))
+                                                .collect(Collectors.joining(", "))
+                                        + ")";
+                    facts.add(text);
+                }
+                case "getOverdueCheckouts" -> {
+                    if (data.isEmpty()) return "현재 퇴실이 지연된 객실은 없습니다.";
+                    facts.add(
+                            "현재 퇴실이 지연된 객실은 "
+                                    + data.valueStream()
+                                            .map(r -> r.path("room").asInt() + "호")
+                                            .collect(Collectors.joining(", ")));
+                }
+                case "getPeriodStatistics" ->
+                        facts.add(
+                                String.format(
+                                        Locale.KOREA,
+                                        "%s ~ %s 평균 점유율 %.1f%%, 취소율 %.1f%%",
+                                        data.path("from").asText(),
+                                        data.path("to").asText(),
+                                        data.path("averageOccupancy").asDouble() * 100,
+                                        data.path("cancellationRate").asDouble() * 100));
+                case "getReservationProcessTrace" -> {
+                    if (data.isArray() && !data.isEmpty())
+                        return answer
+                                + " 최근 단계는 "
+                                + data.get(data.size() - 1).path("eventType").asText()
+                                + "입니다.";
+                }
+            }
+        }
+        return facts.isEmpty() ? answer : String.join(" · ", facts) + "입니다.";
+    }
+}

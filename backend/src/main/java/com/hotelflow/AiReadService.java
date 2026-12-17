@@ -2,6 +2,8 @@ package com.hotelflow;
 
 import static com.hotelflow.Problem.*;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 
@@ -38,7 +40,18 @@ class AiReadService {
         query.accept(found(boxes.get(context.id())).virtualNow());
     }
 
-    record Overview(Hotel.Metrics metrics, Dashboard.Workload workload, long readyNow) {}
+    record Revenue(
+            long todayNetRevenueKrw,
+            long monthNetRevenueKrw,
+            long totalGrossRevenueKrw,
+            long totalRefundKrw,
+            long totalNetRevenueKrw) {}
+
+    record Overview(
+            Hotel.Metrics metrics,
+            Dashboard.Workload workload,
+            long readyNow,
+            @JsonUnwrapped Revenue sales) {}
 
     record Snapshot(String hotelName, LocalDateTime virtualAt, Overview overview) {}
 
@@ -53,7 +66,11 @@ class AiReadService {
         return new Snapshot(
                 box.hotelName(),
                 box.virtualNow(),
-                new Overview(bookings.metrics(s), dashboard.workload(s, day), ready));
+                new Overview(
+                        bookings.metrics(s),
+                        dashboard.workload(s, day),
+                        ready,
+                        ai.revenue(s, box.virtualNow())));
     }
 
     record Capacity(
@@ -136,16 +153,20 @@ class AiReadService {
             LocalDate from,
             LocalDate to,
             long revenue,
+            long periodGrossRevenueKrw,
+            long periodRefundKrw,
+            @JsonUnwrapped Revenue sales,
             long reservations,
             long cancelled,
             double averageOccupancy,
             double cancellationRate) {}
 
     Period statistics(SandboxContext context, LocalDate from, LocalDate to) {
+        var now = found(boxes.get(context.id())).virtualNow();
         require(
                 !from.isAfter(to)
                         && ChronoUnit.DAYS.between(from, to) < 31
-                        && !to.isAfter(found(boxes.get(context.id())).virtualNow().toLocalDate()),
+                        && !to.isAfter(now.toLocalDate()),
                 "AI_TOOL_ARGUMENT");
         var days = dashboard.daily(context.id(), from, to);
         long reservations = days.stream().mapToLong(Dashboard.PeriodStats::reservations).sum();
@@ -154,6 +175,9 @@ class AiReadService {
                 from,
                 to,
                 days.stream().mapToLong(Dashboard.PeriodStats::revenue).sum(),
+                days.stream().mapToLong(Dashboard.PeriodStats::payments).sum(),
+                days.stream().mapToLong(Dashboard.PeriodStats::refunds).sum(),
+                ai.revenue(context.id(), now),
                 reservations,
                 cancelled,
                 days.stream().mapToDouble(Dashboard.PeriodStats::occupancyRate).average().orElse(0),

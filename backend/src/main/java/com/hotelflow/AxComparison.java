@@ -136,6 +136,7 @@ class AxComparison {
         var context = new SandboxContext(s);
         var base = reads.summary(context);
         var tools = new HotelAiReadTools(context, reads, policies, base, reservationNo, json);
+        tools.getOperationsSummary();
         var today = base.virtualAt().toLocalDate();
         String question =
                 switch (scenario) {

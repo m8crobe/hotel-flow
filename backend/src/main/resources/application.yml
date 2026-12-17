@@ -44,8 +44,8 @@ hotel-flow:
       standard:
         paid:
           model: "${GEMINI_PAID_MODEL:}"
-          input-usd-per-million-tokens: "${GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS:}"
-          output-usd-per-million-tokens: "${GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS:}"
+          input-usd-per-million-tokens: "${HF_PAID_INPUT_USD_PER_MILLION_TOKENS:${GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS:}}"
+          output-usd-per-million-tokens: "${HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS:${GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS:}}"
         free:
           model: "${GEMINI_FREE_MODEL:}"
           input-usd-per-million-tokens: "${GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS:}"

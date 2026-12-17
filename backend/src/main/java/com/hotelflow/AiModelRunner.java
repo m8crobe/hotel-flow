@@ -96,6 +96,9 @@ class AiModelRunner {
             ai.auditTools(request, "LOCAL_READ", json.valueToTree(names).toString());
         }
         question = question.replace(base.hotelName(), "현재 호텔");
+        var history = frame == null ? ai.history(context.id(), 6) : List.<AiMapper.Turn>of();
+        if (frame == null) question = AiDialogue.resolve(question, history);
+        boolean analysis = frame != null || AiDialogue.analysis(question);
         Usage usage = new Usage();
         if (question.contains("방금")
                 && question.contains("예약")
@@ -103,6 +106,12 @@ class AiModelRunner {
             String latest = ai.latestUserReservation(context.id());
             if (latest != null) question += " " + latest;
         }
+        // Unknown phrasing still reaches the model, without preloading hotel evidence.
+        boolean operational =
+                frame != null
+                        || !AiSafety.topics(question).isEmpty()
+                        || AiDialogue.revenue(question) != AiDialogue.Intent.GENERAL
+                        || safety.reservation(question) != null;
         for (Route route : routing.candidates(pref.mode())) {
             String q = route == FREE ? safety.freeIntent(question) : question;
             if (route == FREE && (!notice || q == null)) {
@@ -122,32 +131,74 @@ class AiModelRunner {
                                     base,
                                     route == PAID ? safety.reservation(q) : null,
                                     json);
-            var history =
-                    frame == null && route == PAID
-                            ? ai.history(context.id(), 4)
-                            : List.<AiMapper.Turn>of();
+            if (frame == null && operational) tools.getOperationsSummary();
+            var previous = route == PAID ? history : List.<AiMapper.Turn>of();
             var result =
-                    attempt(context, request, pref, usage, route, q, history, tools, frame != null);
+                    attempt(
+                            context,
+                            request,
+                            pref,
+                            usage,
+                            route,
+                            q,
+                            previous,
+                            tools,
+                            frame != null);
             if (result != null) {
-                var metadata = metadata(request, base.virtualAt(), pref, route, start, usage, "OK");
-                return new AiAnalysisResponse(
-                        base.hotelName(),
-                        result.answer(),
-                        result.summary() + " " + summary(base),
-                        result.risks(),
-                        result.recommendations(),
+                if (result.intent() == AiDialogue.Intent.OUT_OF_SCOPE) {
+                    ai.audit(request, "OUT_OF_SCOPE");
+                    return new AiAnalysisResponse(
+                            base.hotelName(),
+                            AiScope.OUT_OF_SCOPE.answer,
+                            "",
+                            List.of(),
+                            List.of(),
+                            List.of(),
+                            metadata(
+                                    request,
+                                    base.virtualAt(),
+                                    pref,
+                                    route,
+                                    start,
+                                    usage,
+                                    "OUT_OF_SCOPE"));
+                }
+                var sources =
                         tools.sources().stream()
                                 .filter(
                                         e ->
                                                 frame != null
                                                         || e.id().equals("S1")
                                                         || result.sourceIds().contains(e.id()))
-                                .toList(),
-                        metadata);
+                                .toList();
+                String answer =
+                        frame == null
+                                ? AiDialogue.direct(
+                                        question, base, sources, result.intent(), result.answer())
+                                : result.answer();
+                return new AiAnalysisResponse(
+                        base.hotelName(),
+                        answer,
+                        analysis ? result.summary() : "",
+                        analysis ? result.risks() : List.of(),
+                        analysis ? result.recommendations() : List.of(),
+                        sources,
+                        metadata(request, base.virtualAt(), pref, route, start, usage, "OK"));
             }
             if (usage.reason.startsWith("AI_") || usage.calls >= MAX_TOOLS + 1) break;
         }
         guard.fallback(request, usage.reason, elapsed(start));
+        if (!operational) {
+            return new AiAnalysisResponse(
+                    base.hotelName(),
+                    "호텔 운영이나 정책 중 어떤 내용을 확인할까요?",
+                    "",
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    metadata(
+                            request, base.virtualAt(), pref, FALLBACK, start, usage, usage.reason));
+        }
         var w = base.overview().workload();
         List<String> risks = new ArrayList<>();
         if (w.overdue() > 0) risks.add("무단 퇴실 지연으로 다음 입실 준비가 늦어질 수 있습니다.");
@@ -159,9 +210,12 @@ class AiModelRunner {
                 frame != null
                         ? frame.tools()
                         : new HotelAiReadTools(context, reads, policies, base, traceNo, json);
-        if (frame == null) local.localEvidence(question, needsRates(question));
+        if (frame == null) {
+            local.getOperationsSummary();
+            local.localEvidence(question, needsRates(question));
+        }
         var sources = local.sources();
-        String text = "규칙 기반 운영 요약입니다.";
+        String text = summary(base);
         if (frame != null) {
             text = frame.localSummary();
         } else if (sources.size() > 1) {
@@ -172,32 +226,52 @@ class AiModelRunner {
                 text =
                         extra.data().isEmpty()
                                 ? "현재 호텔에서 해당 예약을 찾지 못했습니다."
-                                : safety.reservation(question)
-                                        + " 예약의 처리 과정을 조회했습니다. 아래 근거에서 단계를 확인하세요.";
+                                : safety.reservation(question) + " 예약의 처리 과정을 조회했습니다.";
+            } else if (extra.tool().equals("getCleaningBottleneckAnalysis")) {
+                var delayed = extra.data().path("preparation");
+                text =
+                        delayed.isEmpty()
+                                ? "현재 15시 입실 준비가 지연될 것으로 예상되는 객실은 없습니다."
+                                : "15시 입실 준비 지연 위험은 "
+                                        + delayed.valueStream()
+                                                .map(
+                                                        r ->
+                                                                r.path("room").asInt()
+                                                                        + "호("
+                                                                        + r.path("cause").asText()
+                                                                        + ")")
+                                                .collect(java.util.stream.Collectors.joining(", "))
+                                        + "입니다.";
             } else if (extra.tool().equals("getRoomAvailability")
                     || extra.tool().equals("getTomorrowCapacityCheck")) {
-                text = extra.section() + " 기준으로 조회했습니다. 아래 근거에서 상품별 잔여 수량과 총액을 확인하세요.";
+                text = extra.section() + " 기준으로 조회했습니다.";
             }
         } else if (question.contains("방금") && question.contains("예약")) {
             text = "이 호텔에서 직접 만든 예약이 없습니다.";
         } else if (needsRates(question)) {
             text = "정확한 기간별 요금은 고객 체험에서 입실일과 인원을 선택해 확인해 주세요.";
         }
+        if (analysis && text.equals(summary(base)) && risks.isEmpty())
+            text = "현재 퇴실 지연, 청소 대기, 판매 중지로 인한 위험 징후는 없습니다.";
         return new AiAnalysisResponse(
                 base.hotelName(),
-                text,
-                summary(base),
-                risks,
-                List.of(
-                        risks.isEmpty()
-                                ? "운영 현황에서 입퇴실 예정을 확인하세요."
-                                : "배정 캘린더와 청소 대기열에서 다음 입실 준비 시간을 확인하세요."),
+                frame == null
+                        ? AiDialogue.direct(
+                                question, base, sources, AiDialogue.Intent.GENERAL, text)
+                        : text,
+                analysis && !text.equals(summary(base)) ? summary(base) : "",
+                analysis ? risks : List.of(),
+                analysis && !risks.isEmpty()
+                        ? List.of("배정 캘린더와 청소 대기열에서 다음 입실 준비 시간을 확인하세요.")
+                        : List.of(),
                 sources,
                 metadata(request, base.virtualAt(), pref, FALLBACK, start, usage, usage.reason));
     }
 
     private static boolean needsRates(String q) {
-        return q.matches("(?s).*(요금|가격|금액|잔여|수량).*") && !q.contains("정책");
+        return q.matches("(?s).*(요금|가격|금액|잔여|수량).*")
+                && !q.contains("정책")
+                && AiDialogue.revenue(q) == AiDialogue.Intent.GENERAL;
     }
 
     private AiSafety.Interpretation attempt(
@@ -266,32 +340,37 @@ class AiModelRunner {
                     answer = safety.validate(message.getText(), tools.sources());
                     var cited = answer.sourceIds();
                     // AX always returns its complete, server-verified evidence frame.
-                    if (!frozen) {
-                        var tomorrow = HotelAiReadTools.tomorrowGuests(q);
-                        if (tomorrow.isPresent())
-                            require(tools.citedTomorrow(cited, tomorrow.getAsInt()), "AI_OUTPUT");
+                    if (answer.intent() != AiDialogue.Intent.OUT_OF_SCOPE) {
+                        if (!frozen) {
+                            var tomorrow = HotelAiReadTools.tomorrowGuests(q);
+                            if (tomorrow.isPresent())
+                                require(
+                                        tools.citedTomorrow(cited, tomorrow.getAsInt()),
+                                        "AI_OUTPUT");
+                        }
+                        if (needsRates(q))
+                            require(
+                                    tools.sources().stream()
+                                            .anyMatch(
+                                                    source ->
+                                                            cited.contains(source.id())
+                                                                    && Set.of(
+                                                                                    "getRoomAvailability",
+                                                                                    "getTomorrowCapacityCheck")
+                                                                            .contains(
+                                                                                    source.tool())),
+                                    "AI_OUTPUT");
+                        if (safety.reservation(q) != null)
+                            require(
+                                    tools.sources().stream()
+                                            .anyMatch(
+                                                    source ->
+                                                            cited.contains(source.id())
+                                                                    && source.tool()
+                                                                            .equals(
+                                                                                    "getReservationProcessTrace")),
+                                    "AI_OUTPUT");
                     }
-                    if (needsRates(q))
-                        require(
-                                tools.sources().stream()
-                                        .anyMatch(
-                                                source ->
-                                                        cited.contains(source.id())
-                                                                && Set.of(
-                                                                                "getRoomAvailability",
-                                                                                "getTomorrowCapacityCheck")
-                                                                        .contains(source.tool())),
-                                "AI_OUTPUT");
-                    if (safety.reservation(q) != null)
-                        require(
-                                tools.sources().stream()
-                                        .anyMatch(
-                                                source ->
-                                                        cited.contains(source.id())
-                                                                && source.tool()
-                                                                        .equals(
-                                                                                "getReservationProcessTrace")),
-                                "AI_OUTPUT");
                 } else {
                     outcome = "TOOL";
                     require(
@@ -363,7 +442,7 @@ class AiModelRunner {
                 Instant.now(),
                 pref.mode(),
                 route,
-                route == FALLBACK ? "rules" : pref.model(),
+                route == FALLBACK ? "rules" : settings.price(pref.model(), route).model(),
                 elapsed(start),
                 usage.input,
                 usage.output,

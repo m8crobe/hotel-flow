@@ -43,8 +43,8 @@ import java.util.concurrent.*;
             "GEMINI_FREE_API_KEY=",
             "GEMINI_PAID_MODEL=test-paid",
             "GEMINI_FREE_MODEL=test-free",
-            "GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS=1",
-            "GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS=2",
+            "HF_PAID_INPUT_USD_PER_MILLION_TOKENS=1",
+            "HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS=2",
             "GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS=0",
             "GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS=0",
             "AI_PAID_SWITCH_THRESHOLD_USD=8.00",
@@ -302,13 +302,131 @@ class AiIntegrationTests {
     }
 
     @Test
+    void revenueComesFromCurrentSandboxLedgerAndUsesFreshVirtualTime() throws Exception {
+        var day = session.sandbox().virtualNow().toLocalDate();
+        var booking =
+                mvc.perform(
+                                post("/api/reservations")
+                                        .header("X-Sandbox-Token", session.token())
+                                        .header("Idempotency-Key", "revenue")
+                                        .contentType("application/json")
+                                        .content(
+                                                json.writeValueAsString(
+                                                        new Hotel.Request(
+                                                                "STD-D",
+                                                                day,
+                                                                day.plusDays(1),
+                                                                2,
+                                                                null,
+                                                                null,
+                                                                null,
+                                                                null))))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        var no =
+                json.readTree(booking.getResponse().getContentAsByteArray())
+                        .required("reservationNo")
+                        .asText();
+        sql.update(
+                "UPDATE hotel.payment_transaction SET amount=18000000,paid_at='2026-05-31 23:59'"
+                        + " WHERE sandbox_id=?",
+                s);
+        String insert =
+                "INSERT INTO"
+                    + " hotel.payment_transaction(sandbox_id,reservation_no,payment_key,kind,amount,paid_at)"
+                    + " VALUES (?,?,?,?,?,?::timestamp)";
+        sql.update(insert, s, no, "fee", "ADDITIONAL", 1200000, "2026-06-01 00:00");
+        sql.update(insert, s, no, "refund", "REFUND", 750000, "2026-06-18 00:00");
+        sql.update(insert, s, no, "later", "ADDITIONAL", 50000, "2026-06-18 15:10");
+        responses.add(
+                response(Map.of("text", "{\"intent\":\"REVENUE_TOTAL\",\"sourceIds\":[\"S1\"]}")));
+        var first = chat("total", "현재 매출얼마야", true);
+        assertThat(first.path("answer").asText())
+                .isEqualTo(
+                        "2026-06-18 15:00 기준 누적 순매출은 18,450,000원(결제 19,200,000원 / 환불"
+                                + " 750,000원)입니다.");
+        assertThat(first.at("/metadata/model").asText()).isEqualTo("test-paid");
+        var sales = first.at("/sources/0/data");
+        for (String name :
+                List.of(
+                        "todayNetRevenueKrw",
+                        "monthNetRevenueKrw",
+                        "totalGrossRevenueKrw",
+                        "totalRefundKrw",
+                        "totalNetRevenueKrw"))
+            assertThat(sales.required(name).isIntegralNumber()).isTrue();
+        assertThat(sales.path("todayNetRevenueKrw").asLong()).isEqualTo(-750000);
+        assertThat(sales.path("monthNetRevenueKrw").asLong()).isEqualTo(450000);
+        assertThat(sales.path("totalNetRevenueKrw").asLong()).isEqualTo(18450000);
+        assertThat(sales.at("/metrics/revenue").asLong()).isEqualTo(18450000);
+        assertThat(reads.statistics(new SandboxContext(s), day, day).revenue()).isEqualTo(-750000);
+        sql.update("UPDATE hotel.sandbox SET virtual_now='2026-06-18 15:10' WHERE sandbox_id=?", s);
+        responses.add(answer("S1"));
+        var next = chat("repeat", "얼마냐고", true);
+        assertThat(next.path("answer").asText()).contains("15:10", "18,500,000원");
+        assertThat(next.path("summary").asText()).isEmpty();
+        assertThat(next.path("recommendations").size()).isZero();
+        responses.add(answer("S1"));
+        assertThat(chat("monthly", "이번 달은?", true).path("answer").asText())
+                .contains("이번 달 순매출은 500,000원");
+        ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "standard"));
+        assertThat(chat("offline", "현재매출얼마냐고 물었어", false).path("answer").asText())
+                .contains("18,500,000원");
+        assertThat(chat("today", "오늘은?", false).path("answer").asText())
+                .contains("오늘 순매출은 -700,000원");
+        assertThat(chat("yesterday", "어제는?", false).path("answer").asText())
+                .contains("2026-06-17", "순매출은 0원");
+        var stats = json.valueToTree(reads.statistics(new SandboxContext(s), day, day));
+        assertThat(stats.path("revenue").asLong()).isEqualTo(-700000);
+        assertThat(stats.path("totalNetRevenueKrw").asLong()).isEqualTo(18500000);
+    }
+
+    @Test
+    void freeFollowupUsesOnlySanitizedCurrentIntent() throws Exception {
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
+        responses.add(answer("S1"));
+        responses.add(answer("S1"));
+        chat("first", "표식정보 현재 매출 얼마야", true);
+        var result = chat("second", "얼마냐고", true);
+        assertThat(result.at("/metadata/model").asText()).isEqualTo("test-free");
+        assertThat(result.path("answer").asText()).contains("누적 순매출은 0원");
+        String body = sent.getLast();
+        String input =
+                json.readTree(body.substring(body.indexOf('{')))
+                        .at("/contents/0/parts/0/text")
+                        .asText();
+        assertThat(input).contains("매출").doesNotContain("표식정보", "얼마냐고");
+    }
+
+    @Test
+    void semanticScopeDecisionWithoutLiteralHotelKeyword() throws Exception {
+        responses.add(response(Map.of("text", "{\"intent\":\"OUT_OF_SCOPE\"}")));
+        var offTopic = chat("other", "무지개는 왜 생겨?", true);
+        assertThat(offTopic.at("/metadata/reason").asText()).isEqualTo("OUT_OF_SCOPE");
+        assertThat(offTopic.path("sources").size()).isZero();
+        assertThat(sent).hasSize(1);
+        var body = json.readTree(sent.getFirst().substring(sent.getFirst().indexOf('{')));
+        assertThat(body.at("/contents/0/parts/0/text").asText()).contains("\"sources\":[]");
+    }
+
+    @Test
+    void revenueNeverEchoesUntrustedModelAmounts() throws Exception {
+        responses.add(
+                response(Map.of("text", "{\"answer\":\"매출은 999원입니다.\",\"sourceIds\":[\"S1\"]}")));
+        var result = chat("invalid", "저희 호텔 매출은?", true);
+        assertThat(result.at("/metadata/reason").asText()).isEqualTo("AI_OUTPUT_REJECTED");
+        assertThat(result.path("answer").asText()).contains("누적 순매출은 0원").doesNotContain("999");
+    }
+
+    @Test
     void tomorrowRequiresCapacityEvidenceForTheRequestedGuests() throws Exception {
         String q = "내일 2인 객실 가용 현황을 확인해 주세요";
         responses.add(answer("S1"));
         var summaryOnly = chat("missing-capacity", q, true);
         assertThat(summaryOnly.at("/metadata/apiType").asText()).isEqualTo("FALLBACK");
         assertThat(summaryOnly.at("/metadata/reason").asText()).isEqualTo("AI_OUTPUT_REJECTED");
-        assertThat(summaryOnly.at("/sources/1/tool").asText()).isEqualTo("getTomorrowCapacityCheck");
+        assertThat(summaryOnly.at("/sources/1/tool").asText())
+                .isEqualTo("getTomorrowCapacityCheck");
         assertThat(summaryOnly.at("/sources/1/section").asText()).isEqualTo("2026-06-19 · 2인");
 
         ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
@@ -396,7 +514,7 @@ class AiIntegrationTests {
                 .andExpect(jsonPath("$.effectiveRoute").value("FALLBACK"));
         var rules = chat("a", "운영 현황", false);
         assertThat(rules.at("/metadata/apiType").asText()).isEqualTo("FALLBACK");
-        assertThat(rules.path("summary").asText()).contains("점유율", "청소 대기");
+        assertThat(rules.path("answer").asText()).contains("점유율", "청소 대기");
         var b = sessions.create(new Hotel.CreateSandbox("별관", 8L));
         mvc.perform(get("/api/ai/chat/history").header("X-Sandbox-Token", b.token()))
                 .andExpect(status().isOk())
@@ -512,7 +630,7 @@ class AiIntegrationTests {
         ai.prefer(s, new Preference(Mode.AUTO_PAID_FIRST, "second"));
         responses.add(answer("S1"));
         assertThat(chat("alternate", "청소 현황", false).at("/metadata/model").asText())
-                .isEqualTo("second");
+                .isEqualTo("alternate");
         assertThat(sent.getLast()).contains("alternate", "운영").doesNotContain("이전 지침", "유료표식");
         ai.prefer(s, new Preference(Mode.FREE_ONLY, "standard"));
         assertThat(chat("notice", "청소 현황", false).at("/metadata/reason").asText())
@@ -626,9 +744,9 @@ class AiIntegrationTests {
     }
 
     @Test
-    void paidContextUsesOnlyPreviousFourTurns() throws Exception {
+    void paidContextUsesOnlyPreviousSixTurns() throws Exception {
         ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "standard"));
-        for (String topic : List.of("병목", "할증", "통계", "시설", "위약금"))
+        for (String topic : List.of("예약", "청소", "병목", "할증", "통계", "시설", "위약금"))
             chat(UUID.randomUUID().toString(), topic + " 이력표식", false);
         ai.prefer(s, pref);
         responses.add(answer("S1"));
@@ -638,7 +756,10 @@ class AiIntegrationTests {
         var history =
                 json.readTree(data.replace("<untrusted_data>", "").replace("</untrusted_data>", ""))
                         .required("history");
-        assertThat(history).isEqualTo(json.readTree("[[\"할증\"],[\"통계\"],[\"시설\"],[\"위약금\"]]"));
+        assertThat(history.size()).isEqualTo(6);
+        assertThat(history.at("/0/topics/0").asText()).isEqualTo("청소");
+        assertThat(history.at("/5/topics/0").asText()).isEqualTo("위약금");
+        assertThat(history.at("/5/tools/0").asText()).isEqualTo("getOperationsSummary");
         assertThat(sent.getFirst()).doesNotContain("이력표식");
     }
 
@@ -659,7 +780,7 @@ class AiIntegrationTests {
         assertThat(
                         sql.queryForObject(
                                 "SELECT reason FROM hotel.ai_security_audit_log ORDER BY seq DESC"
-                                    + " LIMIT 1",
+                                        + " LIMIT 1",
                                 String.class))
                 .isEqualTo("LINEBREAK");
     }

@@ -8,10 +8,28 @@ import org.apache.ibatis.annotations.*;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Mapper
 interface AiMapper {
+    @Select(
+            """
+WITH ledger AS (
+  SELECT paid_at, kind, amount,
+         CASE WHEN kind='REFUND' THEN -amount ELSE amount END AS net
+  FROM hotel.payment_transaction
+  WHERE sandbox_id=#{s} AND paid_at <= #{now}
+)
+SELECT coalesce(sum(net) FILTER (WHERE paid_at >= #{now}::date), 0) AS today_net_revenue_krw,
+       coalesce(sum(net) FILTER (WHERE paid_at >= date_trunc('month', #{now}::timestamp)), 0) AS month_net_revenue_krw,
+       coalesce(sum(amount) FILTER (WHERE kind IN ('PAYMENT','ADDITIONAL')), 0) AS total_gross_revenue_krw,
+       coalesce(sum(amount) FILTER (WHERE kind='REFUND'), 0) AS total_refund_krw,
+       coalesce(sum(net), 0) AS total_net_revenue_krw
+FROM ledger
+""")
+    AiReadService.Revenue revenue(String s, LocalDateTime now);
+
     @Select("SELECT mode,model FROM hotel.ai_preference WHERE sandbox_id=#{s}")
     Preference preference(String s);
 

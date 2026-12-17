@@ -54,7 +54,6 @@ final class HotelAiReadTools {
         this.allowedReservation = allowedReservation;
         this.json = json;
         at = base.virtualAt();
-        getOperationsSummary();
     }
 
     List<Source> sources() {
@@ -116,7 +115,7 @@ final class HotelAiReadTools {
         return source.data().toString();
     }
 
-    @Tool(description = "현재 점유율, 1인 1박 즉시 입실 가능 수, 입퇴실, 누적 매출과 청소 현황")
+    @Tool(description = "현재 점유율, 1인 1박 즉시 입실 가능 수, 입퇴실, 오늘·이번 달 순매출, 누적 결제·환불·순매출(원)과 청소 현황")
     public String getOperationsSummary() {
         return add(
                 "getOperationsSummary",
@@ -220,7 +219,14 @@ final class HotelAiReadTools {
                     } else if (question.contains("퇴실")
                             && (question.contains("지났") || question.contains("지연"))) {
                         getOverdueCheckouts();
-                    } else if (question.contains("일주일") && question.contains("점유율")) {
+                    } else if (question.contains("어제")
+                            && AiDialogue.revenue(question) == AiDialogue.Intent.REVENUE_PERIOD) {
+                        String yesterday = today.minusDays(1).toString();
+                        getPeriodStatistics(yesterday, yesterday);
+                    } else if (question.contains("일주일")
+                            && (question.contains("점유율")
+                                    || AiDialogue.revenue(question)
+                                            == AiDialogue.Intent.REVENUE_PERIOD)) {
                         getPeriodStatistics(today.minusDays(6).toString(), today.toString());
                     } else if (tomorrow.isPresent() && !question.contains("현재")) {
                         getTomorrowCapacityCheck(tomorrow.getAsInt());
