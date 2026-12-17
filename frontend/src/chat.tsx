@@ -83,6 +83,13 @@ const fieldNames: Record<string, string> = {
   occupied: '점유 객실',
   occupancyRate: '점유율',
   revenue: '순매출',
+  todayNetRevenueKrw: '오늘 순매출',
+  monthNetRevenueKrw: '이번 달 순매출',
+  totalGrossRevenueKrw: '누적 결제',
+  totalRefundKrw: '누적 환불',
+  totalNetRevenueKrw: '누적 순매출',
+  periodGrossRevenueKrw: '기간 결제',
+  periodRefundKrw: '기간 환불',
   reservations: '예약',
   cancelled: '취소',
   cancellationRate: '취소율',
@@ -139,14 +146,14 @@ export function evidence(data: unknown, key = ''): React.ReactNode {
       return (data * 100).toFixed(1) + '%'
     return (
       data.toLocaleString('ko-KR', { maximumFractionDigits: 1 }) +
-      (['revenue', 'priceKrw'].includes(key) ? '원' : '')
+      (key === 'revenue' || key.endsWith('Krw') ? '원' : '')
     )
   }
   if (typeof data === 'boolean') return data ? '예' : '아니요'
   return typeof data === 'string' ? label(data) : '—'
 }
 function InfoList({ items }: { items: string[] }) {
-  return items.length ? (
+  return (
     <ul>
       {items.map((text, i) => (
         <li key={i}>
@@ -154,54 +161,67 @@ function InfoList({ items }: { items: string[] }) {
         </li>
       ))}
     </ul>
-  ) : (
-    <p>해당 사항 없음</p>
   )
 }
 export const Response = memo(function Response({ value: v }: { value: Answer }) {
   const m = v.metadata
+  const hasAdvice = v.risks.length > 0 || v.recommendations.length > 0
+  const hasSummary = !!v.summary?.trim() && v.summary.trim() !== v.answer.trim()
+  const welcome = m.reason === 'GREETING' || m.reason === 'THANKS'
   const [source, pick] = useState('')
   const ref = v.sources.find((s) => s.id === source)
   return (
     <div className="ai-reply">
       <div className="ai-by">
         <Sparkles /> HotelFlow AI <span>{v.hotelName}</span>
-        <small>{routes[m.apiType]}</small>
+        {!welcome && <small>{routes[m.apiType]}</small>}
       </div>
       <div className="ai-answer">
         <SafeText text={v.answer} />
       </div>
-      {!!v.summary && (
-        <details open className="ai-detail">
+      {(hasSummary || hasAdvice) && (
+        <details className="ai-detail">
           <summary>
-            분석 결과 <ChevronDown />
+            상세 분석 보기 <ChevronDown />
           </summary>
-          <b>핵심 요약</b>
-          <SafeText text={v.summary} />
-          <div className="ai-advice">
-            <div>
-              <b>위험 요인</b>
-              <InfoList items={v.risks} />
+          {hasSummary && (
+            <>
+              <b>핵심 요약</b>
+              <SafeText text={v.summary} />
+            </>
+          )}
+          {hasAdvice && (
+            <div className="ai-advice">
+              {v.risks.length > 0 && (
+                <div>
+                  <b>위험 요인</b>
+                  <InfoList items={v.risks} />
+                </div>
+              )}
+              {v.recommendations.length > 0 && (
+                <div>
+                  <b>추천 조치</b>
+                  <InfoList items={v.recommendations} />
+                </div>
+              )}
             </div>
-            <div>
-              <b>추천 조치</b>
-              <InfoList items={v.recommendations} />
+          )}
+          {v.sources.length > 0 && (
+            <div className="ai-sources">
+              <b>참조 근거</b>
+              {v.sources.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-expanded={source === s.id}
+                  onClick={() => pick(source === s.id ? '' : s.id)}
+                >
+                  <Paperclip />
+                  {s.section}
+                </button>
+              ))}
             </div>
-          </div>
-          <div className="ai-sources">
-            <b>참조 근거</b>
-            {v.sources.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-expanded={source === s.id}
-                onClick={() => pick(source === s.id ? '' : s.id)}
-              >
-                <Paperclip />
-                {s.section}
-              </button>
-            ))}
-          </div>
+          )}
           {ref && (
             <div className="ai-evidence">
               <strong>
@@ -212,23 +232,32 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
           )}
         </details>
       )}
-      <div className="ai-meta">
-        <span>
-          <Clock3 /> 가상 {m.virtualAt.replace('T', ' ').slice(0, 16)}
-        </span>
-        <span>{m.apiType === 'FALLBACK' ? '모델 미사용 · ' + reason(m.reason) : m.model}</span>
-        <span>{m.latencyMs.toLocaleString()} ms</span>
-        <span>
-          추정 {usd(m.estimatedUsd)} ·{' '}
-          {m.estimatedKrw.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원
-        </span>
-        {m.priorAttemptUsd > 0 && <span>이전 유료 시도 {usd(m.priorAttemptUsd)}</span>}
-        {m.usageUncertain && <span>사용량 미확인</span>}
-      </div>
-      <div className="ai-meta">
-        {modes[m.mode]} · 실제 응답 {realTime(m.respondedAt)} · 토큰 입력 {m.inputTokens} / 출력{' '}
-        {m.outputTokens}
-      </div>
+      {!welcome && (
+        <div className="ai-meta" title={modes[m.mode] + ' · 실제 응답 ' + realTime(m.respondedAt)}>
+          <span>
+            <Clock3 /> 가상 {m.virtualAt.replace('T', ' ').slice(0, 16)}
+          </span>
+          <span>
+            {m.apiType === 'FALLBACK'
+              ? '모델 미사용 · ' + reason(m.reason)
+              : m.model === 'standard'
+                ? '이전 모델 정보 없음'
+                : m.model}
+          </span>
+          <span>{m.latencyMs.toLocaleString()} ms</span>
+          <span>
+            추정 {usd(m.estimatedUsd)} ·{' '}
+            {m.estimatedKrw.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원
+          </span>
+          {m.priorAttemptUsd > 0 && <span>이전 유료 시도 {usd(m.priorAttemptUsd)}</span>}
+          {m.usageUncertain && <span>사용량 미확인</span>}
+          {(m.inputTokens > 0 || m.outputTokens > 0) && (
+            <span>
+              토큰 입력 {m.inputTokens} / 출력 {m.outputTokens}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   )
 })

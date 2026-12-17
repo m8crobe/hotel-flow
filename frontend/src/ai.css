@@ -356,6 +356,9 @@ main:has(.ai-dock .ai-disclosure) .content {
   background: #f6f9fdcc;
   border-radius: 10px;
 }
+.ai-advice > div:only-child {
+  grid-column: 1 / -1;
+}
 .ai-advice > div + div {
   background: #effbf8cc;
   border-color: #ccece6;

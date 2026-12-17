@@ -1,5 +1,6 @@
 """Run against a keyless stack. Provider/hostile response fixtures stay in browser memory."""
 import os
+import re
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -14,12 +15,8 @@ def real_session(p):
     examples = p.locator("#ai-examples button")
     expect(examples).to_have_count(8)
     examples.first.click()
-    expect(p.locator(".ai-answer")).to_contain_text("규칙 기반")
-    p.locator(".ai-sources button").first.click()
-    expect(p.locator(".ai-evidence")).to_contain_text("getOperationsSummary")
-    p.locator(".ai-detail summary").click()
-    expect(p.locator(".ai-evidence")).not_to_be_visible()
-    p.locator(".ai-detail summary").click()
+    expect(p.locator(".ai-answer")).to_contain_text("점유율")
+    expect(p.locator(".ai-detail")).to_have_count(0)
     for page in ("rooms", "calendar", "trace", "reservations", "payments", "stats", "events"):
         p.locator('nav a[href="#'+page+'"]').click()
         expect(p.locator(".ai-glass")).to_be_visible()
@@ -59,9 +56,32 @@ def real_session(p):
         p.locator(".ai-example").click()
         p.locator("#ai-examples button").nth(index).click()
         expect(p.locator(".ai-reply")).to_have_count(index+1)
-        expect(p.locator(".ai-reply").last.locator(".ai-detail")).to_be_visible()
+        detail = p.locator(".ai-reply").last.locator(".ai-detail")
+        if index in (3, 6):
+            expect(detail.locator("summary")).to_have_text("상세 분석 보기")
+            expect(detail.locator(".ai-sources")).not_to_be_visible()
+            detail.locator("summary").click()
+            detail.locator(".ai-sources button").first.click()
+            expect(detail.locator(".ai-evidence")).to_contain_text("getOperationsSummary")
+            detail.locator("summary").click()
+            expect(detail.locator(".ai-evidence")).not_to_be_visible()
+        else:
+            expect(detail).to_have_count(0)
         expect(p.get_by_label("AI 질문")).to_be_enabled()
-    expect(p.locator(".ai-reply").nth(4).locator(".ai-sources button")).to_have_count(3)
+    expect(p.locator(".ai-reply").nth(4)).to_contain_text("예약 가능")
+    for index, (q, answer) in enumerate([
+        ("안녕", "안녕하세요"),
+        ("현재 매출얼마야", re.compile(r"기준 누적 순매출은 [0-9,]+원")),
+        ("얼마냐고", re.compile(r"누적 순매출은 [0-9,]+원")),
+        ("이번 달은?", re.compile(r"이번 달 순매출은 -?[0-9,]+원")),
+        ("아 참, 기하벡터 정의 알려줘", "가상 호텔"),
+    ]):
+        question.fill(q)
+        question.press("Enter")
+        expect(p.locator(".ai-reply")).to_have_count(9 + index)
+        reply = p.locator(".ai-reply").last
+        expect(reply.locator(".ai-answer")).to_contain_text(answer)
+        expect(reply.locator(".ai-detail")).to_have_count(0)
 
 
 def simulated_routes(p):
@@ -85,7 +105,7 @@ def simulated_routes(p):
             body=req.post_data_json
             if status["effectiveRoute"]=="FREE":
                 assert body["freeNoticeAcknowledged"]
-            meta=dict(response["metadata"],apiType=status["effectiveRoute"],model=status["preference"]["model"],requestId=str(len(turns)),reason="OK")
+            meta=dict(response["metadata"],apiType=status["effectiveRoute"],model="gemini-test",requestId=str(len(turns)),reason="OK")
             unsafe='**분석 완료** ![x](https://example.invalid/tracker) <img src="https://example.invalid/raw"> [unsafe](javascript:alert) [data](data:text/plain,test) [ok](https://example.invalid/ok)'
             answer=dict(response,metadata=meta,answer=unsafe)
             turns.append(dict(question=body['question'],response=answer))
@@ -101,6 +121,7 @@ def simulated_routes(p):
     p.locator(".ai-start button").first.click()
     answer=p.locator(".ai-answer").first
     expect(answer.locator("strong")).to_have_text("분석 완료")
+    expect(p.locator(".ai-reply .ai-meta")).to_contain_text("gemini-test")
     expect(answer.locator("img")).to_have_count(0)
     expect(answer.locator("a")).to_have_count(1)
     expect(answer.locator("a")).to_have_attribute("rel","noopener noreferrer")
