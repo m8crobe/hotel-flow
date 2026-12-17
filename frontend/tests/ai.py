@@ -10,14 +10,44 @@ URL = os.getenv("HOTEL_UI_URL", "http://127.0.0.1:5173")
 def real_session(p):
     p.goto(URL + "/#overview")
     expect(p.locator(".ai-dock")).to_have_count(1)
-    expect(p.locator(".ai-dock .ai-path")).to_have_text("폴백")
+    expect(p.locator(".ai-dock .ai-path")).to_have_count(0)
+    model = p.get_by_label("AI 모델")
+    expect(model.locator("option")).to_have_count(4)
+    expect(model.locator("option")).to_have_text([
+        "gemini-3.8-flash · 유료 API · 저렴",
+        "gemini-4-hydrogen · 유료 API · 저렴",
+        "gemini-3.1-pro-preview · 유료 API · 보통",
+        "gemini-4-neon · 유료 API · 고가",
+    ])
+    model.select_option("gemini-3.1-pro-preview")
+    expect(model).to_have_value("gemini-3.1-pro-preview")
+    expect(model).to_be_enabled()
     p.locator(".ai-example").click()
     examples = p.locator("#ai-examples button")
     expect(examples).to_have_count(8)
     examples.first.click()
     expect(p.locator(".ai-answer")).to_contain_text("점유율")
     expect(p.locator(".ai-detail")).to_have_count(0)
-    for page in ("rooms", "calendar", "trace", "reservations", "payments", "stats", "events"):
+    p.get_by_label("AI 질문").fill("작성 중")
+    p.locator(".ai-fold").click()
+    expect(p.locator(".ai-dock")).to_have_count(0)
+    p.locator('nav a[href="#rooms"]').click()
+    expect(p.locator(".ai-launch")).to_be_visible()
+    expect(p.locator(".stockItem")).to_have_count(7)
+    p.locator(".ai-launch").click()
+    expect(p.get_by_label("AI 질문")).to_have_value("작성 중")
+    expect(p.locator(".ai-answer")).to_have_count(1)
+    p.locator(".ai-tools a").click()
+    expect(p.locator(".ai-full")).to_be_visible()
+    expect(model).to_have_value("gemini-3.1-pro-preview")
+    assert p.locator(".ai-full").bounding_box()["width"] > 1050
+    assert p.locator(".ai-feed article").bounding_box()["width"] <= 901
+    assert p.locator(".ai-compose").bounding_box()["y"] > 745
+    p.locator(".ai-back").click()
+    expect(p).to_have_url(URL+"/#rooms")
+    expect(p.locator(".ai-glass")).to_have_count(0)
+    p.locator(".ai-star").click()
+    for page in ("calendar", "trace", "reservations", "payments", "stats", "events"):
         p.locator('nav a[href="#'+page+'"]').click()
         expect(p.locator(".ai-glass")).to_be_visible()
     p.locator(".ai-tools a").click()
@@ -92,20 +122,22 @@ def simulated_routes(p):
     headers = {"X-Sandbox-Token":token}
     status = p.request.get(URL+"/api/ai/status",headers=headers).json()
     response = p.request.post(URL+"/api/ai/chat",headers=headers,data={"question":"운영 현황"}).json()
-    status.update(allowedModels=["standard","other"], effectiveRoute="PAID",restrictions={})
+    status.update(effectiveRoute="PAID",restrictions={},budgetStatus="NORMAL")
     turns=[]
     def handle(route):
         req=route.request
         if req.url.endswith("ai-preference"):
             status["preference"].update(req.post_data_json)
             status["effectiveRoute"]="FREE" if status["preference"]["mode"]=="FREE_ONLY" else "PAID"
+            if status["effectiveRoute"]=="FREE":
+                status["preference"]["model"]="gemini-3.5-flash-lite"
+            status["effectiveModel"]=status["preference"]["model"]
         if req.url.endswith("/history"):
             return route.fulfill(json=turns)
         if req.url.endswith("/chat"):
             body=req.post_data_json
-            if status["effectiveRoute"]=="FREE":
-                assert body["freeNoticeAcknowledged"]
-            meta=dict(response["metadata"],apiType=status["effectiveRoute"],model="gemini-test",requestId=str(len(turns)),reason="OK")
+            assert "freeNoticeAcknowledged" not in body
+            meta=dict(response["metadata"],apiType=status["effectiveRoute"],model=status["effectiveModel"],requestId=str(len(turns)),reason="OK")
             unsafe='**분석 완료** ![x](https://example.invalid/tracker) <img src="https://example.invalid/raw"> [unsafe](javascript:alert) [data](data:text/plain,test) [ok](https://example.invalid/ok)'
             answer=dict(response,metadata=meta,answer=unsafe)
             turns.append(dict(question=body['question'],response=answer))
@@ -116,31 +148,47 @@ def simulated_routes(p):
     p.route("**/api/ai/**",handle)
     p.route("**/api/sandboxes/current/ai-preference",handle)
     p.reload()
-    p.get_by_label("AI 모델").select_option("other")
-    expect(p.get_by_label("AI 모델")).to_have_value("other")
+    p.get_by_label("AI 모델").select_option("gemini-4-neon")
+    expect(p.get_by_label("AI 모델")).to_have_value("gemini-4-neon")
     p.locator(".ai-start button").first.click()
     answer=p.locator(".ai-answer").first
     expect(answer.locator("strong")).to_have_text("분석 완료")
-    expect(p.locator(".ai-reply .ai-meta")).to_contain_text("gemini-test")
+    expect(p.locator(".ai-reply .ai-meta")).to_contain_text("gemini-4-neon")
     expect(answer.locator("img")).to_have_count(0)
     expect(answer.locator("a")).to_have_count(1)
     expect(answer.locator("a")).to_have_attribute("rel","noopener noreferrer")
     expect(answer.locator("a")).to_have_attribute("href","https://example.invalid/ok")
     p.get_by_label("AI 모드").select_option("FREE_ONLY")
-    expect(p.locator(".ai-full>.ai-disclosure")).to_contain_text("현재 무료 API 모드")
+    expect(p.locator(".ai-full .ai-disclosure")).to_contain_text("무료 API 사용 중")
+    expect(p.get_by_label("AI 모델").locator("option")).to_have_text(["gemini-3.5-flash-lite · 무료 API · 무료"])
     p.locator('nav a[href="#rooms"]').click()
-    expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text("실제 개인정보나 기밀")
+    expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text("개인정보나 기밀")
+    expect(p.locator(".room")).to_have_count(25)
+    p.locator(".ai-fold").click()
+    expect(p.locator(".ai-disclosure")).to_have_count(0)
+    p.locator(".ai-launch").click()
+    for width in (390, 1120, 1440):
+        p.set_viewport_size({"width":width, "height":844})
+        p.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert p.locator(".room").last.evaluate("e => e.getBoundingClientRect().bottom <= document.querySelector('.ai-compose').getBoundingClientRect().top")
+        assert p.locator(".ai-options").evaluate("e => e.scrollWidth <= e.clientWidth+1")
     p.get_by_label("AI 질문").fill("청소 현황")
-    expect(p.get_by_label("질문 보내기")).to_be_disabled()
-    p.locator(".ai-dock .ai-disclosure input").check()
+    expect(p.get_by_label("질문 보내기")).to_be_enabled()
+    expect(p.locator(".ai-compose input[type=checkbox]")).to_have_count(0)
     p.get_by_label("질문 보내기").click()
     expect(p.locator(".ai-glass .ai-by")).to_contain_text("무료 API")
     p.locator(".ai-tools a").click()
     expect(p.locator(".ai-answer")).to_have_count(2)
+    status["preference"].update(mode="AUTO_PAID_FIRST",model="gemini-4-neon")
     status.update(budgetStatus="BLOCKED",restrictions={"PAID":"BUDGET_LOCK"})
     p.reload()
-    expect(p.locator('option[value="AUTO_PAID_FIRST"]')).to_be_disabled()
-    expect(p.locator(".ai-path")).to_contain_text("유료 예산 잠금")
+    expect(p.get_by_label("AI 모델")).to_be_disabled()
+    expect(p.locator(".modelReason")).to_contain_text("유료 예산 잠금")
+    expect(p.locator(".ai-disclosure")).to_contain_text("무료 API로 전환되었습니다.")
+    p.locator('nav a[href="#usage"]').click()
+    expect(p.locator(".ai-usage .ai-stat").first).to_contain_text("gemini-3.5-flash-lite")
+    expect(p.locator(".ai-usage")).not_to_contain_text("standard")
     assert not leaks
 
 
@@ -158,5 +206,5 @@ if __name__ == "__main__":
         mock_page.set_default_timeout(12000)
         simulated_routes(mock_page)
         assert not errors
-        print("Shared chat, reset, budget, consent, safe Markdown and mobile layout OK")
+        print("4 paid + 1 free, automatic switch, full chat, collapse, reset, safe Markdown and mobile layout OK")
         browser.close()

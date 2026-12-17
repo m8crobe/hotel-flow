@@ -8,7 +8,7 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH", "/usr/bin/chromium"))
     p = browser.new_page(viewport={"width":1440,"height":940})
     p.goto(url + "/#ax")
-    expect(p.locator(".ai-path")).to_have_text("폴백")
+    expect(p.get_by_label("AI 모델")).to_be_visible()
     expect(p.locator(".connection")).to_contain_text("실시간 연결")
     button = lambda name: p.get_by_role("button", name=name, exact=True)
     first = None

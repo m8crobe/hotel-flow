@@ -1,10 +1,4 @@
-import {
-  Activity,
-  ArrowUpRight,
-  ChartNoAxesColumnIncreasing,
-  Coins,
-  MessageSquareText,
-} from 'lucide-react'
+import { Activity, ArrowUpRight, ChartNoAxesColumnIncreasing, Coins, MessageSquareText } from 'lucide-react'
 import { type Ai, modes, paidBlock, realTime, reason, routes, usd } from './ai'
 import { Pending } from './ui'
 
@@ -12,6 +6,10 @@ export function AiUsage({ ai }: { ai: Ai }) {
   const s = ai.status
   if (!s) return <Pending error={ai.error} />
   const { budget: b, todayUtc: t, effectiveRoute: r } = s
+  const lastModel = ai.turns
+    .slice()
+    .reverse()
+    .find((turn) => turn.response.metadata.apiType !== 'FALLBACK')?.response.metadata.model
   const percent = b.thresholdUsd > 0 ? Math.min(100, (b.spentUsd * 100) / b.thresholdUsd) : 100
   const free = r === 'FREE' && s.preference.mode === 'AUTO_PAID_FIRST' && s.routingMode === 'PAID_FIRST'
   const availability = ai.limited
@@ -34,13 +32,15 @@ export function AiUsage({ ai }: { ai: Ai }) {
           </div>
           <div className="ai-stat">
             <strong>{routes[r]}</strong>
-            <span>{r === 'FALLBACK' ? '모델 미사용' : s.preference.model}</span>
+            <span>{r === 'FALLBACK' ? '모델 미사용' : s.effectiveModel}</span>
           </div>
           <dl>
             <dt>체험 설정</dt>
             <dd>
               {modes[s.preference.mode]} · {s.preference.model}
             </dd>
+            <dt>최근 응답 모델</dt>
+            <dd>{lastModel && lastModel !== 'standard' ? lastModel : '—'}</dd>
             <dt>무료 전환</dt>
             <dd>{free ? '자동 전환됨' : r === 'FREE' ? '무료 우선 사용 중' : '미전환'}</dd>
             <dt>유료 API</dt>
@@ -69,8 +69,8 @@ export function AiUsage({ ai }: { ai: Ai }) {
             <dd>{usd(b.remainingCreditUsd)}</dd>
           </dl>
           <p>
-            {!b.currentMonth && '이전 주기 · 운영자 확인 대기 중입니다. '}앱 내부 추정치이며 실제 GCP
-            청구액과 차이가 있을 수 있습니다.
+            {!b.currentMonth && '이전 주기 · 운영자 확인 대기 중입니다. '}앱 내부 추정치이며 실제 GCP 청구액과
+            차이가 있을 수 있습니다.
           </p>
         </section>
         <section>

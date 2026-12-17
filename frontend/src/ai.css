@@ -1,8 +1,52 @@
 main:has(.ai-dock) .content {
-  padding-bottom: 88px;
+  padding-bottom: max(140px, calc(var(--dock-height, 110px) + 42px));
 }
-main:has(.ai-dock .ai-disclosure) .content {
-  padding-bottom: 125px;
+main:has(.ai-launch) .content {
+  padding-bottom: 90px;
+}
+.ai-launch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  position: fixed;
+  right: 22px;
+  bottom: 20px;
+  z-index: 2;
+  background: var(--teal);
+  color: white;
+  border-radius: 24px;
+  padding: 12px 17px;
+  font-weight: 650;
+  box-shadow: 0 5px 16px #10233c30;
+}
+.ai-launch:hover {
+  background: #005d55;
+}
+.ai-launch svg {
+  width: 17px;
+}
+.ai-fold {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #52657c;
+  gap: 2px;
+  padding: 5px;
+}
+.ai-fold:hover,
+.ai-back:hover {
+  color: var(--teal);
+}
+.ai-form .ai-fold svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.modelReason {
+  text-align: center;
+  font-size: 12px;
+  color: #805218;
+  padding: 5px 12px;
 }
 .ai-dock {
   position: fixed;
@@ -17,7 +61,7 @@ main:has(.ai-dock .ai-disclosure) .content {
 }
 .ai-dock > * {
   pointer-events: auto;
-  max-width: 946px;
+  max-width: 1040px;
   margin-inline: auto;
 }
 .ai-compose {
@@ -123,10 +167,11 @@ main:has(.ai-dock .ai-disclosure) .content {
   cursor: pointer;
 }
 .ai-options select:first-of-type {
-  max-width: 133px;
+  width: 136px;
 }
 .ai-options select:last-of-type {
-  max-width: 104px;
+  width: 273px;
+  max-width: 100%;
 }
 .ai-example {
   background: #fff;
@@ -168,10 +213,10 @@ main:has(.ai-dock .ai-disclosure) .content {
   color: #78500a;
   word-break: keep-all;
 }
-.ai-disclosure input {
-  min-height: 0;
-  accent-color: var(--teal);
+.ai-disclosure svg {
   flex-shrink: 0;
+  width: 16px;
+  height: 16px;
 }
 .ai-compose > :first-child:not(form) {
   border-radius: 17px 17px 0 0;
@@ -279,7 +324,7 @@ main:has(.ai-dock .ai-disclosure) .content {
   flex: 1 1 auto;
 }
 .ai-feed article {
-  max-width: 860px;
+  max-width: 900px;
   margin: auto;
   padding: 16px 0 18px;
 }
@@ -401,11 +446,51 @@ main:has(.ai-dock .ai-disclosure) .content {
 .ai-meta span {
   gap: 4px;
 }
+main.chatMode {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.chatMode > :is(header, .controls, .tabs) {
+  flex: none;
+}
+.chatMode .content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  max-width: none;
+  padding: 0;
+}
+.chatMode .heading {
+  display: none;
+}
+.ai-top .ai-back {
+  margin: 0 8px 0 0;
+  padding-right: 14px;
+  border-right: 1px solid var(--border);
+}
+.ai-top > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ai-full .ai-top,
+.ai-full .ai-compose {
+  flex: none;
+}
 .ai-full {
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 283px);
-  min-height: 470px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
   background: linear-gradient(165deg, #f5fcfc, #fff 65%);
 }
 .ai-top {
@@ -419,7 +504,7 @@ main:has(.ai-dock .ai-disclosure) .content {
 }
 .ai-full .ai-compose {
   margin: 10px auto 18px;
-  width: min(94%, 910px);
+  width: min(96%, 1000px);
 }
 .ai-start {
   max-width: 790px;
@@ -540,7 +625,7 @@ main:has(.ai-dock .ai-disclosure) .content {
   padding: 35px;
 }
 .shell:has(.ai-dock) .toast {
-  bottom: 120px;
+  bottom: calc(var(--dock-height, 100px) + 32px);
 }
 @media (max-width: 1180px) {
   .ai-cards {
@@ -560,7 +645,7 @@ main:has(.ai-dock .ai-disclosure) .content {
     left: 0;
   }
 }
-@media (max-width: 860px), (min-width: 961px) and (max-width: 1090px) {
+@media (max-width: 920px), (min-width: 961px) and (max-width: 1170px) {
   .ai-form {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -573,15 +658,6 @@ main:has(.ai-dock .ai-disclosure) .content {
   }
   .ai-options > * {
     flex-shrink: 0;
-  }
-  .ai-options .ai-path {
-    margin-left: auto;
-  }
-  main:has(.ai-dock) .content {
-    padding-bottom: 128px;
-  }
-  main:has(.ai-dock .ai-disclosure) .content {
-    padding-bottom: 186px;
   }
   #ai-examples {
     bottom: 150px;
@@ -615,17 +691,34 @@ main:has(.ai-dock .ai-disclosure) .content {
   .ai-cards section:nth-child(3) dl {
     grid-template-columns: auto 1fr;
   }
-  .ai-full {
-    height: calc(100dvh - 242px);
+  .ai-top {
+    font-size: 12px;
+    padding: 10px 12px;
+    gap: 6px;
   }
   .ai-glass {
     max-height: min(52vh, calc(100dvh - 190px));
   }
+  .ai-options {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 5px;
+  }
   .ai-options select:first-of-type {
-    max-width: 107px;
+    min-width: 0;
+    width: 100%;
   }
   .ai-options select:last-of-type {
-    max-width: 80px;
+    grid-column: 1/-1;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+  }
+  .ai-full .ai-options {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .ai-dock .ai-glass {
+    max-height: min(52vh, calc(100dvh - var(--dock-height, 150px) - 40px));
   }
   .ai-example,
   .ai-options select,
@@ -648,17 +741,13 @@ main:has(.ai-dock .ai-disclosure) .content {
 .ai-cards dt {
   width: auto;
 }
-.ai-dock:has(.ai-disclosure) #ai-examples {
-  bottom: 155px;
-}
-@media (max-width: 860px) {
-  .ai-dock:has(.ai-disclosure) #ai-examples {
-    bottom: 190px;
-  }
+#ai-examples {
+  bottom: calc(var(--dock-height, 150px) + 34px);
+  max-height: min(56dvh, calc(100dvh - var(--dock-height, 150px) - 55px));
+  overflow: auto;
 }
 @media (max-height: 680px) {
-  #ai-examples,
-  .ai-dock:has(.ai-disclosure) #ai-examples {
+  #ai-examples {
     inset: 0;
     margin: auto;
     max-height: 80dvh;

@@ -298,7 +298,6 @@ export function AxPanel({ page, ai }: { page: string; ai: Ai }) {
             >
               AI 질의 방식 체험
             </button>
-            {ai.free && !ai.ack && <small>하단에서 무료 API 안내를 확인하세요.</small>}
             {ai.limited && <small>세션 질문 한도에 도달했습니다.</small>}
           </div>
         </div>

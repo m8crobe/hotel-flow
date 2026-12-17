@@ -12,7 +12,9 @@ type Route = keyof typeof routes
 type Preference = { mode: Mode; model: string }
 export type Status = {
   preference: Preference
-  allowedModels: string[]
+  allowedModels: { model: string; route: 'PAID' | 'FREE'; costLevel: string }[]
+  effectiveModel: string
+  freeNotice: string
   effectiveRoute: Route
   routingMode: 'PAID_FIRST' | 'FREE_FIRST' | 'PAID_ONLY'
   restrictions: Partial<Record<Route, string>>
@@ -131,15 +133,16 @@ export function useAi(page: string) {
   const [expanded, expand] = useState(false)
   const [error, fail] = useState('')
   const [syncError, syncFail] = useState('')
-  const [ack, confirmFree] = useState(false)
+  const [collapsed, collapse] = useState(false)
+  const [switched, setSwitched] = useState(false)
+  const paidSelection = useRef<string | undefined>(undefined)
   const version = useRef(0)
   const writing = useRef(false)
   const mounted = useRef(true)
   function handle(e: unknown, report: (s: string) => void) {
     if (!mounted.current) return
     if (e instanceof ApiError && e.status === 401) expire()
-    else
-      report(e instanceof ApiError ? e.message : '연결이 불안정합니다. 대화 이력을 새로고침해 주세요.')
+    else report(e instanceof ApiError ? e.message : '연결이 불안정합니다. 대화 이력을 새로고침해 주세요.')
   }
   async function reload() {
     if (writing.current) return
@@ -186,8 +189,13 @@ export function useAi(page: string) {
     setSaving(true)
     fail('')
     try {
-      setStatus(await api<Status>(token, 'sandboxes/current/ai-preference', 'PATCH', p))
-      confirmFree(false)
+      if (status?.preference.mode === 'AUTO_PAID_FIRST') paidSelection.current = status.preference.model
+      const preference =
+        p.mode === 'AUTO_PAID_FIRST' && !status?.budget.stopped && status?.budgetStatus !== 'BLOCKED'
+          ? { ...p, model: paidSelection.current }
+          : p
+      setStatus(await api<Status>(token, 'sandboxes/current/ai-preference', 'PATCH', preference))
+      setSwitched(false)
     } catch (e) {
       handle(e, fail)
     } finally {
@@ -196,9 +204,9 @@ export function useAi(page: string) {
     }
   }
   const busy = saving || !!pending
-  const free = status?.effectiveRoute === 'FREE'
+  const free = status?.effectiveRoute === 'FREE' || (switched && status?.effectiveRoute === 'PAID')
   const limited = !!status && status.sessionRequests >= status.sessionLimit
-  const locked = !status || busy || limited || (free && !ack)
+  const locked = !status || busy || limited
   async function send(
     text = draft,
     comparison?: { scenario: string; reservationNo?: string; version: string },
@@ -216,9 +224,10 @@ export function useAi(page: string) {
         token,
         'ai/chat',
         'POST',
-        { question, freeNoticeAcknowledged: ack, comparison },
+        { question, comparison },
         AbortSignal.timeout(95000),
       )
+      setSwitched(response.metadata.apiType === 'FREE')
       setTurns((prev) => [...prev, { question, response }])
       return response
     } catch (e) {
@@ -245,8 +254,8 @@ export function useAi(page: string) {
     send,
     reload,
     error: error || syncError,
-    ack,
-    confirmFree,
+    collapsed,
+    collapse,
     free,
     limited,
     locked,

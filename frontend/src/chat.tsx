@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import {
+  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   ChevronDown,
@@ -19,8 +20,6 @@ import { examples, modes, paidBlock, realTime, reason, routes, usd, type Ai, typ
 import { label } from './ui'
 import { useWorkspace } from './api'
 
-const notice =
-  '현재 무료 API 모드로 동작 중입니다. 가상 데이터 전용이며 실제 개인정보나 기밀을 입력하지 마세요.'
 function safeURL(url: string) {
   if (!/^https?:\/\//i.test(url)) return ''
   try {
@@ -326,34 +325,48 @@ function Thread({ ai, full = false }: { ai: Ai; full?: boolean }) {
 function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
   const s = ai.status
   const blocked = s ? paidBlock(s) : ''
-  const allowFree = s && !s.restrictions.FREE && s.effectiveRoute !== 'FALLBACK'
-  const active = s?.effectiveRoute
-  const explanation =
-    blocked ||
-    (s?.preference.mode === 'FALLBACK_SIMULATION'
-      ? '폴백 체험'
-      : reason(s?.restrictions[active === 'FREE' ? 'PAID' : 'FREE']))
+  const mode = s?.preference.mode
+  const rules = mode === 'FALLBACK_SIMULATION'
+  const paid = mode === 'AUTO_PAID_FIRST'
+  const models = s?.allowedModels.filter((m) => m.route === (paid ? 'PAID' : 'FREE')) ?? []
+  const disabledReason = paid ? blocked : s?.budget.stopped ? '운영자 일시 중단' : ''
+  const compose = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const bar = compose.current
+    const main = bar?.closest('main')
+    if (!bar || !main || full) return
+    const observer = new ResizeObserver(() =>
+      main.style.setProperty('--dock-height', bar.offsetHeight + 'px'),
+    )
+    observer.observe(bar)
+    return () => {
+      observer.disconnect()
+      main.style.removeProperty('--dock-height')
+    }
+  }, [full])
   return (
-    <div className="ai-compose">
+    <div className="ai-compose" ref={compose}>
       {ai.error && (
         <div role="alert" className="ai-warning">
           {ai.error} <button onClick={() => ai.reload()}>새로고침</button>
         </div>
       )}
       {ai.limited && (
-        <div className="ai-warning">
-          이 호텔의 질문 한도에 도달했습니다. 기존 대화는 계속 볼 수 있습니다.
+        <div className="ai-warning">이 호텔의 질문 한도에 도달했습니다. 기존 대화는 계속 볼 수 있습니다.</div>
+      )}
+      {ai.free && s && (
+        <div className="ai-disclosure" role="status">
+          <ShieldCheck />{' '}
+          {mode === 'FREE_ONLY'
+            ? '무료 API 사용 중입니다. 가상 데이터 전용이며 개인정보나 기밀을 입력하지 마세요.'
+            : s.freeNotice}
         </div>
       )}
-      {allowFree && (
-        <label className="ai-disclosure">
-          <input type="checkbox" checked={ai.ack} onChange={(e) => ai.confirmFree(e.target.checked)} />
-          {ai.free
-            ? full
-              ? '위 무료 API 안내를 확인했습니다.'
-              : notice + ' (확인)'
-            : '무료 전환 허용 · 가상 데이터 전용이며 개인정보나 기밀을 입력하지 마세요.'}
-        </label>
+      {disabledReason && (
+        <div className="modelReason">
+          {disabledReason}
+          {paid && ' · 유료 모델 선택 불가'}
+        </div>
       )}
       <form
         className="ai-form"
@@ -401,36 +414,40 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
             </h2>
             <Examples ai={ai} />
           </div>
-          {s && (
-            <>
-              <select
-                aria-label="AI 모드"
-                title={blocked || '체험 모드'}
-                disabled={ai.busy}
-                value={s.preference.mode}
-                onChange={(e) => ai.change({ mode: e.target.value as typeof s.preference.mode })}
-              >
-                {Object.entries(modes).map(([id, title]) => (
-                  <option disabled={id === 'AUTO_PAID_FIRST' && !!blocked} key={id} value={id}>
-                    {title}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="AI 모델"
-                disabled={ai.busy}
-                value={s.preference.model}
-                onChange={(e) => ai.change({ model: e.target.value })}
-              >
-                {s.allowedModels.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-              <a href="#usage" className={'ai-path ' + active} title={explanation || 'AI API 현황'}>
-                {active === 'FALLBACK' ? '폴백' : routes[s.effectiveRoute]}
-                {blocked && ' · ' + blocked}
-              </a>
-            </>
+          <select
+            aria-label="AI 모드"
+            disabled={ai.busy || !s}
+            value={mode ?? ''}
+            onChange={(e) => ai.change({ mode: e.target.value as keyof typeof modes })}
+          >
+            {!s && <option value="">모드 조회 중</option>}
+            {Object.entries(modes).map(([id, title]) => (
+              <option key={id} value={id}>
+                {title}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="AI 모델"
+            title={disabledReason || s?.preference.model}
+            disabled={ai.busy || !s || rules || !!disabledReason}
+            value={rules ? '' : (s?.preference.model ?? '')}
+            onChange={(e) => ai.change({ model: e.target.value })}
+          >
+            {!s || rules ? (
+              <option value="">{rules ? '모델 미사용' : '모델 조회 중'}</option>
+            ) : (
+              models.map((m) => (
+                <option key={m.model} value={m.model} disabled={!!disabledReason}>
+                  {m.model} · {routes[m.route]} · {m.costLevel}
+                </option>
+              ))
+            )}
+          </select>
+          {!full && (
+            <button type="button" className="ai-fold" onClick={() => ai.collapse(true)}>
+              접기 <ChevronDown />
+            </button>
           )}
         </div>
         <button
@@ -438,7 +455,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
           className="ai-send"
           aria-label="질문 보내기"
           disabled={ai.locked || !ai.draft.trim()}
-          title={ai.free && !ai.ack ? '무료 API 안내를 확인해 주세요.' : '질문 보내기'}
+          title="질문 보내기"
         >
           {ai.busy ? <LoaderCircle className="ai-wait" /> : <ArrowUp />}
         </button>
@@ -447,6 +464,12 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
   )
 }
 export function FloatingAi({ ai }: { ai: Ai }) {
+  if (ai.collapsed)
+    return (
+      <button className="ai-launch" onClick={() => ai.collapse(false)} aria-expanded={false}>
+        <Sparkles /> AI 질문
+      </button>
+    )
   return (
     <div
       className="ai-dock"
@@ -461,7 +484,7 @@ export function FloatingAi({ ai }: { ai: Ai }) {
               <History />
               {ai.expanded ? '최근 대화만 보기' : '이전 대화 펼치기'}
             </button>
-            <a href="#chat">
+            <a href="#chat" onClick={() => ai.show(false)}>
               <Maximize2 />
               전체 화면으로 보기
             </a>
@@ -476,21 +499,18 @@ export function FloatingAi({ ai }: { ai: Ai }) {
     </div>
   )
 }
-export function AiChat({ ai }: { ai: Ai }) {
+export function AiChat({ ai, previous }: { ai: Ai; previous: string }) {
   return (
     <section className="ai-full">
       <div className="ai-top">
-        <MessageSquareText /> 전체 대화 <b>{ai.turns.length}</b>
+        <a className="ai-back" href={previous}>
+          <ArrowLeft /> 뒤로
+        </a>
+        <MessageSquareText /> AI 분석 챗봇 <b>{ai.turns.length}</b>
         <a href="#usage">
           AI API 현황 <ArrowUpRight />
         </a>
       </div>
-      {ai.free && (
-        <div className="ai-disclosure">
-          <ShieldCheck />
-          {notice}
-        </div>
-      )}
       <Thread ai={ai} full />
       <Composer ai={ai} full />
     </section>

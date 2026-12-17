@@ -38,16 +38,7 @@ import {
   PanelLeft,
   ClipboardList,
 } from 'lucide-react'
-import {
-  Hotel,
-  useHotel,
-  useSession,
-  useWorkspace,
-  useData,
-  type Summary,
-  type Session,
-  shift,
-} from './api'
+import { Hotel, useHotel, useSession, useWorkspace, useData, type Summary, type Session, shift } from './api'
 import { Modal } from './ui'
 import { Overview } from './overview'
 import { Rooms, Calendar, Process } from './operations'
@@ -114,11 +105,7 @@ function Sidebar({ active, close, guest }: { active: string; close: () => void; 
             <button
               className="group"
               onClick={() =>
-                fold(
-                  collapsed.includes(group)
-                    ? collapsed.filter((v) => v !== group)
-                    : [...collapsed, group],
-                )
+                fold(collapsed.includes(group) ? collapsed.filter((v) => v !== group) : [...collapsed, group])
               }
             >
               {group}
@@ -363,6 +350,7 @@ function App({
 }
 function Layout() {
   const [{ id, no }, navigate] = useState(route)
+  const [previous, setPrevious] = useState('#overview')
   const [menu, toggle] = useState(false),
     [help, show] = useState(false)
   const { stream, refresh, notice, tell, busy, box, command } = useWorkspace()
@@ -386,7 +374,8 @@ function Layout() {
   const summary = useData<Summary>('operations/summary')
   const alerts = summary.value?.alerts.length
   useEffect(() => {
-    const move = () => {
+    const move = (event: HashChangeEvent) => {
+      if (route().id === 'chat') setPrevious(new URL(event.oldURL).hash || '#overview')
       navigate(route())
       window.scrollTo(0, 0)
     }
@@ -395,7 +384,7 @@ function Layout() {
   }, [])
   const ai = useAi(id)
   const pages: Record<string, ReactNode> = {
-    chat: <AiChat ai={ai} />,
+    chat: <AiChat ai={ai} previous={previous} />,
     usage: <AiUsage ai={ai} />,
     reservations: <Reservations />,
     payments: <Payments />,
@@ -416,7 +405,7 @@ function Layout() {
         }}
       />
       <div className="veil" onClick={() => toggle(false)} />
-      <main>
+      <main className={id === 'chat' ? 'chatMode' : undefined}>
         <header>
           <button className="icon menu" title="메뉴" onClick={() => toggle(!menu)}>
             <PanelLeft />
@@ -431,10 +420,7 @@ function Layout() {
             title="운영 경보"
             onClick={() => {
               location.hash = 'overview'
-              setTimeout(
-                () => document.getElementById('alerts')?.scrollIntoView({ behavior: 'smooth' }),
-                120,
-              )
+              setTimeout(() => document.getElementById('alerts')?.scrollIntoView({ behavior: 'smooth' }), 120)
             }}
           >
             <Bell />
