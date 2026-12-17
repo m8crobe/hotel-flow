@@ -86,11 +86,14 @@ const reasons: Record<string, string> = {
   COOLDOWN: '호출 재개 대기',
   BUDGET_INSUFFICIENT: '유료 예산 부족',
   FREE_NOTICE_REQUIRED: '무료 전송 안내 확인 필요',
-  FREE_DATA_DENIED: '개별 예약 또는 보호 정보는 무료 API로 전송하지 않습니다',
+  FREE_DATA_DENIED: '보호 정보 전송 제한',
+  BOOKING_NOT_FOUND: '현재 호텔에 없는 예약',
+  BOOKING_DETAILS: '가상 예약 정보 조회',
   FREE_NEEDS_CONTEXT: '무료 조회에 필요한 객실이나 운영 항목을 지정해 주세요',
   GREETING: '인사',
   THANKS: '감사 인사',
   HOTEL_AGE: '개업일 미등록',
+  HOTEL_LOCATION: '주소 미등록',
   WHY_UNKNOWN: '호텔 정보 안내',
   WHY_NAME: '호텔명 안내',
   WHY_PRICE: '객실 요금 안내',
@@ -105,6 +108,9 @@ const reasons: Record<string, string> = {
   OUT_OF_SCOPE: '호텔 운영 범위 외 질문',
   HOTEL_NAME: '현재 호텔 이름 조회',
   ROOM_QUOTE: '객실 요금 조회',
+  ROOM_NEXT: '예약 가능일 조회',
+  ROOM_STATUS: '객실 상태 조회',
+  ROOM_CONDITIONS: '조회 조건 확인',
   FEEDBACK: '피드백 응답',
   PREVIOUS_ANSWER_REJECTED: '이전 응답 안내',
   NEEDS_CONTEXT: '질문 맥락 확인',
@@ -130,12 +136,17 @@ export function replyBadge(m: Answer['metadata']) {
   switch (m.reason) {
     case 'HOTEL_NAME':
     case 'HOTEL_AGE':
+    case 'HOTEL_LOCATION':
       return '호텔 정보'
     case 'REVENUE':
     case 'REVENUE_REASON':
     case 'VACANCY':
     case 'OCCUPANCY':
     case 'ROOM_QUOTE':
+    case 'ROOM_NEXT':
+    case 'ROOM_STATUS':
+    case 'BOOKING_DETAILS':
+    case 'BOOKING_NOT_FOUND':
       return '실시간 조회'
     case 'GREETING':
     case 'THANKS':
@@ -144,6 +155,7 @@ export function replyBadge(m: Answer['metadata']) {
     case 'WHY_NAME':
     case 'WHY_UNKNOWN':
     case 'NEEDS_CONTEXT':
+    case 'ROOM_CONDITIONS':
     case 'PREVIOUS_ANSWER_REJECTED':
     case 'OUT_OF_SCOPE':
     case 'INPUT_BLOCKED':
@@ -178,6 +190,7 @@ export function useAi(page: string) {
   const [status, setStatus] = useState<Status>()
   const [turns, setTurns] = useState<Turn[]>([])
   const [draft, edit] = useState('')
+  const input = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState('')
   const [saving, setSaving] = useState(false)
   const [open, show] = useState(false)
@@ -256,6 +269,13 @@ export function useAi(page: string) {
   }
   const busy = saving || !!pending
   const free = status?.effectiveRoute === 'FREE' || (switched && status?.effectiveRoute === 'PAID')
+  const freeNotice =
+    status &&
+    status.preference.mode !== 'FALLBACK_SIMULATION' &&
+    !status.budget.stopped &&
+    status.routingMode !== 'PAID_ONLY'
+      ? status.freeNotice
+      : ''
   const limited = !!status && status.sessionRequests >= status.sessionLimit
   const locked = !status || busy
   async function send(
@@ -266,7 +286,10 @@ export function useAi(page: string) {
     if (writing.current || locked || !question || text.length > 500) return
     writing.current = true
     version.current++
-    if (!comparison) edit('')
+    if (!comparison) {
+      input.current?.focus({ preventScroll: true })
+      edit('')
+    }
     setPending(question)
     show(!comparison && page !== 'chat')
     fail('')
@@ -283,7 +306,7 @@ export function useAi(page: string) {
       return response
     } catch (e) {
       handle(e, fail)
-      if (!comparison) edit(question)
+      if (!comparison) edit((current) => current || question)
     } finally {
       writing.current = false
       setPending('')
@@ -294,6 +317,8 @@ export function useAi(page: string) {
     status,
     turns,
     draft,
+    input,
+    freeNotice,
     edit,
     busy,
     pending,

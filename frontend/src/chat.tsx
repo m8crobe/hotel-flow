@@ -112,7 +112,12 @@ const fieldNames: Record<string, string> = {
   room: '호실',
   dueAt: '퇴실 예정',
   readyDelayed: '준비 지연',
-  product: '객실 상품',
+  product: '상품 코드',
+  name: '객실 상품',
+  arrival: '입실일',
+  guestCount: '인원',
+  nights: '숙박 일수',
+  vacant: '공실',
   available: '가용',
   secured: '확보',
   priceKrw: '총액',
@@ -166,17 +171,23 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
   const m = v.metadata
   const hasAdvice = v.risks.length > 0 || v.recommendations.length > 0
   const hasSummary = !!v.summary?.trim() && v.summary.trim() !== v.answer.trim()
-  const basic = replyBadge(m) === '기본 안내'
+  const badge = replyBadge(m)
+  const attempted = m.inputTokens > 0 || m.outputTokens > 0 || m.priorAttemptUsd > 0 || m.usageUncertain
+  const basic = badge === '기본 안내' && !attempted
   const [source, pick] = useState('')
   const ref = v.sources.find((s) => s.id === source)
   return (
     <div className="ai-reply">
       <div className="ai-by">
         <Sparkles /> HotelFlow AI <span>{v.hotelName}</span>
-        <small>{replyBadge(m)}</small>
+        <small>{badge}</small>
       </div>
       <div className="ai-answer">
-        {m.reason === 'HOTEL_NAME' ? v.answer : <SafeText text={v.answer} />}
+        {m.reason === 'HOTEL_NAME' || m.reason === 'BOOKING_DETAILS' ? (
+          v.answer
+        ) : (
+          <SafeText text={v.answer} />
+        )}
       </div>
       {(hasSummary || hasAdvice) && (
         <details className="ai-detail">
@@ -238,17 +249,20 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
           </span>
           <span>
             {m.apiType === 'FALLBACK'
-              ? '모델 미사용 · ' + reason(m.reason)
+              ? (attempted ? '모델 호출 후 서버 응답 · ' : '') + reason(m.reason)
               : m.model === 'standard'
                 ? '이전 모델 정보 없음'
                 : m.model}
           </span>
           <span>{m.latencyMs.toLocaleString()} ms</span>
-          <span>
-            추정 {usd(m.estimatedUsd)} ·{' '}
-            {m.estimatedKrw.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원
-          </span>
-          {m.priorAttemptUsd > 0 && <span>이전 유료 시도 {usd(m.priorAttemptUsd)}</span>}
+          {m.priorAttemptUsd > 0 ? (
+            <span>유료 시도 포함 추정 {usd(m.estimatedUsd + m.priorAttemptUsd)}</span>
+          ) : (
+            <span>
+              추정 {usd(m.estimatedUsd)} ·{' '}
+              {m.estimatedKrw.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}원
+            </span>
+          )}
           {m.usageUncertain && <span>사용량 미확인</span>}
           {(m.inputTokens > 0 || m.outputTokens > 0) && (
             <span>
@@ -354,12 +368,17 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
       {ai.limited && (
         <div className="ai-warning">오늘의 AI 질문 한도에 도달했습니다. 호텔명과 현재 매출 등은 계속 조회할 수 있습니다.</div>
       )}
-      {ai.free && s && (
+      {ai.freeNotice && (
         <div className="ai-disclosure" role="status">
-          <ShieldCheck />{' '}
-          {mode === 'FREE_ONLY'
-            ? '무료 API 사용 중입니다. 가상 데이터 전용이며 개인정보나 기밀을 입력하지 마세요.'
-            : s.freeNotice}
+          <ShieldCheck />
+          <span>
+            {mode === 'FREE_ONLY'
+              ? '무료 API 사용 중입니다. '
+              : ai.free
+                ? '무료 API로 전환되었습니다. '
+                : ''}
+            {ai.freeNotice}
+          </span>
         </div>
       )}
       {disabledReason && (
@@ -390,6 +409,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
             <Sparkles />
           </button>
           <input
+            ref={ai.input}
             value={ai.draft}
             maxLength={500}
             aria-label="AI 질문"
@@ -398,7 +418,6 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
               if (e.nativeEvent.isComposing && e.key === 'Enter') e.preventDefault()
             }}
             placeholder="호텔 운영에 대해 물어보세요"
-            disabled={ai.busy}
           />
           {ai.draft.length > 400 && <small>{ai.draft.length}/500</small>}
         </div>

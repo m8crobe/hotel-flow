@@ -291,6 +291,7 @@ export function AxPanel({ page, ai }: { page: string; ai: Ai }) {
                 ? routes[meta.apiType] + ' · ' + meta.model + ' · 서버 ' + meta.latencyMs + ' ms'
                 : '질문 전송부터 답변 수신까지 자동으로 측정합니다.'}
             </p>
+            {ai.collapsed && ai.freeNotice && <p className="ai-warning">{ai.freeNotice}</p>}
             <button
               className="btn primary"
               disabled={blocked || running || ai.locked || changed}

@@ -56,9 +56,13 @@ def real_session(p):
     p.get_by_label("AI 모드").select_option("FALLBACK_SIMULATION")
     question = p.get_by_label("AI 질문")
     expect(question).to_be_enabled()
+    expect(p.get_by_label("AI 모드")).to_have_value("FALLBACK_SIMULATION")
     question.fill("신라호텔 체크인 시간")
+    expect(p.get_by_label("질문 보내기")).to_be_enabled()
     question.press("Enter")
     expect(p.locator(".ai-answer").last).to_contain_text("가상 호텔")
+    expect(question).to_be_focused()
+    expect(p.locator(".ai-disclosure")).to_have_count(0)
     p.reload()
     expect(p.locator(".ai-answer")).to_have_count(2)
     expect(p.get_by_label("AI 모드")).to_have_value("FALLBACK_SIMULATION")
@@ -115,6 +119,14 @@ def real_session(p):
         ("현재 매출 얼마야", "순매출"),
         ("이번 달은?", re.compile(r"이번 달 순매출은 -?[0-9,]+원")),
         ("아 참, 기하벡터 정의 알려줘", "가상 호텔"),
+        ("최고좋은객실은 언제 비어?", "예약 가능일"),
+        ("아니 상관없이 제일비싼거", "프레지덴셜 스위트"),
+        ("청소완료된 객실은", "청소 완료"),
+        ("고장난객실은", "시설 고장"),
+        ("호텔이름", "호텔 플로우 서울"),
+        ("진짜?", "호텔 플로우 서울"),
+        ("위치는?", "등록되어 있지"),
+        ("Ｒ９９９９９９의 예약 메모는?", "현재 호텔에서 해당 예약을 찾지 못했습니다"),
     ]):
         question.fill(q)
         question.press("Enter")
@@ -143,6 +155,7 @@ def simulated_routes(p):
     response = p.request.post(URL+"/api/ai/chat",headers=headers,data={"question":"운영 현황"}).json()
     status.update(effectiveRoute="PAID",restrictions={},budgetStatus="NORMAL")
     turns=[]
+    held=[]
     def handle(route):
         req=route.request
         if req.url.endswith("ai-preference"):
@@ -159,6 +172,9 @@ def simulated_routes(p):
             meta=dict(response["metadata"],apiType=status["effectiveRoute"],model=status["effectiveModel"],requestId=str(len(turns)),reason="OK")
             unsafe='**분석 완료** ![x](https://example.invalid/tracker) <img src="https://example.invalid/raw"> [unsafe](javascript:alert) [data](data:text/plain,test) [ok](https://example.invalid/ok)'
             answer=dict(response,metadata=meta,answer=unsafe)
+            if body['question']=="잠시 기다리기":
+                held.append((route,answer))
+                return
             turns.append(dict(question=body['question'],response=answer))
             return route.fulfill(json=answer)
         route.fulfill(json=status)
@@ -169,6 +185,7 @@ def simulated_routes(p):
     p.reload()
     p.get_by_label("AI 모델").select_option("gemini-4-neon")
     expect(p.get_by_label("AI 모델")).to_have_value("gemini-4-neon")
+    expect(p.locator(".ai-full .ai-disclosure")).to_contain_text("현재 질문이 무료 Gemini에 전달")
     p.locator(".ai-start button").first.click()
     answer=p.locator(".ai-answer").first
     expect(answer.locator("strong")).to_have_text("분석 완료")
@@ -197,8 +214,39 @@ def simulated_routes(p):
     expect(p.locator(".ai-compose input[type=checkbox]")).to_have_count(0)
     p.get_by_label("질문 보내기").click()
     expect(p.locator(".ai-glass .ai-by")).to_contain_text("무료 API")
+    question=p.get_by_label("AI 질문")
+    expect(question).to_be_focused()
+    question.fill("청소 완료된 객실 중 고장난 곳을 빼고 3층만 골라 줘")
+    question.press("Enter")
+    expect(p.locator(".ai-glass .ai-question")).to_contain_text("3층만 골라 줘")
+    expect(question).to_be_focused()
     p.locator(".ai-tools a").click()
-    expect(p.locator(".ai-answer")).to_have_count(2)
+    expect(p.locator(".ai-answer")).to_have_count(3)
+    # Keep the next draft through slow and failed responses, without stealing focus.
+    for success in (True, False):
+        question.fill("잠시 기다리기")
+        with p.expect_request("**/api/ai/chat"):
+            p.get_by_label("질문 보내기").click()
+        expect(question).to_be_focused()
+        question.fill("다음 질문")
+        expect(p.get_by_label("질문 보내기")).to_be_disabled()
+        question.press("Enter")
+        expect(question).to_have_value("다음 질문")
+        assert len(held)==1
+        route,reply=held.pop()
+        if success:
+            turns.append(dict(question="잠시 기다리기",response=reply))
+            route.fulfill(json=reply)
+            expect(p.locator(".ai-answer")).to_have_count(4)
+            expect(question).to_be_focused()
+        else:
+            back=p.locator(".ai-back")
+            back.focus()
+            route.fulfill(status=503,json={"message":"일시 오류"})
+            expect(p.locator(".ai-warning")).to_be_visible()
+            expect(back).to_be_focused()
+        expect(p.get_by_label("질문 보내기")).to_be_enabled()
+        expect(question).to_have_value("다음 질문")
     status["preference"].update(mode="AUTO_PAID_FIRST",model="gemini-4-neon")
     status.update(budgetStatus="BLOCKED",restrictions={"PAID":"BUDGET_LOCK"})
     p.reload()
@@ -208,6 +256,9 @@ def simulated_routes(p):
     p.locator('nav a[href="#usage"]').click()
     expect(p.locator(".ai-usage .ai-stat").first).to_contain_text("gemini-3.5-flash-lite")
     expect(p.locator(".ai-usage")).not_to_contain_text("standard")
+    p.locator(".ai-fold").click()
+    p.goto(URL+"/#ax")
+    expect(p.locator(".ax-methods .ai-warning")).to_contain_text("무료 Gemini")
     assert not leaks
 
 
