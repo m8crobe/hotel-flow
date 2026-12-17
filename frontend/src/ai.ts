@@ -86,7 +86,18 @@ const reasons: Record<string, string> = {
   COOLDOWN: '호출 재개 대기',
   BUDGET_INSUFFICIENT: '유료 예산 부족',
   FREE_NOTICE_REQUIRED: '무료 전송 안내 확인 필요',
-  FREE_DATA_DENIED: '무료 전송 제한',
+  FREE_DATA_DENIED: '개별 예약 또는 보호 정보는 무료 API로 전송하지 않습니다',
+  FREE_NEEDS_CONTEXT: '무료 조회에 필요한 객실이나 운영 항목을 지정해 주세요',
+  GREETING: '인사',
+  THANKS: '감사 인사',
+  HOTEL_AGE: '개업일 미등록',
+  WHY_UNKNOWN: '호텔 정보 안내',
+  WHY_NAME: '호텔명 안내',
+  WHY_PRICE: '객실 요금 안내',
+  REVENUE: '순매출 조회',
+  REVENUE_REASON: '순매출 계산 기준',
+  OCCUPANCY: '점유율 조회',
+  VACANCY: '공실 조회',
   HTTP_429: '공급자 요청 한도 초과',
   PROVIDER_ERROR: '공급자 연결 오류',
   DAILY_LIMIT: '일일 한도 도달',
@@ -100,12 +111,46 @@ const reasons: Record<string, string> = {
   UNSUPPORTED: '지원하지 않는 요청',
   AI_INPUT_LIMIT: '입력 한도 초과',
   AI_TOOL_REJECTED: '도구 요청 거부',
-  AI_OUTPUT_REJECTED: '답변 검증 실패',
+  AI_OUTPUT_REJECTED: '조회 근거 확인 필요',
+  AI_OUTPUT_TRUNCATED: '모델 출력 한도 도달',
+  AI_OUTPUT_UNSAFE: '보호 정보 또는 실행 지시 차단',
+  AI_OUTPUT_FORMAT: '답변 본문 확인 불가',
+  AI_EMPTY: '모델 응답 없음',
+  AI_OUTPUT_BLOCKED: '제공사 응답 제한',
+  AI_TOOL_LIMIT: '조회 횟수 한도 도달',
   USAGE_MISSING: '사용량 미확인',
   AI_MODEL_DENIED: '허용되지 않은 모델',
   REVOKED: '전송 승인 취소',
   TOOL: '도구 조회',
   OK: '응답 완료',
+}
+export function replyBadge(m: Answer['metadata']) {
+  if (m.apiType !== 'FALLBACK') return routes[m.apiType]
+  switch (m.reason) {
+    case 'HOTEL_NAME':
+    case 'HOTEL_AGE':
+      return '호텔 정보'
+    case 'REVENUE':
+    case 'REVENUE_REASON':
+    case 'VACANCY':
+    case 'OCCUPANCY':
+    case 'ROOM_QUOTE':
+      return '실시간 조회'
+    case 'GREETING':
+    case 'THANKS':
+    case 'FEEDBACK':
+    case 'WHY_PRICE':
+    case 'WHY_NAME':
+    case 'WHY_UNKNOWN':
+    case 'NEEDS_CONTEXT':
+    case 'PREVIOUS_ANSWER_REJECTED':
+    case 'OUT_OF_SCOPE':
+    case 'INPUT_BLOCKED':
+    case 'UNSUPPORTED':
+      return '기본 안내'
+    default:
+      return routes.FALLBACK
+  }
 }
 export function reason(code?: string) {
   return code ? (Object.hasOwn(reasons, code) ? reasons[code] : code) : ''
@@ -211,7 +256,7 @@ export function useAi(page: string) {
   const busy = saving || !!pending
   const free = status?.effectiveRoute === 'FREE' || (switched && status?.effectiveRoute === 'PAID')
   const limited = !!status && status.sessionRequests >= status.sessionLimit
-  const locked = !status || busy || limited
+  const locked = !status || busy
   async function send(
     text = draft,
     comparison?: { scenario: string; reservationNo?: string; version: string },

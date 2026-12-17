@@ -698,13 +698,11 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                         "SELECT sum(amount) FROM hotel.payment_transaction WHERE sandbox_id=?",
                         a.sandbox().sandboxId());
         String value = String.format(java.util.Locale.KOREA, "%,d원", paid);
-        model.answer("S1");
-        model.answer("S1");
-        expectedSpent += 260;
-        assertThat(chat("현재 매출 얼마야", "PAID", "OK").path("answer").asText()).contains(value);
-        assertThat(chat("얼마냐고", "PAID", "OK").path("answer").asText()).contains(value);
-        assertThat(payload(1).path("history").size()).isOne();
-        assertThat(payload(1).path("question").asText()).contains("매출");
+        assertThat(chat("현재 매출 얼마야", "FALLBACK", "REVENUE").path("answer").asText())
+                .contains(value);
+        chat("고마워", "FALLBACK", "THANKS");
+        assertThat(chat("얼마냐고", "FALLBACK", "REVENUE").path("answer").asText()).contains(value);
+        assertThat(audit()).containsExactly("LOCAL_READ", "THANKS", "LOCAL_READ");
         for (String q : List.of("아 참, 기하벡터 정의 알려줘", "저녁 메뉴 추천", "파라다이스호텔 얼마야?", "코딩 해줘")) {
             var reply = chat(q, "FALLBACK", "OUT_OF_SCOPE");
             assertThat(reply.path("sources").size()).isZero();
@@ -716,7 +714,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                                     reply.at("/metadata/requestId").asText()))
                     .isZero();
         }
-        assertThat(model.received).hasSize(2);
+        assertThat(model.received).isEmpty();
     }
 
     @Test

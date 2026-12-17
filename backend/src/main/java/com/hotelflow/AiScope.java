@@ -9,7 +9,11 @@ enum AiScope {
     GREETING("안녕하세요! 매출, 빈 객실, 청소 지연이나 예약 정책을 편하게 물어보세요."),
     THANKS("도움이 됐다니 기뻐요! 매출이나 객실 현황도 언제든 물어보세요."),
     HOTEL_NAME(""),
-    FEEDBACK("답변이 도움이 되지 않았군요. 다시 확인할 질문을 말씀해 주세요."),
+    FEEDBACK("답변이 답답하셨겠어요. ‘현재 매출 얼마야?’처럼 궁금한 내용을 말씀해 주시면 바로 확인할게요."),
+    HOTEL_AGE("현재 호텔의 개업일이 등록되어 있지 않아 운영 연수를 알 수 없습니다."),
+    WHY_UNKNOWN("호텔 정보에 개업일이 없어 운영 기간을 계산할 수 없습니다."),
+    WHY_NAME("이 체험의 상단 헤더에 저장된 호텔명을 기준으로 안내했습니다."),
+    WHY_PRICE("직전 요금은 입실일 기준 2인 1박 기본가에 해당 날짜의 주말·시즌 요율을 적용한 금액입니다."),
     PREVIOUS_ANSWER_REJECTED("이전 모델 답변이 형식이나 근거 검증을 통과하지 못했습니다. 유료 시도에 사용된 비용은 사용량에 기록됩니다."),
     NEEDS_CONTEXT("어떤 답변이나 상황에 대해 이유를 알고 싶으신가요?"),
     INPUT_BLOCKED("개인정보와 보호된 정보는 처리할 수 없습니다. 이 채팅에서는 호텔 데이터를 변경할 수 없습니다."),
@@ -41,8 +45,8 @@ enum AiScope {
                             + "웹사이트|사이트|웹검색|접속|url|download|e-?mail|export|image|파일로|첨부|발송");
     private static final Pattern OTHER =
             Pattern.compile(
-                    "(?iu)호텔|hotel|리조트|모텔|펜션|여행|관광|항공|맛집|해외|번역|잡담|코딩|코드작성|프로그래밍|수학|벡터|파이썬|날씨|주식|"
-                        + "저녁메뉴|점심메뉴|메뉴추천|저녁뭐|미적분|방정식|translate|python|javascript|itinerary|resort");
+                    "(?iu)번역해|코딩해|코드작성|프로그래밍|기하벡터|파이썬|"
+                            + "저녁메뉴|점심메뉴|메뉴추천|저녁뭐|미적분|방정식|translate|python|javascript");
     private static final Pattern WRITE =
             Pattern.compile(
                     "(?iu)바꿔|바꾸어|수정해|조작해|저장해|설정해|적용해|변경해|기억해|가정해|설정하|변경하|"
@@ -54,21 +58,34 @@ enum AiScope {
         String compact = raw.replaceAll("[\\p{Z}\\s\\p{Cf}]+", "");
         if (EXTERNAL_ACTION.matcher(compact).find()) return UNSUPPORTED;
         if (AiSafety.unsafe(raw) || WRITE.matcher(compact).find()) return INPUT_BLOCKED;
-        String phrase = compact.replaceAll("[!?.~！？。ㅋㅎ]+$", "");
-        if (HOTEL_NAME_QUESTION.matcher(phrase).matches()) return HOTEL_NAME;
-        if (SHORT_FEEDBACK.matcher(phrase).matches()) return FEEDBACK;
-        if (phrase.matches(
-                "안녕(하세요|하십니까)?|하이|반가워(요)?|반갑습니다|도움말|뭐(를)?할수있(어|나요|어요)|무엇을할수있나요|(?i:hi|hello|help)"))
+        // Small talk must match the entire utterance, never a prefix of a real question.
+        String exact = raw.replaceAll("^[\\p{P}\\p{Z}\\s~]+|[\\p{P}\\p{Z}\\s~]+$", "");
+        if (SHORT_FEEDBACK.matcher(exact).matches()) return FEEDBACK;
+        if (exact.matches(
+                "안녕(하세요|하십니까)?|하이|반가워(요)?|반갑습니다|도움말|뭐(를)? 할 수 있(어|나요|어요)|무엇을 할 수"
+                    + " 있나요|(?i:hi|hello|help)"))
             return GREETING;
-        if (phrase.matches("고마워(요)?|고맙습니다|감사(해|해요|합니다)?|(?i:thanks?)")) return THANKS;
-        String name = Normalizer.normalize(hotelName, Normalizer.Form.NFKC);
-        String subject = name.equals("호텔") ? raw : raw.replace(name, "이 호텔");
-        // Only a bare or explicitly local reference can stand in for the sandbox name.
-        subject =
-                subject.replaceAll("(^|\\s)(?:현재|우리|저희|이|가상|지금|해당|오늘|내일|우리의|현재의|이곳의)\\s*호텔", " ")
-                        .replaceFirst("^호텔(?=\\s|의|에서|에|운영|현황|예약|객실|매출|정책|$)", "");
-        if (OTHER.matcher(subject.replaceAll("\\s+", "")).find()) return OUT_OF_SCOPE;
+        if (exact.matches("고마워(요)?|고맙습니다|감사(해|해요|합니다)?|(?i:thanks?)")) return THANKS;
+        String phrase = AiDialogue.compact(exact);
+        if (HOTEL_NAME_QUESTION.matcher(phrase).matches()) return HOTEL_NAME;
+        if (phrase.matches(
+                "(?:(?:나의|내|우리의?|저희|현재|이|가상)호텔|호텔)(?:은|이|의)?(?:몇년된.*|몇년됐.*|개업일.*|개관일.*|언제(?:생겼|열었|개업|개관).*|운영연수.*)"))
+            return HOTEL_AGE;
+
+        String name = AiDialogue.compact(hotelName);
+        String subject = name.equals("호텔") ? phrase : phrase.replace(name, "현재호텔");
+        subject = subject.replaceAll("(?:나의|내|우리의?|저희|현재|이|가상|지금|해당|오늘|내일|이곳의)호텔", "호텔");
+        // Do not reject an operational question merely for containing the word "호텔".
+        if (OTHER.matcher(subject).find()
+                || subject.matches(
+                        "(?i)(오늘|내일|현재|지금)?(날씨|주식|번역|코딩|수학)(어때|알려줘|해줘|추천|은|좀|뭐야|정보|예보|.*해줘)?")
+                || subject.matches("(?i)^[가-힣a-z]{2,}(?:호텔|리조트)(?:에서|은|의|얼마|체크인|요금|가격|지금|이름).*"))
+            return OUT_OF_SCOPE;
         return null;
+    }
+
+    static boolean isSmallTalk(String reason) {
+        return reason.equals("FEEDBACK") || reason.equals("GREETING") || reason.equals("THANKS");
     }
 
     static boolean isBareWhy(String question) {
@@ -79,8 +96,12 @@ enum AiScope {
         for (var turn : history.reversed()) {
             var response = turn.response();
             String reason = response.at("/metadata/reason").asText();
-            if (reason.equals(FEEDBACK.name())) continue;
-            if (reason.equals("AI_OUTPUT_REJECTED")) return PREVIOUS_ANSWER_REJECTED;
+            if (isSmallTalk(reason)) continue;
+            if (reason.equals("HOTEL_AGE")) return WHY_UNKNOWN;
+            if (reason.equals("HOTEL_NAME")) return WHY_NAME;
+            if (reason.equals("ROOM_QUOTE")) return WHY_PRICE;
+            if (reason.startsWith("AI_OUTPUT") || reason.equals("AI_EMPTY"))
+                return PREVIOUS_ANSWER_REJECTED;
             if (!response.path("sources").isEmpty()) return null;
             break;
         }

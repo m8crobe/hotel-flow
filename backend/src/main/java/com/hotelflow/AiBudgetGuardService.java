@@ -45,6 +45,11 @@ class AiBudgetGuardService {
 
     @Transactional
     Admission admit(String s, String ip, String key, String fingerprint) {
+        return admit(s, ip, key, fingerprint, false);
+    }
+
+    @Transactional
+    Admission admit(String s, String ip, String key, String fingerprint, boolean local) {
         ledger.lock();
         var previous = ai.existing(s, key);
         if (previous != null) {
@@ -52,10 +57,12 @@ class AiBudgetGuardService {
             check(previous.response() != null, "AI_PENDING");
             return new Admission(previous.id(), previous);
         }
-        if (ai.sessionCount(s) >= settings.sessionLimit() || limited(ai.requests(ip)))
+        if (local) {
+            if (ai.localBurst(ip) >= 60) throw new Problem(429, "AI_BURST_LIMIT");
+        } else if (ai.sessionCount(s) >= settings.sessionLimit() || limited(ai.requests(ip)))
             throw new Problem(429, "AI_RATE_LIMIT");
         String request = UUID.randomUUID().toString();
-        ai.start(request, s, key, fingerprint, ip);
+        ai.start(request, s, key, fingerprint, ip, local);
         return new Admission(request, null);
     }
 
@@ -151,8 +158,9 @@ class AiBudgetGuardService {
         if (known && t.route() == PAID) ledger.settle(t.estimate(), actual, settings.limit());
         // Settle and count in completion order under the same global row lock.
         boolean immediate = result.equals("HTTP_429") || result.equals("USAGE_MISSING");
-        // A local output or tool check is not a provider outage.
-        boolean failed = immediate || result.equals("PROVIDER_ERROR");
+        // Do not penalize harmless answer formatting. Invalid tool requests remain rate protected.
+        boolean failed =
+                immediate || result.equals("PROVIDER_ERROR") || result.equals("AI_TOOL_REJECTED");
         ledger.recordOutcome(t.route(), failed, immediate);
         ledger.decision(t.request(), t.route().name(), result);
         return known ? actual : 0;

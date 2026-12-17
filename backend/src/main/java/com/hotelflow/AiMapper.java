@@ -52,21 +52,29 @@ FROM ledger
 
     @Insert(
             """
-            INSERT INTO hotel.ai_request(id,sandbox_id,request_key,fingerprint,ip_hash)
-            VALUES(#{id},#{s},#{key},#{fingerprint},#{ip})
+            INSERT INTO hotel.ai_request(id,sandbox_id,request_key,fingerprint,ip_hash,local_only)
+            VALUES(#{id},#{s},#{key},#{fingerprint},#{ip},#{local})
             """)
-    void start(String id, String s, String key, String fingerprint, String ip);
-
-    @Select("SELECT count(*) FROM hotel.ai_request WHERE sandbox_id=#{s}")
-    int sessionCount(String s);
+    void start(String id, String s, String key, String fingerprint, String ip, boolean local);
 
     String TODAY = "date_trunc('day',statement_timestamp(),'UTC')";
+
+    @Select(
+            "SELECT count(*) FROM hotel.ai_request WHERE sandbox_id=#{s} AND NOT local_only AND"
+                + " created_at>="
+                    + TODAY)
+    int sessionCount(String s);
+
+    @Select(
+            "SELECT count(*) FROM hotel.ai_request WHERE local_only AND ip_hash=#{ip} "
+                    + "AND created_at > statement_timestamp()-interval '1 minute'")
+    int localBurst(String ip);
 
     record Counts(long total, long byIp) {}
 
     @Select(
             "SELECT count(*) AS total,count(*) FILTER(WHERE ip_hash=#{ip}) AS by_ip FROM"
-                    + " hotel.ai_request WHERE created_at>="
+                    + " hotel.ai_request WHERE NOT local_only AND created_at>="
                     + TODAY)
     Counts requests(String ip);
 
@@ -79,7 +87,9 @@ WHERE u.api_type<>'FALLBACK' AND u.state<>'VOID' AND u.created_at>=
                     + TODAY)
     Counts calls(String request);
 
-    @Select("SELECT EXISTS(SELECT 1 FROM hotel.ai_request WHERE id=#{request} AND sandbox_id=#{s})")
+    @Select(
+            "SELECT EXISTS(SELECT 1 FROM hotel.ai_request WHERE id=#{request} AND sandbox_id=#{s}"
+                + " AND NOT local_only)")
     boolean active(String s, String request);
 
     @Insert(
@@ -116,7 +126,7 @@ SELECT sandbox_id,id,#{q},CAST(#{json} AS jsonb) FROM hotel.ai_request WHERE id=
 SELECT count(*) FILTER(WHERE api_type<>'FALLBACK' AND state<>'VOID') AS calls,
   count(*) FILTER(WHERE result IN ('OK','TOOL')) AS success,
   count(*) FILTER(WHERE result='HTTP_429') AS throttled,
-  count(*) FILTER(WHERE api_type='FALLBACK') AS fallbacks,
+  count(*) FILTER(WHERE api_type='FALLBACK' AND NOT r.local_only) AS fallbacks,
   coalesce(sum(input_tokens),0) AS input_tokens,coalesce(sum(output_tokens),0) AS output_tokens,
   coalesce(sum(cost_usd),0) AS usd,coalesce(sum(cost_krw),0) AS krw,
   coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms),0) AS p95_ms
@@ -137,7 +147,7 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
 
     @Insert(
             "INSERT INTO hotel.ai_security_audit_log(request_id,reason)"
-                + " VALUES(#{request},translate(#{code},chr(13)||chr(10),''))")
+                    + " VALUES(#{request},translate(#{code},chr(13)||chr(10),''))")
     void audit(String request, String code);
 
     @Insert(

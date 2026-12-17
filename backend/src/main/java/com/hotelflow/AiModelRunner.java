@@ -88,9 +88,11 @@ class AiModelRunner {
             String request,
             Preference pref,
             String question,
+            List<AiMapper.Turn> history,
+            AiDialogue.Lookup lookup,
+            AiDialogue.StandardRoom standardRoom,
             AxComparison.Frame frame) {
         long start = System.nanoTime();
-        var standardRoom = frame == null ? AiDialogue.standardRate(question) : null;
         if (standardRoom != null) {
             var quote = reads.standardQuote(context, standardRoom);
             var reason = "ROOM_QUOTE";
@@ -124,9 +126,38 @@ class AiModelRunner {
             var names = frame.sources().stream().map(Source::tool).distinct().toList();
             ai.auditTools(request, "LOCAL_READ", json.valueToTree(names).toString());
         }
-        question = question.replace(base.hotelName(), "현재 호텔");
-        var history = frame == null ? ai.history(context.id(), 6) : List.<AiMapper.Turn>of();
-        if (frame == null) question = AiDialogue.resolve(question, history);
+        if (lookup != null) {
+            var source =
+                    new Source(
+                            "S1",
+                            "getOperationsSummary",
+                            "운영 현황",
+                            base.virtualAt(),
+                            json.valueToTree(base.overview()));
+            var sources = List.of(source);
+            String answer =
+                    AiDialogue.direct(question, base, sources, AiDialogue.Intent.GENERAL, "");
+            if (lookup == AiDialogue.Lookup.REVENUE_REASON)
+                answer += " 순매출은 해당 기간의 결제와 추가 결제를 합한 뒤 환불액을 뺀 금액입니다.";
+            ai.auditTools(
+                    request, "LOCAL_READ", json.valueToTree(List.of(source.tool())).toString());
+            guard.fallback(request, lookup.name(), elapsed(start));
+            return new AiAnalysisResponse(
+                    base.hotelName(),
+                    answer,
+                    "",
+                    List.of(),
+                    List.of(),
+                    sources,
+                    metadata(
+                            request,
+                            base.virtualAt(),
+                            pref,
+                            FALLBACK,
+                            start,
+                            new Usage(),
+                            lookup.name()));
+        }
         boolean analysis = frame != null || AiDialogue.analysis(question);
         Usage usage = new Usage();
         if (question.contains("방금")

@@ -343,6 +343,29 @@ class AiIntegrationTests {
     }
 
     @Test
+    void basicRepliesAndSimpleLookupsAreLocalAndDoNotUseTheDailyQuota() throws Exception {
+        int i = 0;
+        for (String q : List.of("  안녕! ", "고마워", "너무별로야", "짜증", "반가워!")) {
+            var reply = chat("short" + i++, q, false);
+            assertThat(reply.at("/metadata/inputTokens").asInt()).isZero();
+            assertThat(reply.at("/metadata/outputTokens").asInt()).isZero();
+            assertThat(reply.at("/metadata/estimatedUsd").decimalValue()).isZero();
+            assertThat(reply.path("answer").asText()).contains("매출");
+        }
+        assertThat(chat("age", "내 호텔 몇 년 된 거야", false).path("answer").asText())
+                .contains("개업일", "알 수 없습니다");
+        assertThat(chat("why", "왜?", false).path("answer").asText()).contains("개업일");
+        assertThat(chat("weather", "오늘 날씨 어때?", false).at("/metadata/reason").asText())
+                .isEqualTo("OUT_OF_SCOPE");
+        assertThat(chat("vacant", "빈방 몇 개야?", false).path("answer").asText()).contains("25실");
+        assertThat(ai.sessionCount(s)).isZero();
+        assertThat(ai.stats(s).fallbacks()).isZero();
+        assertThat(sent).isEmpty();
+        assertThat(AiScope.localReply("안녕, 매출 알려줘", "테스트")).isNull();
+        assertThat(AiScope.localReply("너무 별로야", "테스트")).isNull();
+    }
+
+    @Test
     void standardRoomQuestionsQuoteCurrentRatesInPaidAndFreeModes() throws Exception {
         sql.update(
                 "UPDATE hotel.sandbox SET virtual_now='2026-08-21 16:00:00' WHERE sandbox_id=?", s);
@@ -446,14 +469,12 @@ class AiIntegrationTests {
         sql.update(insert, s, no, "fee", "ADDITIONAL", 1200000, "2026-06-01 00:00");
         sql.update(insert, s, no, "refund", "REFUND", 750000, "2026-06-18 00:00");
         sql.update(insert, s, no, "later", "ADDITIONAL", 50000, "2026-06-18 15:10");
-        responses.add(
-                response(Map.of("text", "{\"intent\":\"REVENUE_TOTAL\",\"sourceIds\":[\"S1\"]}")));
         var first = chat("total", "현재 매출얼마야", true);
         assertThat(first.path("answer").asText())
                 .isEqualTo(
                         "2026-06-18 15:00 기준 누적 순매출은 18,450,000원(결제 19,200,000원 / 환불"
                                 + " 750,000원)입니다.");
-        assertThat(first.at("/metadata/model").asText()).isEqualTo("test-paid");
+        assertThat(first.at("/metadata/reason").asText()).isEqualTo("REVENUE");
         var sales = first.at("/sources/0/data");
         for (String name :
                 List.of(
@@ -469,12 +490,14 @@ class AiIntegrationTests {
         assertThat(sales.at("/metrics/revenue").asLong()).isEqualTo(18450000);
         assertThat(reads.statistics(new SandboxContext(s), day, day).revenue()).isEqualTo(-750000);
         sql.update("UPDATE hotel.sandbox SET virtual_now='2026-06-18 15:10' WHERE sandbox_id=?", s);
-        responses.add(answer("S1"));
         var next = chat("repeat", "얼마냐고", true);
         assertThat(next.path("answer").asText()).contains("15:10", "18,500,000원");
         assertThat(next.path("summary").asText()).isEmpty();
         assertThat(next.path("recommendations").size()).isZero();
-        responses.add(answer("S1"));
+        var why = chat("reason", "왜?", false);
+        assertThat(why.path("answer").asText()).contains("18,500,000원", "환불액을 뺀");
+        assertThat(why.path("summary").asText()).isEmpty();
+        assertThat(sent).isEmpty();
         assertThat(chat("monthly", "이번 달은?", true).path("answer").asText())
                 .contains("이번 달 순매출은 500,000원");
         ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "test-paid"));
@@ -495,7 +518,7 @@ class AiIntegrationTests {
         responses.add(answer("S1"));
         responses.add(answer("S1"));
         chat("first", "표식정보 현재 매출 얼마야", true);
-        var result = chat("second", "얼마냐고", true);
+        var result = chat("second", "매출 원인 분석해줘", true);
         assertThat(result.at("/metadata/model").asText()).isEqualTo("test-free");
         assertThat(result.path("answer").asText()).contains("누적 순매출은 0원");
         String body = sent.getLast();
@@ -522,7 +545,8 @@ class AiIntegrationTests {
         responses.add(
                 response(Map.of("text", "{\"answer\":\"매출은 999원입니다.\",\"sourceIds\":[\"S1\"]}")));
         var result = chat("invalid", "저희 호텔 매출은?", true);
-        assertThat(result.at("/metadata/reason").asText()).isEqualTo("AI_OUTPUT_REJECTED");
+        assertThat(result.at("/metadata/reason").asText()).isEqualTo("REVENUE");
+        assertThat(sent).isEmpty();
         assertThat(result.path("answer").asText()).contains("누적 순매출은 0원").doesNotContain("999");
     }
 
@@ -860,7 +884,9 @@ class AiIntegrationTests {
                                                 Map.of("question", "가".repeat(501)))))
                 .andExpect(status().isBadRequest());
         for (int i = 1; i < 99; i++) guard.admit(s, "ip", "key" + i, "fingerprint");
-        chat("hundredth", "안녕하세요", false);
+        chat("hundredth", "운영 현황", false);
+        chat("still-local", "안녕하세요", false);
+        chat("still-sales", "현재 매출 얼마야", false);
         mvc.perform(get("/api/ai/status").header("X-Sandbox-Token", session.token()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.sessionRequests").value(100))
@@ -871,6 +897,9 @@ class AiIntegrationTests {
                                 .contentType("application/json")
                                 .content("{\"question\":\"현황\"}"))
                 .andExpect(status().isTooManyRequests());
+        sql.update("UPDATE hotel.ai_request SET created_at=created_at-interval '1 day'");
+        chat("new-day", "운영 현황", false);
+        assertThat(ai.sessionCount(s)).isOne();
         assertThat(sent).isEmpty();
     }
 

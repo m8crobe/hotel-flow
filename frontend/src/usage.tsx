@@ -13,7 +13,7 @@ export function AiUsage({ ai }: { ai: Ai }) {
   const percent = b.thresholdUsd > 0 ? Math.min(100, (b.spentUsd * 100) / b.thresholdUsd) : 100
   const free = r === 'FREE' && s.preference.mode === 'AUTO_PAID_FIRST' && s.routingMode === 'PAID_FIRST'
   const availability = ai.limited
-    ? '질문 한도 도달'
+    ? '직접 조회 가능'
     : b.stopped
       ? '외부 호출 중단'
       : r === 'FALLBACK'
@@ -85,7 +85,7 @@ export function AiUsage({ ai }: { ai: Ai }) {
             <span>외부 API 호출</span>
           </div>
           <dl>
-            <dt>세션 질문</dt>
+            <dt>오늘 AI 질문</dt>
             <dd>
               {s.sessionRequests} / {s.sessionLimit}회
             </dd>

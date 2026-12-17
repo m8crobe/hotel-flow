@@ -16,7 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
-import { examples, modes, paidBlock, realTime, reason, routes, usd, type Ai, type Answer } from './ai'
+import { examples, modes, paidBlock, realTime, reason, replyBadge, routes, usd, type Ai, type Answer } from './ai'
 import { label } from './ui'
 import { useWorkspace } from './api'
 
@@ -166,14 +166,14 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
   const m = v.metadata
   const hasAdvice = v.risks.length > 0 || v.recommendations.length > 0
   const hasSummary = !!v.summary?.trim() && v.summary.trim() !== v.answer.trim()
-  const welcome = m.reason === 'GREETING' || m.reason === 'THANKS'
+  const basic = replyBadge(m) === '기본 안내'
   const [source, pick] = useState('')
   const ref = v.sources.find((s) => s.id === source)
   return (
     <div className="ai-reply">
       <div className="ai-by">
         <Sparkles /> HotelFlow AI <span>{v.hotelName}</span>
-        {!welcome && <small>{routes[m.apiType]}</small>}
+        <small>{replyBadge(m)}</small>
       </div>
       <div className="ai-answer">
         {m.reason === 'HOTEL_NAME' ? v.answer : <SafeText text={v.answer} />}
@@ -231,7 +231,7 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
           )}
         </details>
       )}
-      {!welcome && (
+      {!basic && (
         <div className="ai-meta" title={modes[m.mode] + ' · 실제 응답 ' + realTime(m.respondedAt)}>
           <span>
             <Clock3 /> 가상 {m.virtualAt.replace('T', ' ').slice(0, 16)}
@@ -352,7 +352,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
         </div>
       )}
       {ai.limited && (
-        <div className="ai-warning">이 호텔의 질문 한도에 도달했습니다. 기존 대화는 계속 볼 수 있습니다.</div>
+        <div className="ai-warning">오늘의 AI 질문 한도에 도달했습니다. 호텔명과 현재 매출 등은 계속 조회할 수 있습니다.</div>
       )}
       {ai.free && s && (
         <div className="ai-disclosure" role="status">
@@ -398,7 +398,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
               if (e.nativeEvent.isComposing && e.key === 'Enter') e.preventDefault()
             }}
             placeholder="호텔 운영에 대해 물어보세요"
-            disabled={ai.busy || ai.limited}
+            disabled={ai.busy}
           />
           {ai.draft.length > 400 && <small>{ai.draft.length}/500</small>}
         </div>

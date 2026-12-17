@@ -185,6 +185,24 @@ class AiController {
                     frame.version().equals(selection.version()) && frame.question().equals(q),
                     "AX_CHANGED");
         }
+        var box = found(boxes.get(s));
+        var localReply = AiScope.localReply(q, box.hotelName());
+        var history =
+                frame == null && localReply == null
+                        ? AiDialogue.context(ai.history(s, 6))
+                        : List.<AiMapper.Turn>of();
+        if (localReply == null && frame == null && AiScope.isBareWhy(q))
+            localReply = AiScope.explainPrevious(history);
+        String question =
+                localReply == AiScope.INPUT_BLOCKED || AiSafety.unsafe(q)
+                        ? AiSafety.REDACTED
+                        : q.strip();
+        String resolved =
+                frame != null
+                        ? question
+                        : AiDialogue.resolve(question.replace(box.hotelName(), "현재 호텔"), history);
+        var lookup = frame == null ? AiDialogue.lookup(resolved) : null;
+        var room = frame == null ? AiDialogue.standardRate(resolved) : null;
         String fingerprint = History.hash(q + "|" + (frame == null ? "" : frame.version()));
         AiBudgetGuardService.Admission admission;
         try {
@@ -193,21 +211,14 @@ class AiController {
                             s,
                             History.hash(http.getRemoteAddr()),
                             key == null ? UUID.randomUUID().toString() : History.hash(key),
-                            fingerprint);
+                            fingerprint,
+                            localReply != null || lookup != null || room != null);
         } catch (Problem denied) {
             ai.audit(null, denied.getMessage());
             throw denied;
         }
         if (admission.previous() != null)
             return json.convertValue(admission.previous().response(), AiAnalysisResponse.class);
-        var box = found(boxes.get(s));
-        var localReply = AiScope.localReply(q, box.hotelName());
-        if (localReply == null && frame == null && AiScope.isBareWhy(q))
-            localReply = AiScope.explainPrevious(ai.history(s, 6));
-        String question =
-                localReply == AiScope.INPUT_BLOCKED || AiSafety.unsafe(q)
-                        ? AiSafety.REDACTED
-                        : q.strip();
         var result =
                 localReply != null
                         ? runner.localReply(box, admission.request(), preference(s), localReply)
@@ -215,7 +226,10 @@ class AiController {
                                 new SandboxContext(s),
                                 admission.request(),
                                 preference(s),
-                                question,
+                                resolved,
+                                history,
+                                lookup,
+                                room,
                                 frame);
         if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
             throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
@@ -225,6 +239,6 @@ class AiController {
     @Operation(summary = "현재 체험의 질문과 답변 이력")
     @GetMapping("/ai/chat/history")
     List<AiMapper.Turn> history(Principal user) {
-        return ai.history(user.getName(), settings.sessionLimit());
+        return ai.history(user.getName(), 100);
     }
 }
