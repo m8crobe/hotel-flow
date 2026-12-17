@@ -34,7 +34,7 @@ EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이�
 | AI_PAID_SWITCH_THRESHOLD_USD | 8.00 | 서버 전체 전환 기준. 값이 유효하지 않으면 유료 차단 |
 | AI_MONTHLY_CREDIT_USD | 10.00 | 현황 화면에서 잔여액을 추정할 때 사용하는 월 크레딧 가정값. 실제 지급액을 확인해 조정한다. 유료 전환 한도는 별도다 |
 | AI_KRW_PER_USD | 1500 | 원화 표시용 추정 환율, 실시간 환율이 아님 |
-| AI_SESSION_LIMIT | 100 | 샌드박스별 질문 상한 |
+| AI_SESSION_LIMIT | 100 | 샌드박스별 UTC 일일 AI 질문 상한 |
 | AI_IP_DAILY_LIMIT, AI_DAILY_LIMIT | 100, 1000 | UTC 일별 IP·전체 상한. 질문과 외부 호출 수에 각각 적용 |
 | AI_MAX_OUTPUT_TOKENS | 1024 | 회차당 최대 출력, 1~8192 |
 | OPS_ADMIN_KEY | 비어 있음 | 서버 전용 고강도 비밀. 미설정 시 관리자 접근 차단 |
@@ -60,7 +60,7 @@ EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이�
 
 ### 백엔드
 
-1. PostgreSQL에서 `btree_gist`와 Flyway V1~V10 실행 권한을 확인한다. 배포 DB에 TLS 호스트 검증이 적용된 JDBC URL을 사용한다. 기존 데이터가 있으면 마이그레이션 전에 백업한다.
+1. PostgreSQL에서 `btree_gist`와 Flyway V1~V11 실행 권한을 확인한다. 배포 DB에 TLS 호스트 검증이 적용된 JDBC URL을 사용한다. 기존 데이터가 있으면 마이그레이션 전에 백업한다.
 2. Render Blueprint로 루트의 `render.yaml`을 읽는다. `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`에 관리형 DB 값을 주입한다. 계정 분리 시 Flyway 전용 접속 정보는 `SPRING_FLYWAY_URL`, `SPRING_FLYWAY_USER`, `SPRING_FLYWAY_PASSWORD`로 설정한다.
 3. `FRONTEND_ORIGINS`에 실제 프런트 HTTPS 출처를 쉼표로 구분해 지정한다. 경로·마지막 슬래시·와일드카드를 제외한다. 예시는 `https://hotel.example.org`다. 생략 시 같은 출처로 제공한다. 관리자 API는 브라우저 교차 출처 허용 대상에서 제외한다.
 4. 로컬 이미지 검증은 저장소 루트에서 다음 명령으로 한다. `/secure/hotel.env`는 저장소 밖에 두고 위 DB 환경변수와 도메인을 넣는다. Docker 컨테이너에서 DB에 도달할 수 있어야 한다.
@@ -120,7 +120,9 @@ Maven 3.9.11과 JDK 21로 패키징하고 JRE 21 이미지에 JAR만 복사한�
 
 처음에는 [격리된 라이브 테스트](TEST_REPORT.md#선택적-gemini-검증)로 유료와 무료 프로젝트를 하나씩 확인한다. 공개 서버에서 유료 경로를 열면 모든 방문자가 전역 예산을 공유한다. 앱 추정 한도는 공급자의 실제 결제 차단을 보장하지 않는다.
 
-기존 서버에서는 API와 웹을 함께 다시 빌드한다. `deploy/.env`의 키·사이트 주소·DB 비밀번호·예산은 보존한다. 모델 변수는 초기 선택용이다. 이전의 `*_USD_PER_MILLION_TOKENS` 환경변수는 더 이상 사용하지 않는다. 단가는 [모델별 허용 목록](AI_DESIGN.md#모델-허용-목록과-단가)에서 변경한 후 API를 다시 빌드한다.
+기존 서버에서는 API와 웹을 함께 다시 빌드한다. 채팅 개선판은 API 시작 시 Flyway V11을 자동 적용한다. 기존 세션과 원장을 보존한다. `deploy/.env`의 선택 변수 `AI_MAX_OUTPUT_TOKENS`는 Compose가 API에 전달한다. 미지정 시 1,024다. Hydrogen의 출력 선점액은 안전 여유 포함 1,024에서 $0.009216, 4,096에서 $0.036864이며 입력분은 별도다. 실제 지출은 사용량으로 정산한다. 신규 설정은 `deploy/init.sh`가 생성한다. 기존 서버에서 초기화 스크립트를 재실행할 필요가 없다.
+
+`deploy/.env`의 키·사이트 주소·DB 비밀번호·예산은 보존한다. 모델 변수는 초기 선택용이다. 이전의 `*_USD_PER_MILLION_TOKENS` 환경변수는 더 이상 사용하지 않는다. 단가는 [모델별 허용 목록](AI_DESIGN.md#모델-허용-목록과-단가)에서 변경한 후 API를 다시 빌드한다.
 
 ```sh
 cd deploy

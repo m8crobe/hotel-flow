@@ -1,5 +1,22 @@
 # 검수 기록
 
+## 챗봇 직답과 비용 회귀 검증
+
+2026-12-17 · F09·F10·N04 · 로컬 커밋 `d1fb2db`, `98f2e7a`, `86aaed9`. 테스트는 실제 PostgreSQL 17, 모의 ChatModel 및 로컬 Gemini HTTP 응답을 사용했다. 외부 유료 생성이나 EC2 배포는 실행하지 않았다.
+
+| 검사 | 확인한 결과 |
+|---|---|
+| 전체 회귀 | Java 21, `backend/`에서 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify` 성공. 128건 통과, 실패·오류·건너뜀 0건. AI 통합 31건, AI 보안 16건, 라우팅 4건 포함 |
+| 비용 없는 대화 | `basicRepliesAndSimpleLookupsAreLocalAndDoNotUseTheDailyQuota`에서 안녕·고마워·너무별로야·짜증의 토큰과 비용 0 확인. 개업일 미등록, “왜?”, 날씨 질문과 공실 조회를 확인했다. `hotelNameQuestionsUseTheCurrentSandboxWithoutCallingModels`에서 두 호텔의 이름을 분리했다 |
+| 요금·매출 | `standardRoomQuestionsQuoteCurrentRatesInPaidAndFreeModes`에서 공백 유무와 모드에 관계없이 더블·트윈 2인 1박 요금을 가용 객실 API와 대조했다. `revenueComesFromCurrentSandboxLedgerAndUsesFreshVirtualTime`에서 테스트 원장 18,450,000원 → “얼마냐고” 18,500,000원 → “왜?” 결제·환불 계산식, 이번 달 500,000원을 확인했다. 추가 결제 후 모델이 보낸 쉼표 없는 금액은 원장과 대조해 119,250,000원으로 표시했다 |
+| 형식·근거 | `plainTextAndOptionalDetailsDoNotRequireJsonOrCitations`에서 평문, 선택 분석, 추가 필드가 있는 기존 JSON, 정보 미등록 답변을 확인했다. 실제 조회와 맞지 않는 원화 금액은 표시하지 않는다. 내일 객실 조회는 요청 인원과 실제 조회 인원을 대조한다 |
+| 실패·정산 | `paidAttemptsSettleEvenWhenTruncatedOrUnsafeAndNeverLogRawPayloads`에서 잘림·민감정보·빈 본문·형식 오류 4건을 각각 $0.000130으로 정산했다. 일별 사용량과 전역 원장은 모두 $0.000520, 잔여 선점액은 0이고 형식 오류에 따른 일시 중단은 없었다. 종료 사유와 토큰 수는 로그에 있고 질문·응답 표식은 없었다. 잘린 응답의 완결된 첫 문장은 유지했다 |
+| 회차·한도 | `repeatedToolRoundStopsWithoutAnotherCharge`에서 동일 도구 재요청 후 세 번째 송신 없이 두 회차만 정산했다. `questionLimitAndSessionQuota`에서 500자 허용, 501자 거절, UTC 일일 100회 이후 일반 질문 429, 인사·매출 조회 허용, 다음 날 새 집계를 확인했다 |
+| 추론 설정 | 실제 SDK가 직렬화한 로컬 HTTP 요청에서 `thinkingConfig.thinkingLevel=LOW`, `maxOutputTokens=1024`를 확인했다. 입력 100·후보 12·추론 3인 응답 두 회차를 합쳐 입력 200·출력 30으로 집계했다. Hydrogen의 출력분 20% 여유 포함 선점액은 1,024토큰 $0.009216, 4,096토큰 $0.036864다. Compose 구성에서 기본 1,024와 지정 2,048 전달을 확인했다 |
+| 프런트엔드 | `frontend/`에서 `npm ci`, `npm run build`로 TypeScript 검사와 프로덕션 빌드 성공. 별도 PostgreSQL과 키 없는 API에 Vite 미리보기를 연결했다. Chromium으로 `python3 tests/ai.py`와 `python3 tests/ax.py` 통과. 기본 안내·실시간 조회 배지, 단순 질문 상세 숨김, 분석 시 접힌 상세, 모바일과 AX 네 시나리오를 확인했다 |
+
+운영 캡처의 세 시도 금액 합은 $0.034693이다. 당시 버전은 여러 요청 회차의 입력·출력을 더해 표시했고 서로 다른 오류를 `AI_OUTPUT_REJECTED` 하나로 기록했다. 4,822 입력 토큰의 회차별 분포, 세 실패의 정확한 종료 사유, 운영 원장과 공급자 과금의 일치 여부는 캡처만으로 확인할 수 없다. 위 모의 정산 수치는 테스트 단가 기준이다.
+
 ## 상품 재고와 모델 선택 검증
 
 2026-12-17 · 객실 `3a61cce`, AI 서버 `4eca5fa`, 채팅 UI `de88968`. 아래 과거 검수의 단가 환경변수·별칭·무료 전환 동의 관련 결과는 당시 버전에만 해당한다.

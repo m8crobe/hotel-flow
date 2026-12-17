@@ -45,7 +45,7 @@ docker compose up -d --wait
 docker compose ps
 ```
 
-2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V10을 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
+2. 백엔드를 검증하고 실행한다. 기동 검사는 지정한 DB에 V1~V11을 적용하므로 전용 로컬 DB만 사용한다. 도메인 통합 테스트는 Testcontainers로 별도의 PostgreSQL을 띄운다. Docker 소켓과 최초 이미지 다운로드가 필요하다. PostgreSQL 계정은 `btree_gist` 확장을 생성할 수 있어야 한다.
 
 ```bash
 cd backend
@@ -53,7 +53,7 @@ cd backend
 ./mvnw spring-boot:run
 ```
 
-   AI 보안 스위트(핵심 9종 포함 총 14건)만 실행하려면 `backend/`에서 `./mvnw -Dtest=AiSecurityIntegrationTest test`를 사용한다. 기본 빌드는 외부 Gemini 호출을 제외한다. [검증 범위와 선택적 라이브 실행](docs/TEST_REPORT.md#step-3-b-보안-검증)을 참고한다.
+   AI 보안 스위트(핵심 9종 포함 총 16건)만 실행하려면 `backend/`에서 `./mvnw -Dtest=AiSecurityIntegrationTest test`를 사용한다. 기본 빌드는 외부 Gemini 호출을 제외한다. [검증 범위와 선택적 라이브 실행](docs/TEST_REPORT.md#step-3-b-보안-검증)을 참고한다.
 
 3. 다른 터미널에서 프론트엔드를 실행한다.
 
@@ -156,6 +156,8 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 
 ## AI 화면 사용법
 
+짧은 인사·감정 표현은 **기본 안내**로, 호텔명·스탠다드 요금·현재 순매출 등은 서버에서 직접 답한다. 이때 외부 호출과 과금이 없고 샌드박스별 UTC 하루 100회 AI 질문 한도에서도 제외된다. 일반 질문은 짧은 답변을 제공하고, 상세한 설명이 필요하면 “객실 현황 분석해 줘”처럼 요청한다.
+
 - 하단에서 모드와 모델을 선택하고 예시 질문을 누르거나 직접 입력한다. **접기**와 **AI 질문**으로 입력창을 숨기고 다시 열 수 있다. 최근 답변에서 이전 대화를 펼치거나 전체 대화로 전환한다. 왼쪽 **AI 분석 챗봇**(`#chat`)에서 이어서 질문할 수 있다. “현재 매출 얼마야”에 이어 “이번 달은?”을 물으면 각 답변에 최신 가상 시각과 원화 금액이 나온다. 원인 분석을 요청한 경우 **상세 분석 보기**에서 참조 근거를 선택해 조회 시각과 서버가 계산한 값을 확인할 수 있다.
 - **AI API 현황**(`#usage`)은 현재 후보 경로와 제한 사유, 앱 전체의 금액 추정치와 내 세션의 사용량을 구분해 보여준다. 답변마다 실제 적용 경로를 확인한다. 키가 없으면 무료·유료 전송 없이 규칙 요약으로 동작한다.
 - 무료 프로젝트를 연결하려면 서버에 `GEMINI_FREE_API_KEY`를 비밀값으로 주입하고 [허용 목록과 단가](docs/AI_DESIGN.md#모델-허용-목록과-단가)를 확인한다. 유료 예산이 소진되면 기본 정책에서 무료 API로 자동 전환한다. 서버에서 `generativelanguage.googleapis.com`을 허용하고 재기동한다. 저장소에 키를 커밋하지 않는다. 무료 전송 안내를 확인한 후 가상 데이터만 사용한다.
@@ -164,7 +166,7 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 
 1. Swagger UI에서 샌드박스 토큰으로 인증한 후 `GET /api/ai/status`에서 내 모드·허용 모델 ID·현재 경로·제한 사유를 확인한다. 무료 API 모드는 가상 데이터 전용이다. 개인정보를 입력하지 않는다.
 2. 외부 호출 없이 확인하려면 `PATCH /api/sandboxes/current/ai-preference`로 `{"mode":"FALLBACK_SIMULATION"}`를 보낸다. 모드와 모델 ID 중 하나만 바꿔도 된다.
-3. `POST /api/ai/chat`으로 `{"question":"오늘 객실 점유율과 청소 대기는 어때?"}`를 보낸다. 재시도할 때는 같은 `Idempotency-Key`를 사용한다. 응답에 호텔명, 요약, 위험 요인, 추천 조치, 근거와 비용이 담긴다.
+3. `POST /api/ai/chat`으로 `{"question":"오늘 객실 점유율과 청소 대기는 어때?"}`를 보낸다. 재시도할 때는 같은 `Idempotency-Key`를 사용한다. 응답에 호텔명, 답변, 근거와 비용이 담긴다. 분석을 요청할 때 요약·위험 요인·추천 조치가 추가될 수 있다.
 4. `GET /api/ai/chat/history`에서 질문과 답변을 시간순으로 확인한다. 체험 초기화 시 해당 대화가 지워지고 서버의 전역 비용은 유지된다.
 
 유료·무료 호출을 열기 전에 [프로젝트와 지출 한도 설정](docs/DEPLOYMENT.md#유료-경로를-열기-전)과 [무료 전송 조건](docs/AI_DESIGN.md)을 확인한다. 운영자 키는 Swagger나 브라우저에 입력하지 않는다.
