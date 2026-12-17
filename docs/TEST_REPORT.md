@@ -1,5 +1,21 @@
 # 검수 기록
 
+## 서버 이전 검증
+
+2026-12-16~17 UTC · N01, N02, N04, N05 · 두 로컬 Docker Compose 프로젝트와 별도 TLS PostgreSQL 17 컨테이너를 사용했다. 외부 Gemini 키 없이 실행했다.
+
+| 검증 | 관찰한 결과 |
+|---|---|
+| 기본 회귀 | `backend`의 `./mvnw clean verify` 111건 통과, 실패·오류·건너뜀 0. `frontend`의 `npm ci --no-audit --no-fund`와 `npm run build` 성공. 외부 모델 테스트 제외 |
+| 첫 설치 | 백엔드와 프런트 Docker 빌드, Compose 설정 검사, Caddy 공개 도메인 설정 검증, 빈 DB Flyway V1~V10 기동 성공. `frontend/tests/workspace.py` Chromium으로 시계·세션·SSE 재연결·상세 화면·위기 상황 확인 |
+| 프록시 | 같은 출처의 샌드박스 생성 200, 다른 출처 403, 외부 관리자와 Actuator 경로 404. 복원한 서버의 `/`와 `/api/health` 200 |
+| 최종 백업과 복원 | 원본 web·api 중지 후 `db.sh report`, `backup`, 대상 `restore`, `report` 순으로 진행. 앱 시작 전 두 집계 파일의 차이 0. 샌드박스 7, 예약 244, 결제 274, 도메인 이벤트 1,350, 큐 400, 채팅 1, AI 사용 1, 미정산 0, 예산 상태 일치 |
+| 기존 세션 | 별도 테스트가 원래 토큰을 헤더에 넣어 `sandboxes/current`, 예약 trace, AI history를 조회했다. 세 요청 모두 200이며 호텔명·가상 시각·추적 내용·대화가 동일했다. 주소가 다른 브라우저로 localStorage를 자동 이전하는 검증은 아니다. |
+| 운영 중 백업 | 새 서버 재생 후 `snapshot`을 실행했다. 별도 TLS DB에 복원한 집계가 원본과 일치했다. 이때 예약 248, 결제 278건으로 시뮬레이션 재개 이후 수치다. |
+| 오류와 원격 경로 | API 실행 중 최종 백업, 기존 백업 덮어쓰기, 체크섬 불일치, 이미 복원한 DB로 재복원을 차단했다. 별도 서버에서 `--remote restore/report/backup`을 실행했고 인증서의 호스트명이 다르면 연결이 실패했다. |
+
+실제 AWS·Render·Neon 배포, 공인 인증서 발급, 정기 백업 스케줄러와 외부 저장소 전송, 실제 과금은 검증 범위에 포함하지 않았다.
+
 ## Step 4-B 최종 통합 검수
 
 **2026-12-16 UTC · 애플리케이션 기준 `75b60ce` · F00~F12, N01~N07**

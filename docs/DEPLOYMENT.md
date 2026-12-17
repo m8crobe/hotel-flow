@@ -1,5 +1,7 @@
 # HotelFlow AX 배포 가이드
 
+EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이전·복귀 절차](MIGRATION.md)를 사용한다. `deploy/compose.yaml`은 Caddy와 정적 화면, Spring API, PostgreSQL 17을 함께 실행한다. [운영 기록 양식](../deploy/record.example.md)을 비공개로 보관한다.
+
 **공개 배포 전 운영 절차** · 로컬 컨테이너와 정적 빌드를 검증했다. 외부 계정의 무료 자격·비용·콘솔 설정은 배포 시 확인한다. [0원 구성](#step-4-a-무료-배포-구성) → [공개 전 점검](#공개-전-점검) → [선택적 Gemini 연결](#유료-경로를-열기-전) 순으로 진행한다.
 
 ## 개발 환경과 .env.example
