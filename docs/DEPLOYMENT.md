@@ -118,6 +118,23 @@ Maven 3.9.11과 JDK 21로 패키징하고 JRE 21 이미지에 JAR만 복사한�
 2. 월 **$9.00 USD**로 저장한 후 다시 열어 적용값과 효력 시점을 확인한다. 계정에 해당 제어가 없거나 $9를 설정·검증할 수 없으면 유료 경로를 닫아 둔다. 공급자 화면과 제공 범위는 계정별로 다를 수 있다.
 3. 월 $10 크레딧을 실제로 확인한 경우에 한해 앱의 `AI_MONTHLY_CREDIT_USD=10.00`, `AI_PAID_SWITCH_THRESHOLD_USD=8.00` 예시를 적용한다. 크레딧 확인값이 다르면 예산과 한도를 낮춰 다시 검토한다. 앱은 유료 요청 전 최대 예상 비용을 선점하고 잔여 예산이 부족하면 유료 후보를 제외한다. `PAID_FIRST`에서는 무료 송신이 가능하면 무료로, 불가하면 규칙 기반 요약으로 전환한다. [비용 정산 기준](AI_DESIGN.md#전역-비용-예약과-정산)을 참고한다.
 
+## 단일 서버에서 Gemini 연결
+
+처음에는 [격리된 라이브 테스트](TEST_REPORT.md#선택적-gemini-검증)로 유료와 무료 프로젝트를 하나씩 확인한다. 공개 서버에서 유료 경로를 열면 모든 방문자가 전역 예산을 공유한다. 앱 추정 한도는 공급자의 실제 결제 차단을 보장하지 않는다.
+
+위 프로젝트별 한도와 단가를 확인한 후 기존 `deploy/.env`에 필요한 항목을 추가한다. 기존 DB 비밀번호와 사이트 주소를 보존한다. `deploy/compose.yaml`에 `HF_PAID_API_KEY` 매핑이 포함된 버전부터 지원한다.
+
+| 설정 | 유료 프로젝트 | 무료 프로젝트 |
+|---|---|---|
+| 별도 키 | `HF_PAID_API_KEY` | `HF_FREE_API_KEY` |
+| 모델 ID | `HF_PAID_MODEL` | `HF_FREE_MODEL` |
+| 입력 100만 토큰당 USD | `HF_PAID_INPUT_USD_PER_MILLION_TOKENS` 양수 | `HF_FREE_INPUT_USD_PER_MILLION_TOKENS=0` |
+| 출력 100만 토큰당 USD | `HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS` 양수 | `HF_FREE_OUTPUT_USD_PER_MILLION_TOKENS=0` |
+
+- `HF_PAID_SWITCH_THRESHOLD_USD`는 이 서버 전체의 유료 전환 기준이다. 생략하거나 비워 두면 0으로 잠긴다. `HF_MONTHLY_CREDIT_USD`는 직접 확인한 Gemini 크레딧의 표시용 값이며 기본값은 0이다. AWS 크레딧은 별도로 관리한다.
+- `deploy/`에서 `docker compose config --quiet`로 검사한다. 백엔드 코드도 변경한 경우 `docker compose up -d --build --no-deps api`를 쓴다. 환경변수만 바꾼 경우 `docker compose up -d --no-deps api`로 적용한다. 유료 중단 시 전환 기준을 다시 0으로 지정해 적용한다.
+- AI 운영 분석에서 자동(유료 우선)과 무료 API 체험을 각각 선택해 가상 데이터만 질문한다. 무료 전송 고지를 확인하고 응답별 실제 경로, 근거, 토큰과 추정 비용을 대조한다. 같은 키를 두 경로에 쓰면 무료 경로가 닫힌다.
+
 ## 운영자 중단과 수동 재개
 
 `/api/ops-admin/**`는 브라우저에 노출하지 않는다. 신뢰하는 관리 호스트에서 TLS로 호출한다. 서버의 `OPS_ADMIN_KEY`와 일치하는 `X-Ops-Admin-Key` 헤더가 필요하다. 키 미설정 시 접근할 수 없고 같은 IP에서 5회 연속 인증에 실패하면 15분간 차단된다.

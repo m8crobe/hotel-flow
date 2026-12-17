@@ -1,5 +1,11 @@
 # 검수 기록
 
+## Gemini 경로 및 내일 객실 근거 · 2026-12-17
+
+- F09·F10·N04. 실제 무료 Gemini로 `AiLiveSmokeTest`를 실행했다. 최초에는 내일 2인 객실 질문에 현재 운영 요약만 포함되어 실패했다. 지침과 근거 검증 보완 후 재실행 1건 통과. 응답 경로 FREE, 내일 수용량 도구 감사 기록, 근거, 이력 1건과 정산 비용 0 USD를 검증했다.
+- 일반 채팅에서 현재 요약만 인용한 경우와 다른 인원으로 조회한 경우를 규칙 기반 재조회로 처리했다. 정상 근거는 무료 응답으로 반환했다. 전체 검사에서 발견된 AX 고정 자료의 중복 검사를 수정한 후 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify` 112건 통과(실패·오류·건너뜀 0). 프런트 `npm ci`, `npm run build`와 백엔드 Docker 빌드 성공.
+- 별도 Compose DB와 모의 키로 체험자 설정 API를 확인했다. 유료 전환 기준 0.10 USD일 때 자동·무료·규칙 모드의 후보는 PAID·FREE·FALLBACK, 0 USD일 때 FREE·FREE·FALLBACK이었다. 실제 유료 요청과 청구 확인, 공개 EC2 적용은 보류 상태다.
+
 ## 서버 이전 검증
 
 2026-12-16~17 UTC · N01, N02, N04, N05 · 두 로컬 Docker Compose 프로젝트와 별도 TLS PostgreSQL 17 컨테이너를 사용했다. 외부 Gemini 키 없이 실행했다.
