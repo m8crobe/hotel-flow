@@ -23,6 +23,7 @@ final class HotelAiReadTools {
                     "getOperationsSummary",
                     "getRoomAvailability",
                     "getRoomStatus",
+                    "getHotelOperations",
                     "findFirstAvailableStay",
                     "getOverdueCheckouts",
                     "getCleaningBottleneckAnalysis",
@@ -137,6 +138,30 @@ final class HotelAiReadTools {
         return add(
                 "getRoomAvailability",
                 arrival + " ~ " + departure + " · " + guestCount + "인",
+                rows);
+    }
+
+    @Tool(
+            description =
+                    "호텔 전체 업무 조회. view는 STAYS(오늘·미래 확정 예약 및 투숙, 미배정 호실은 null), STAFF(직원),"
+                        + " CLEANING(청소 대기열), ALERTS(경보), PAYMENTS(일별 주체·유형별 결제와 환불), EVENTS(최근 사건"
+                        + " 20건). day는 TODAY 또는 YYYY-MM-DD. 직원·청소·경보는 TODAY만. room은 전체 0 또는 호실 번호,"
+                        + " EVENTS는 0만.")
+    public String getHotelOperations(String view, String day, int room) {
+        var target = day.equals("TODAY") ? at.toLocalDate() : date(day);
+        var rows = reads.operations(context, view, target, room);
+        var label =
+                switch (view) {
+                    case "STAYS" -> "예약 및 투숙";
+                    case "STAFF" -> "가상 직원";
+                    case "CLEANING" -> "청소 작업";
+                    case "ALERTS" -> "운영 경보";
+                    case "PAYMENTS" -> "결제 및 환불";
+                    default -> "최근 사건";
+                };
+        return add(
+                "getHotelOperations",
+                target + " " + label + (room == 0 ? "" : " " + room + "호"),
                 rows);
     }
 

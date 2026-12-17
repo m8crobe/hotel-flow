@@ -71,11 +71,43 @@ const fieldNames: Record<string, string> = {
   expectedEnd: '청소 완료 예정',
   nextArrival: '다음 입실일',
   readyRooms: '즉시 입실 호실',
-  code: '적용 요금제',
+  code: '구분 코드',
   cutoffHour: '전날 무료 취소 마감 시각',
   penaltyPct: '첫날 위약금 비율(%)',
   refundable: '환불 가능',
   metrics: '객실·매출',
+  bookingsByActor: '예약 주체별 현황',
+  total: '총 예약',
+  confirmed: '입실 전 확정',
+  inHouse: '투숙 중인 예약',
+  inHouseGuests: '투숙 인원',
+  completed: '퇴실 완료',
+  awaitingRoom: '호실 미배정',
+  simState: '시뮬레이션 상태',
+  simSpeed: '진행 배속',
+  staff: '근무 직원',
+  staffId: '직원 번호',
+  role: '담당 업무',
+  availableAt: '가용 시각',
+  status: '상태',
+  priority: '우선순위',
+  queuedAt: '접수 시각',
+  expectedStart: '예상 시작',
+  minutes: '소요 시간(분)',
+  kind: '거래 유형',
+  transactions: '거래 건수',
+  amountKrw: '거래액',
+  provisional: '호실 미확정',
+  roomTotalKrw: '숙박 요금',
+  feesKrw: '추가 요금',
+  extraBed: '엑스트라 베드',
+  standardOccupancy: '기준 인원',
+  maxOccupancy: '최대 인원',
+  occupancy: '점유',
+  cleaning: '청소',
+  facility: '시설',
+  sale: '판매',
+  immediate: '즉시 입실 가능',
   workload: '업무 현황',
   readyNow: '즉시 입실',
   rooms: '전체 객실',
@@ -314,7 +346,7 @@ function Thread({ ai, full = false }: { ai: Ai; full?: boolean }) {
             <Sparkles />
           </div>
           <h2>{box.hotelName} 운영을 분석해 드릴게요</h2>
-          <p>예시를 선택하거나 객실과 예약, 청소 현황을 직접 물어보세요.</p>
+          <p>예약, 직원 업무, 매출 등 지금 호텔에서 궁금한 점을 자유롭게 물어보세요.</p>
           <Examples ai={ai} />
         </div>
       )}
@@ -417,7 +449,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing && e.key === 'Enter') e.preventDefault()
             }}
-            placeholder="호텔 운영에 대해 물어보세요"
+            placeholder="지금 호텔에서 어떤 점이 궁금하세요?"
           />
           {ai.draft.length > 400 && <small>{ai.draft.length}/500</small>}
         </div>

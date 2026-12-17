@@ -177,6 +177,7 @@ class AiRoomService {
             if (!question.showStock() && rows.size() == 1 && rows.getFirst().available() == 0)
                 text += " 해당 날짜에는 예약할 수 없습니다.";
         }
+        if (!question.factual()) text = "객실 요금을 기준으로 보면 " + text;
         return new Reply(
                 box.hotelName(),
                 box.virtualNow(),

@@ -149,6 +149,11 @@ record AiRoomQuestion(
         return null;
     }
 
+    // A value judgement belongs to the model. Price order is only the offline approximation.
+    boolean factual() {
+        return sort != Sort.HIGHEST || AiDialogue.compact(text).matches(".*(?:비싼|비싸|최고가|가격이높은).*");
+    }
+
     boolean showStock() {
         return AiDialogue.compact(text).matches(".*(?:몇실|몇개|잔여|수량|남았|예약가능).*");
     }

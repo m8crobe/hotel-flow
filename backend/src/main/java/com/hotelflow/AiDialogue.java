@@ -24,7 +24,6 @@ final class AiDialogue {
             Pattern.compile(
                     "^(?:그럼|그러면|그래서|아니)?(?:얼마.*|이번달.*|오늘은.*|어제는.*|누적은.*|그객실.*|그방.*|왜(?:그래|그런|지연|늦|줄|늘|떨어|올|높|낮|그렇|이래|그랬|그럴|요|[?？]).*|왜|원인은.*|더자세히.*|다시알려.*|금액만.*|몇개.*|몇실.*|그건.*)$");
     private static final Pattern SALES = Pattern.compile("매출|매상|판매액|수익|얼마벌|얼마나벌");
-    private static final Pattern ROOM = Pattern.compile("(?<![0-9])([1-9][0-9]{2,3})\\s*호");
     private static final Pattern ANALYSIS = Pattern.compile("분석|개선|문제점|위험|리스크|대책|조치|해결|방안|추천|원인");
 
     private AiDialogue() {}
@@ -33,6 +32,19 @@ final class AiDialogue {
         return Normalizer.normalize(question, Normalizer.Form.NFKC)
                 .replaceAll("[\\p{Z}\\s]+", "")
                 .replaceAll("[?!.~。]+$", "");
+    }
+
+    // No actor is implied by the chat session. Unqualified questions cover the whole hotel.
+    static Hotel.Actor bookingActor(String text) {
+        String q = compact(text);
+        if (q.matches(".*(?:가상고객|가상투숙객|가상손님|자동생성).*")) return Hotel.Actor.VIRTUAL_GUEST;
+        if (q.matches(".*(?:내가|내예약|나의예약|직접만든|사용자|체험자).*")) return Hotel.Actor.USER;
+        return null;
+    }
+
+    static boolean latestBooking(String text) {
+        String q = compact(text);
+        return q.contains("예약") && q.matches(".*(?:방금|가장최근|마지막|최신).*");
     }
 
     enum Lookup {
@@ -87,7 +99,7 @@ final class AiDialogue {
         }
 
         boolean local() {
-            return lookup != null || room != null;
+            return lookup != null || (room != null && room.factual());
         }
     }
 
@@ -109,6 +121,35 @@ final class AiDialogue {
                 };
         return new HistoryItem(
                 AiSafety.topics(turn.question()), tools, analysis(turn.question()), subject);
+    }
+
+    // Keep only validated hotel references. Earlier prose and reservation identifiers
+    // never become input to a free call. New figures must come from live reads.
+    static Map<String, Object> focus(List<AiMapper.Turn> history) {
+        if (history.isEmpty()) return Map.of();
+        var turn = history.getLast();
+        var response = turn.response();
+        String answer = response.path("answer").asText();
+        Set<Integer> rooms = new LinkedHashSet<>();
+        Set<String> products = new LinkedHashSet<>();
+        Set<String> topics = new LinkedHashSet<>();
+        for (var source : response.path("sources")) {
+            String tool = source.path("tool").asText();
+            topics.add(tool);
+            if (Set.of(
+                            "getHotelOperations",
+                            "getRoomAvailability",
+                            "getTomorrowCapacityCheck",
+                            "findFirstAvailableStay")
+                    .contains(tool)) topics.add(source.path("section").asText());
+            for (var room : source.path("data").findValues("room")) {
+                if (room.isInt() && answer.contains(room.asText() + "호")) rooms.add(room.asInt());
+            }
+            for (var name : source.path("data").findValuesAsText("name"))
+                if (!name.isBlank() && answer.contains(name)) products.add(name);
+        }
+        if (topics.isEmpty()) return Map.of();
+        return Map.of("lastRead", topics, "rooms", rooms, "products", products);
     }
 
     static String resolve(String question, List<AiMapper.Turn> history) {
@@ -136,20 +177,9 @@ final class AiDialogue {
                                     t ->
                                             Set.of("객실", "예약", "청소", "지연", "점유율", "가격", "요금")
                                                     .contains(t))) continue;
-            String context = String.join(" ", AiSafety.topics(turn.question()));
-            var room = ROOM.matcher(turn.question());
-            if (room.find()) context += " " + room.group(1) + "호";
-            else if (compact.contains("그객실") || compact.contains("그방")) {
-                var numbers = new HashSet<Integer>();
-                for (var source : turn.response().path("sources")) {
-                    var data = source.path("data");
-                    var rows = data.isArray() ? data : data.path("preparation");
-                    for (var row : rows)
-                        if (row.path("room").isInt()) numbers.add(row.path("room").asInt());
-                }
-                if (numbers.size() == 1) context += " " + numbers.iterator().next() + "호";
-            }
-            return (context + " " + question).strip();
+            // Arbitrary follow-ups stay intact. The model receives structured references
+            // separately.
+            return question;
         }
         return question;
     }

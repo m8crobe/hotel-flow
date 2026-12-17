@@ -160,10 +160,10 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
     @Select(
             """
             SELECT reservation_no FROM hotel.reservation
-            WHERE sandbox_id=#{s} AND actor_type='USER'
+            WHERE sandbox_id=#{s} AND (CAST(#{actor} AS text) IS NULL OR actor_type=#{actor})
             ORDER BY length(reservation_no) DESC, reservation_no DESC LIMIT 1
             """)
-    String latestUserReservation(String s);
+    String latestReservation(String s, Hotel.Actor actor);
 
     @Select(
             """
@@ -171,6 +171,80 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
             WHERE sandbox_id=#{s} AND room_no=#{room} AND status='CHECKED_IN'
             """)
     String occupiedReservation(String s, int room);
+
+    record BookingTotals(
+            String actorType,
+            long total,
+            long confirmed,
+            long inHouse,
+            long inHouseGuests,
+            long completed,
+            long cancelled,
+            long noShows,
+            long awaitingRoom) {}
+
+    @Select(
+            """
+            SELECT actor_type, count(*) AS total,
+              count(*) FILTER (WHERE status='CONFIRMED') AS confirmed,
+              count(*) FILTER (WHERE status='CHECKED_IN') AS in_house,
+              coalesce(sum(guest_count) FILTER (WHERE status='CHECKED_IN'),0) AS in_house_guests,
+              count(*) FILTER (WHERE status='COMPLETED') AS completed,
+              count(*) FILTER (WHERE status='CANCELLED') AS cancelled,
+              count(*) FILTER (WHERE status='NO_SHOW') AS no_shows,
+              count(*) FILTER (WHERE status='CONFIRMED' AND room_provisional) AS awaiting_room
+            FROM hotel.reservation WHERE sandbox_id=#{s} GROUP BY actor_type ORDER BY actor_type
+            """)
+    List<BookingTotals> bookingTotals(String s);
+
+    record Stay(
+            String actorType,
+            String status,
+            String name,
+            Integer room,
+            boolean provisional,
+            int guestCount,
+            boolean extraBed,
+            java.time.LocalDate arrival,
+            LocalDateTime dueAt,
+            boolean overdue,
+            boolean readyDelayed,
+            long roomTotalKrw,
+            long feesKrw) {}
+
+    @Select(
+            """
+SELECT r.actor_type,r.status,p.name,CASE WHEN NOT r.room_provisional THEN r.room_no END AS room,
+  r.room_provisional AS provisional,r.guest_count,r.extra_bed_applied AS extra_bed,
+  r.arrival_date AS arrival,r.due_at,r.overdue,r.ready_delayed,r.room_total AS room_total_krw,
+  r.fees AS fees_krw
+FROM hotel.reservation r JOIN hotel.product p ON p.code=r.product
+WHERE r.sandbox_id=#{s} AND (#{room}=0 OR (NOT r.room_provisional AND r.room_no=#{room}))
+  AND r.status IN ('CONFIRMED','CHECKED_IN') AND r.arrival_date<=#{day}
+  AND (r.due_at::date>=#{day} OR (r.overdue AND #{day}=#{today}))
+ORDER BY r.arrival_date,r.room_no,r.reservation_no LIMIT 51
+""")
+    List<Stay> stays(String s, java.time.LocalDate day, java.time.LocalDate today, int room);
+
+    record PaymentSum(String actorType, String kind, long transactions, long amountKrw) {}
+
+    @Select(
+            """
+SELECT r.actor_type,t.kind,count(*) AS transactions,sum(t.amount) AS amount_krw
+FROM hotel.payment_transaction t JOIN hotel.reservation r USING(sandbox_id,reservation_no)
+WHERE t.sandbox_id=#{s} AND t.paid_at>=#{day} AND t.paid_at<#{day}::date+1
+  AND (#{room}=0 OR (NOT r.room_provisional AND r.room_no=#{room}))
+GROUP BY r.actor_type,t.kind ORDER BY r.actor_type,t.kind
+""")
+    List<PaymentSum> paymentTotals(String s, java.time.LocalDate day, int room);
+
+    @Select(
+            """
+            SELECT virtual_at,actor_type,event_type,result FROM hotel.domain_event_log
+            WHERE sandbox_id=#{s} AND virtual_at>=#{day} AND virtual_at<#{day}::date+1
+            ORDER BY seq DESC LIMIT 20
+            """)
+    List<TraceStep> latestEvents(String s, java.time.LocalDate day);
 
     record Preparation(int room, String cause, java.time.LocalDateTime expectedEnd) {}
 

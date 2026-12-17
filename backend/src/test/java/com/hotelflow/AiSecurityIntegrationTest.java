@@ -78,6 +78,7 @@ class AiSecurityIntegrationTest extends AiHttpTestSupport {
                     CLEANING,
                     PERIOD,
                     "getRoomStatus",
+                    "getHotelOperations",
                     "findFirstAvailableStay",
                     "getTomorrowCapacityCheck");
     static final long LIMIT = 8_000_000;

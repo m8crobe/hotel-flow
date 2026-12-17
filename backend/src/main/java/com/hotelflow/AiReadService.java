@@ -22,6 +22,7 @@ class AiReadService {
     private final Pricing pricing;
     private final AiMapper ai;
     private final InventoryMapper inventory;
+    private final OperationsMapper operations;
 
     AiReadService(
             SandboxMapper boxes,
@@ -29,13 +30,15 @@ class AiReadService {
             DashboardMapper dashboard,
             Pricing pricing,
             AiMapper ai,
-            InventoryMapper inventory) {
+            InventoryMapper inventory,
+            OperationsMapper operations) {
         this.boxes = boxes;
         this.bookings = bookings;
         this.dashboard = dashboard;
         this.pricing = pricing;
         this.ai = ai;
         this.inventory = inventory;
+        this.operations = operations;
     }
 
     // Bind each callback to its own read-only snapshot. DES can advance between rounds.
@@ -50,10 +53,29 @@ class AiReadService {
             long totalRefundKrw,
             long totalNetRevenueKrw) {}
 
+    record Staff(
+            int staffId, String role, String status, Integer room, LocalDateTime availableAt) {}
+
+    record CleaningJob(
+            int room,
+            Integer staffId,
+            String status,
+            int priority,
+            int minutes,
+            LocalDateTime queuedAt,
+            LocalDateTime expectedStart,
+            LocalDateTime expectedEnd) {}
+
+    record Alert(int room, String code) {}
+
     record Overview(
             Hotel.Metrics metrics,
             Dashboard.Workload workload,
             long readyNow,
+            String simState,
+            double simSpeed,
+            List<AiMapper.BookingTotals> bookingsByActor,
+            List<Staff> staff,
             @JsonUnwrapped Revenue sales) {}
 
     record Snapshot(String hotelName, LocalDateTime virtualAt, Overview overview) {}
@@ -73,7 +95,79 @@ class AiReadService {
                         bookings.metrics(s),
                         dashboard.workload(s, day),
                         ready,
+                        box.simState(),
+                        box.simSpeed(),
+                        ai.bookingTotals(s),
+                        staff(s),
                         ai.revenue(s, box.virtualNow())));
+    }
+
+    private List<Staff> staff(String sandbox) {
+        return dashboard.staff(sandbox).stream()
+                .map(v -> new Staff(v.staffId(), v.role(), v.status(), v.roomNo(), v.availableAt()))
+                .toList();
+    }
+
+    // A small, typed set of projections. Never serialize a raw stay, payment or event.
+    List<?> operations(SandboxContext context, String view, LocalDate day, int room) {
+        String s = context.id();
+        var today = found(boxes.get(s)).virtualNow().toLocalDate();
+        require(
+                day != null
+                        && !day.isBefore(today.minusYears(1))
+                        && !day.isAfter(today.plusYears(1))
+                        && (room == 0
+                                || inventory
+                                        .rooms(
+                                                s,
+                                                "",
+                                                day.atStartOfDay(),
+                                                day.atStartOfDay().plusSeconds(1),
+                                                "")
+                                        .stream()
+                                        .anyMatch(r -> r.roomNo() == room)),
+                "AI_TOOL_ARGUMENT");
+        if (Set.of("STAFF", "CLEANING", "ALERTS").contains(view))
+            require(day.equals(today), "AI_TOOL_ARGUMENT");
+        return switch (view) {
+            case "STAYS" -> {
+                require(!day.isBefore(today), "AI_TOOL_ARGUMENT");
+                yield ai.stays(s, day, today, room);
+            }
+            case "STAFF" ->
+                    staff(s).stream()
+                            .filter(v -> room == 0 || Objects.equals(room, v.room()))
+                            .toList();
+            case "CLEANING" ->
+                    operations.tasks(s).stream()
+                            .filter(t -> room == 0 || t.roomNo() == room)
+                            .map(
+                                    t ->
+                                            new CleaningJob(
+                                                    t.roomNo(),
+                                                    t.staffId(),
+                                                    t.status(),
+                                                    t.priority(),
+                                                    t.minutes(),
+                                                    t.queuedAt(),
+                                                    t.expectedStart(),
+                                                    t.expectedEnd()))
+                            .toList();
+            case "ALERTS" ->
+                    dashboard.alerts(s).stream()
+                            .filter(v -> room == 0 || v.roomNo() == room)
+                            .map(v -> new Alert(v.roomNo(), v.code()))
+                            .toList();
+            case "PAYMENTS" -> {
+                require(!day.isAfter(today), "AI_TOOL_ARGUMENT");
+                yield ai.paymentTotals(s, day, room);
+            }
+            case "EVENTS" -> {
+                require(room == 0 && !day.isAfter(today), "AI_TOOL_ARGUMENT");
+                yield ai.latestEvents(s, day);
+            }
+            default -> throw new Problem(400, "AI_TOOL_ARGUMENT");
+        };
     }
 
     record Capacity(
@@ -265,8 +359,8 @@ class AiReadService {
             if (no == null) return room + "호에는 현재 투숙 중인 고객이 없습니다.";
         }
         if (no == null && question.latest()) {
-            no = ai.latestUserReservation(sandbox);
-            if (no == null) return "이 호텔에서 직접 만든 예약이 없습니다.";
+            no = ai.latestReservation(sandbox, AiDialogue.bookingActor(question.input()));
+            if (no == null) return "현재 호텔에서 해당 조건에 맞는 예약을 찾지 못했습니다.";
         }
         if (no == null && !history.isEmpty()) no = safety.reservation(history.getLast().question());
         if (no == null) return "확인할 예약번호나 현재 투숙 중인 호실을 알려 주세요.";

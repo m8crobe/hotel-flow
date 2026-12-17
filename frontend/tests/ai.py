@@ -235,9 +235,11 @@ def simulated_routes(p):
         assert len(held)==1
         route,reply=held.pop()
         if success:
+            reply["answer"]="등급이 높은 방을 찾으세요, 아니면 바로 들어갈 수 있는 방을 찾으세요?"
             turns.append(dict(question="잠시 기다리기",response=reply))
             route.fulfill(json=reply)
             expect(p.locator(".ai-answer")).to_have_count(4)
+            expect(p.locator(".ai-answer").last).to_have_text(reply["answer"])
             expect(question).to_be_focused()
         else:
             back=p.locator(".ai-back")
