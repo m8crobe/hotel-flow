@@ -73,6 +73,26 @@ class AiReadService {
                         ai.revenue(s, box.virtualNow())));
     }
 
+    record StandardRate(String product, String name, long priceKrw) {}
+
+    record StandardQuote(String hotelName, LocalDateTime virtualAt, List<StandardRate> offers) {}
+
+    StandardQuote standardQuote(SandboxContext context, AiDialogue.StandardRoom room) {
+        var box = found(boxes.get(context.id()));
+        var today = box.virtualNow().toLocalDate();
+        var offers =
+                pricing.search(box, today, today.plusDays(1), 2).stream()
+                        .filter(offer -> room.includes(offer.product()))
+                        .map(
+                                offer ->
+                                        new StandardRate(
+                                                offer.product().code(),
+                                                offer.product().name(),
+                                                offer.quote().total()))
+                        .toList();
+        return new StandardQuote(box.hotelName(), box.virtualNow(), offers);
+    }
+
     record Capacity(
             String product,
             long available,

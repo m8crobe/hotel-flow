@@ -201,14 +201,16 @@ class AiController {
         if (admission.previous() != null)
             return json.convertValue(admission.previous().response(), AiAnalysisResponse.class);
         var box = found(boxes.get(s));
-        var denial = AiScope.denial(q, box.hotelName());
+        var localReply = AiScope.localReply(q, box.hotelName());
+        if (localReply == null && frame == null && AiScope.isBareWhy(q))
+            localReply = AiScope.explainPrevious(ai.history(s, 6));
         String question =
-                denial == AiScope.INPUT_BLOCKED || AiSafety.unsafe(q)
+                localReply == AiScope.INPUT_BLOCKED || AiSafety.unsafe(q)
                         ? AiSafety.REDACTED
                         : q.strip();
         var result =
-                denial != null
-                        ? runner.decline(box, admission.request(), preference(s), denial)
+                localReply != null
+                        ? runner.localReply(box, admission.request(), preference(s), localReply)
                         : runner.run(
                                 new SandboxContext(s),
                                 admission.request(),

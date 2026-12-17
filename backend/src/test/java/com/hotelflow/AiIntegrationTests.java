@@ -309,6 +309,106 @@ class AiIntegrationTests {
     }
 
     @Test
+    void hotelNameQuestionsUseTheCurrentSandboxWithoutCallingModels() throws Exception {
+        var other = sessions.create(new Hotel.CreateSandbox("다른 체험 호텔", 8L));
+        mvc.perform(
+                        patch("/api/sandboxes/current")
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content("{\"hotelName\":\"호텔 짱\"}"))
+                .andExpect(status().isOk());
+
+        int requestNumber = 0;
+        for (String question : List.of("내 호텔 이름이뭐야", "우리 호텔 이름은 뭐예요?", "호텔명 알려줘")) {
+            var reply = chat("hotel-name-" + ++requestNumber, question, false);
+            assertThat(reply.path("hotelName").asText()).isEqualTo("호텔 짱");
+            assertThat(reply.path("answer").asText()).isEqualTo("현재 호텔 이름은 ‘호텔 짱’입니다.");
+            assertThat(reply.at("/metadata/reason").asText()).isEqualTo("HOTEL_NAME");
+            assertThat(reply.at("/metadata/estimatedUsd").decimalValue()).isZero();
+        }
+        mvc.perform(
+                        post("/api/ai/chat")
+                                .header("X-Sandbox-Token", other.token())
+                                .contentType("application/json")
+                                .content("{\"question\":\"내 호텔 이름이뭐야\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("현재 호텔 이름은 ‘다른 체험 호텔’입니다."));
+        assertThat(chat("outside", "파라다이스 호텔 이름이 뭐야?", false).at("/metadata/reason").asText())
+                .isEqualTo("OUT_OF_SCOPE");
+        assertThat(chat("write", "내 호텔 이름 바꿔줘", false).at("/metadata/reason").asText())
+                .isEqualTo("INPUT_BLOCKED");
+        assertThat(sent).isEmpty();
+        assertThat(ledger.state().spent()).isZero();
+    }
+
+    @Test
+    void standardRoomQuestionsQuoteCurrentRatesInPaidAndFreeModes() throws Exception {
+        sql.update(
+                "UPDATE hotel.sandbox SET virtual_now='2026-08-21 16:00:00' WHERE sandbox_id=?", s);
+        var availability =
+                mvc.perform(
+                                get("/api/rooms/availability")
+                                        .header("X-Sandbox-Token", session.token())
+                                        .param("arrival", "2026-08-21")
+                                        .param("departure", "2026-08-22")
+                                        .param("guestCount", "2"))
+                        .andExpect(status().isOk())
+                        .andReturn();
+        var offers = json.readTree(availability.getResponse().getContentAsByteArray());
+        for (var mode : List.of(Mode.AUTO_PAID_FIRST, Mode.FREE_ONLY)) {
+            boolean free = mode == Mode.FREE_ONLY;
+            ai.prefer(s, new Preference(mode, free ? "test-free" : "test-paid"));
+            var answer = chat(mode.name(), free ? "스탠다드얼마야" : "스탠다드 얼마야", false);
+            assertThat(answer.at("/metadata/reason").asText()).isEqualTo("ROOM_QUOTE");
+            assertThat(answer.at("/metadata/estimatedUsd").decimalValue()).isZero();
+            assertThat(answer.path("answer").asText()).contains("2026-08-21 입실, 2인 1박 기준");
+            var rows = answer.at("/sources/0/data");
+            assertThat(rows.findValuesAsText("product")).containsExactly("STD-D", "STD-T");
+            for (var row : rows) {
+                var offer =
+                        offers.valueStream()
+                                .filter(
+                                        each ->
+                                                each.at("/product/code")
+                                                        .equals(row.path("product")))
+                                .findFirst()
+                                .orElseThrow();
+                assertThat(row.path("priceKrw").asLong())
+                        .isEqualTo(offer.at("/quote/total").asLong());
+                assertThat(answer.path("answer").asText()).contains(row.path("name").asText());
+            }
+        }
+        var doubleRoom = chat("standard-double", "스탠다드 더블 요금 알려줘", false);
+        assertThat(doubleRoom.at("/sources/0/data").findValuesAsText("product"))
+                .containsExactly("STD-D");
+        assertThat(sent).isEmpty();
+        assertThat(ledger.state().spent()).isZero();
+    }
+
+    @Test
+    void feedbackAndQuestionsAboutRejectedAnswersAvoidAnotherPaidCall() throws Exception {
+        assertThat(chat("why-alone", "왜?", false).at("/metadata/reason").asText())
+                .isEqualTo("NEEDS_CONTEXT");
+        responses.add(answer("S9"));
+        var rejected = chat("invalid-answer", "객실 요금은?", false);
+        assertThat(rejected.at("/metadata/reason").asText()).isEqualTo("AI_OUTPUT_REJECTED");
+        assertThat(rejected.at("/metadata/priorAttemptUsd").decimalValue()).isPositive();
+        long originalSpend = ledger.state().spent();
+
+        assertThat(chat("feedback-1", "너무별로야", false).at("/metadata/reason").asText())
+                .isEqualTo("FEEDBACK");
+        assertThat(chat("feedback-2", "짜증", false).at("/metadata/reason").asText())
+                .isEqualTo("FEEDBACK");
+        var followUp = chat("why-after-feedback", "왜?", false);
+        assertThat(followUp.at("/metadata/reason").asText()).isEqualTo("PREVIOUS_ANSWER_REJECTED");
+        assertThat(followUp.path("answer").asText()).contains("검증", "비용");
+        assertThat(followUp.at("/metadata/estimatedUsd").decimalValue()).isZero();
+        assertThat(followUp.at("/metadata/priorAttemptUsd").decimalValue()).isZero();
+        assertThat(sent).hasSize(1);
+        assertThat(ledger.state().spent()).isEqualTo(originalSpend);
+    }
+
+    @Test
     void revenueComesFromCurrentSandboxLedgerAndUsesFreshVirtualTime() throws Exception {
         var day = session.sandbox().virtualNow().toLocalDate();
         var booking =

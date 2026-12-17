@@ -61,13 +61,14 @@ class AiModelRunner {
         String reason = "MODE";
     }
 
-    AiAnalysisResponse decline(Hotel.Sandbox box, String request, Preference pref, AiScope denial) {
+    AiAnalysisResponse localReply(
+            Hotel.Sandbox box, String request, Preference pref, AiScope reply) {
         long start = System.nanoTime();
-        ai.audit(request, denial.name());
-        guard.fallback(request, denial.name(), 0);
+        ai.audit(request, reply.name());
+        guard.fallback(request, reply.name(), 0);
         return new AiAnalysisResponse(
                 box.hotelName(),
-                denial.answer,
+                reply.responseText(box.hotelName()),
                 "",
                 List.of(),
                 List.of(),
@@ -79,7 +80,7 @@ class AiModelRunner {
                         FALLBACK,
                         start,
                         new Usage(),
-                        denial.name()));
+                        reply.name()));
     }
 
     AiAnalysisResponse run(
@@ -89,6 +90,35 @@ class AiModelRunner {
             String question,
             AxComparison.Frame frame) {
         long start = System.nanoTime();
+        var standardRoom = frame == null ? AiDialogue.standardRate(question) : null;
+        if (standardRoom != null) {
+            var quote = reads.standardQuote(context, standardRoom);
+            var reason = "ROOM_QUOTE";
+            ai.audit(request, reason);
+            guard.fallback(request, reason, elapsed(start));
+            var source =
+                    new Source(
+                            "S1",
+                            "getRoomAvailability",
+                            "스탠다드 요금 · 2인 1박",
+                            quote.virtualAt(),
+                            json.valueToTree(quote.offers()));
+            return new AiAnalysisResponse(
+                    quote.hotelName(),
+                    AiDialogue.standardRateAnswer(quote),
+                    "",
+                    List.of(),
+                    List.of(),
+                    List.of(source),
+                    metadata(
+                            request,
+                            quote.virtualAt(),
+                            pref,
+                            FALLBACK,
+                            start,
+                            new Usage(),
+                            reason));
+        }
         var base = frame == null ? reads.summary(context) : frame.base();
         if (frame != null) {
             var names = frame.sources().stream().map(Source::tool).distinct().toList();
@@ -188,9 +218,13 @@ class AiModelRunner {
         }
         guard.fallback(request, usage.reason, elapsed(start));
         if (!operational) {
+            String answer =
+                    usage.reason.equals("AI_OUTPUT_REJECTED")
+                            ? "모델 답변을 검증하지 못했습니다. 확인하고 싶은 호텔 운영 항목을 말씀해 주세요."
+                            : "호텔 운영이나 정책 중 어떤 내용을 확인할까요?";
             return new AiAnalysisResponse(
                     base.hotelName(),
-                    "호텔 운영이나 정책 중 어떤 내용을 확인할까요?",
+                    answer,
                     "",
                     List.of(),
                     List.of(),

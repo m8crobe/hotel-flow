@@ -26,8 +26,48 @@ final class AiDialogue {
     private static final Pattern ROOM = Pattern.compile("(?<![0-9])([1-9][0-9]{2,3})\\s*호");
     private static final Pattern ANALYSIS =
             Pattern.compile("원인|분석|개선|문제|위험|리스크|대책|조치|해결|왜|방안|추천|이유");
+    private static final Pattern STANDARD_RATE =
+            Pattern.compile(
+                    "(?i)(?:(?:오늘|현재))?(?:스탠다드|스탠더드|standard)(더블|트윈)?(?:객실|룸)?"
+                            + "(?:은|는)?(?:가격|요금|금액)?(?:은|이)?"
+                            + "(?:얼마야|얼마예요|얼마인가요|얼마|알려줘요?|알려주세요|어떻게돼)[?!.]*");
 
     private AiDialogue() {}
+
+    enum StandardRoom {
+        ALL,
+        DOUBLE,
+        TWIN;
+
+        boolean includes(Hotel.Product product) {
+            return product.grade().equals("STD")
+                    && switch (this) {
+                        case ALL -> true;
+                        case DOUBLE -> product.roomType().equals("D");
+                        case TWIN -> product.roomType().equals("T");
+                    };
+        }
+    }
+
+    static StandardRoom standardRate(String question) {
+        var match = STANDARD_RATE.matcher(question.replaceAll("\\s+", ""));
+        if (!match.matches()) return null;
+        return switch (match.group(1)) {
+            case "더블" -> StandardRoom.DOUBLE;
+            case "트윈" -> StandardRoom.TWIN;
+            case null -> StandardRoom.ALL;
+            default -> throw new IllegalStateException("Invalid standard room type");
+        };
+    }
+
+    static String standardRateAnswer(AiReadService.StandardQuote quote) {
+        if (quote.offers().isEmpty()) return "현재 조회할 수 있는 스탠다드 객실 요금이 없습니다.";
+        var prices =
+                quote.offers().stream()
+                        .map(offer -> offer.name() + " " + won(offer.priceKrw()))
+                        .collect(Collectors.joining(", "));
+        return quote.virtualAt().toLocalDate() + " 입실, 2인 1박 기준 " + prices + "입니다.";
+    }
 
     record HistoryItem(List<String> topics, List<String> tools, boolean analysis) {}
 

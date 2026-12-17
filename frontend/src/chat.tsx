@@ -176,7 +176,7 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
         {!welcome && <small>{routes[m.apiType]}</small>}
       </div>
       <div className="ai-answer">
-        <SafeText text={v.answer} />
+        {m.reason === 'HOTEL_NAME' ? v.answer : <SafeText text={v.answer} />}
       </div>
       {(hasSummary || hasAdvice) && (
         <details className="ai-detail">
