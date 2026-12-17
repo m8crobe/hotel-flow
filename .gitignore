@@ -26,7 +26,7 @@ frontend/dist/
 
 # Database migration archives and deployment records
 *.dump
-*.dump.sha256
+*.dump.*
 *.pgpass
 backups/
 deploy/record.local.md
