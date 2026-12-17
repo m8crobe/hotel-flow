@@ -1,5 +1,19 @@
 # 검수 기록
 
+## 호텔 전체 대화와 입력 포커스
+
+2026-12-17 · F09·F10·N04 · PostgreSQL 17과 로컬 Gemini HTTP 응답, 모의 ChatModel을 사용했다. 외부 모델의 자연어 판단 품질이나 실제 청구를 검증하지 않았다. EC2 배포는 실행하지 않았다.
+
+| 검사 | 결과 |
+|---|---|
+| 백엔드 | Java 21에서 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify` 성공. 137건 통과, 실패·오류·건너뜀 0건. AI 통합 40건, 보안 16건, 라우팅 4건 포함 |
+| 호텔 전체와 후속 질문 | `wholeHotelIsDefaultScopeAndViewsAreReadOnly`에서 사용자가 만든 101호 예약과 가상 고객이 투숙 중인 102호를 생성했다. 최근 예약의 기본 범위와 본인 한정, 6개 조회 종류, 다른 호텔과 분리, 예약·결제 자료 조합과 후속 질문의 호실 단서를 확인했다. 모의 모델이 요청한 도구와 실제 전달된 자료를 대조했다 |
+| 자연어 응답 | `subjectiveQuestionKeepsTheModelsJudgmentAndCanAskForClarification`과 `availabilityToolDoesNotReplaceAValidAnalysisWithInventoryTotals`에서 모의 모델의 판단 기준 질문과 요금 순위 답변을 유지했다. 실제 Gemini가 같은 질문에 같은 답을 한다는 뜻은 아니다 |
+| 무료 전송 | `freeModelReceivesNovelQuestionsAndCanCombineReadOnlyRoomData`에서 400,000원 예산 질문과 3층·청소 완료·시설 고장 제외 문장을 확인했다. `freeDoesNotTransmitPrivateQuestionsOrUnknownReservationReferences`의 연락처·예약 메모·고객명 필드·미등록 예약번호 등 10가지 입력은 모델 송신 0건이다. 무료 자동 전환 때 현재 질문과 빈 대화 이력도 확인했다 |
+| 가상 예약 | `virtualGuestAndNoteComeFromTheCurrentHotelWithoutModelCalls`에서 전각 예약번호, 후속 메모, 최근 직접 만든 예약, 입실 전후 호실별 투숙객을 확인했다. 직접 조회 모델 호출과 일일 질문 집계는 0건이다. `guestAndMemoStayOutsideTheTraceAndUntrustedEnvelope`에서 무료 모델에 처리 단계가 전달되고 예약번호·주입 표식이 제외됐다. 다른 호텔에만 있는 예약은 조회되지 않았다 |
+| 객실 상태와 재고 | `highestRateAndEarliestSaleRespectUnassignedAndConsecutiveHolds`에서 6월 18일과 19일의 미배정 확보분을 건너뛰고 20일 첫 가능일과 요금 384,000원을 확인했다. `roomStateAnswersAreScopedAndDoNotInferCleanFromAnEmptyQueue`에서 청소 완료와 고장을 직접 조회하고 다른 호텔 호실을 제외했다 |
+| 웹 | `npm ci --offline` 및 `npm run build`로 TypeScript와 Vite 빌드 성공. 키 없는 서버와 Chromium에서 `python3 tests/ai.py`와 `python3 tests/ax.py` 통과. 플로팅·전체 채팅의 Enter와 버튼 전송, 지연·실패 중 초안 보존, 중복 전송 방지, 포커스 유지, 모델의 추가 질문 표시, 무료 고지와 AX 4개 시나리오를 확인했다 |
+
 ## 챗봇 직답과 비용 회귀 검증
 
 2026-12-17 · F09·F10·N04 · 로컬 커밋 `d1fb2db`, `98f2e7a`, `86aaed9`. 테스트는 실제 PostgreSQL 17, 모의 ChatModel 및 로컬 Gemini HTTP 응답을 사용했다. 외부 유료 생성이나 EC2 배포는 실행하지 않았다.
