@@ -1,5 +1,18 @@
 # 검수 기록
 
+## 매출과 후속 질문 회귀 검증
+
+2026-12-17 · F09·F10·N04 · 웹 `75e3869`, API `59f2e09`. 로컬 Java 21, Testcontainers PostgreSQL 17, 모의 ChatModel과 로컬 Gemini 응답 서버를 사용했다. 실제 Gemini 호출·EC2 설정 조회·운영 배포는 수행하지 않았다.
+
+| 검사 | 확인 결과 |
+|---|---|
+| 전체 회귀 | `backend/`에서 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify`로 실행했다. 119건 성공, 실패·오류·건너뜀 0건. AI 통합 23건, AI 보안 16건, 라우팅 4건 포함 |
+| 원장 기반 직답 | `revenueComesFromCurrentSandboxLedgerAndUsesFreshVirtualTime`에서 “현재 매출얼마야”에 가상 2026-06-18 15:00 기준 결제 19,200,000원, 환불 750,000원, 누적 순매출 18,450,000원 확인. 15:10에 “얼마냐고”는 새 결제를 포함한 18,500,000원, “이번 달은?”은 500,000원, 오늘은 -700,000원. 검증용 데이터다. `revenueNeverEchoesUntrustedModelAmounts`에서 모델이 만든 999원은 거르고 원장의 0원으로 응답 |
+| 의도·보안 | `friendlyGreetingsCostNothing`에서 인사·감사·도움말의 비용과 도구 호출 0 확인. `revenueFollowUpAndExplicitTopicSwitch`에서 기하벡터·저녁 메뉴·외부 호텔·코딩 전환 시 근거 없음, 요청별 도구 등록·실행·로컬 도구 감사 0건. 업무 DB와 예산 원장도 대조. 모호한 새 질문은 모델에 근거를 미리 전달하지 않고 범위 밖 응답을 처리 |
+| 문맥·개인정보 | 유료에서 최근 6턴의 허용 주제와 도구명만 포함하고 표식 원문을 제외했다. 무료 후속 질문은 이전 원문과 이력을 전송하지 않고 매출 주제를 이어받았다. 유료·무료 호출에 설정된 각각의 모델 ID를 확인했다 |
+| 단가 | Compose의 모의 변수 매핑과 Spring YAML 바인딩을 확인했다. `deployedRatesOverrideLegacyVariablesInApplicationYaml`에서 입력 1,246·출력 941토큰은 단가 3/15일 때 USD 0.017853, HF 단가 1.5/5를 병행 지정하면 USD 0.006574로 계산됐다. 실제 요금표 검증은 포함하지 않는다 |
+| 웹 | `npm ci --no-audit --no-fund`와 `npm run build` 성공. 별도 PostgreSQL과 키 없는 API에서 Chromium `frontend/tests/ai.py`와 `frontend/tests/ax.py` 통과. 인사·매출·후속 질문·주제 전환, 간단 조회의 상세 영역 미생성, 분석의 기본 접힘과 근거 펼치기, 모의 모델 ID, 모바일, AX 4종을 확인했다 |
+
 ## Gemini 경로 및 내일 객실 근거 · 2026-12-17
 
 - F09·F10·N04. 실제 무료 Gemini로 `AiLiveSmokeTest`를 실행했다. 최초에는 내일 2인 객실 질문에 현재 운영 요약만 포함되어 실패했다. 지침과 근거 검증 보완 후 재실행 1건 통과. 응답 경로 FREE, 내일 수용량 도구 감사 기록, 근거, 이력 1건과 정산 비용 0 USD를 검증했다.

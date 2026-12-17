@@ -122,6 +122,16 @@ Maven 3.9.11과 JDK 21로 패키징하고 JRE 21 이미지에 JAR만 복사한�
 
 처음에는 [격리된 라이브 테스트](TEST_REPORT.md#선택적-gemini-검증)로 유료와 무료 프로젝트를 하나씩 확인한다. 공개 서버에서 유료 경로를 열면 모든 방문자가 전역 예산을 공유한다. 앱 추정 한도는 공급자의 실제 결제 차단을 보장하지 않는다.
 
+Compose는 `HF_PAID_INPUT_USD_PER_MILLION_TOKENS`와 `HF_PAID_OUTPUT_USD_PER_MILLION_TOKENS`를 API 컨테이너의 해당 `GEMINI_PAID_*` 변수로 넘긴다. Spring에 두 이름이 모두 주어지면 `HF_PAID_*` 단가가 우선한다. 셸에 같은 이름을 내보내 두면 Compose가 `deploy/.env`보다 셸 값을 우선하므로 확인한다. 단가 변경 후에는 API 컨테이너를 다시 생성한다. 다음 명령으로 다시 생성하고 적용된 단가 두 개만 확인할 수 있다.
+
+```sh
+(
+  cd deploy || exit 1
+  docker compose up -d --force-recreate api
+  docker compose exec api printenv GEMINI_PAID_INPUT_USD_PER_MILLION_TOKENS GEMINI_PAID_OUTPUT_USD_PER_MILLION_TOKENS
+)
+```
+
 위 프로젝트별 한도와 단가를 확인한 후 기존 `deploy/.env`에 필요한 항목을 추가한다. 기존 DB 비밀번호와 사이트 주소를 보존한다. `deploy/compose.yaml`에 `HF_PAID_API_KEY` 매핑이 포함된 버전부터 지원한다.
 
 | 설정 | 유료 프로젝트 | 무료 프로젝트 |
