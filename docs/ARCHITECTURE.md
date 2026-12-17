@@ -106,7 +106,7 @@ erDiagram
 - 인증된 Principal에서 `SandboxContext`를 만든다. `AiReadService`는 도구별로 짧은 읽기 전용 REPEATABLE READ 트랜잭션에서 업무 집계를 얻는다. `hotel.ai_trace`는 예약 추적의 허용 열만 투영한다. 가상 시계는 외부 모델 응답 중에도 계속 진행하므로 각 근거에 조회 가상 시각을 붙인다.
 - 샌드박스마다 `ai_preference` 한 행과 `ai_chat_message`의 질문·구조화 답변 쌍을 보관한다. 삭제 시 둘 다 CASCADE 처리한다. `ai_request`의 세션과 요청 키 해시는 한 쌍만 허용한다. 샌드박스 삭제 시 세션 참조가 NULL이 되고 일일 카운터와 전역 정산 근거는 유지된다.
 - 전역 `ai_budget_state`를 잠근 짧은 트랜잭션으로 요청 접수와 매 회차의 비용 예약·정산을 처리한다. `ai_usage_log`는 요청별 복수 호출, `ai_switch_history`는 경로 결정과 주기 전환, `ai_security_audit_log`는 사유 코드와 서버가 허용한 도구 이름만 담은 `tool_names`, `ops_admin_attempt`는 직접 접속 IP 해시별 관리자 인증 실패를 보존한다. 외부 HTTP 호출은 잠금 밖에서 실행한다.
-- [AI 설계](AI_DESIGN.md)의 수동 월 전환, 사전 고지, 호출 상한을 적용한다. 새 예약과 메모 변경에는 앱 검증과 V7 트리거를 적용한다. 이전 200자 초과 메모를 소급 절단하지 않는다.
+- [AI 설계](AI_DESIGN.md)의 수동 월 전환, 무료 경로 안내, 호출 상한을 적용한다. 새 예약과 메모 변경에는 앱 검증과 V7 트리거를 적용한다. 이전 200자 초과 메모를 소급 절단하지 않는다.
 
 ## 격리와 동시성
 
@@ -128,13 +128,14 @@ erDiagram
 | GET·PATCH /sandboxes/current | 현재 샌드박스 조회와 호텔명 수정 |
 | POST /sandboxes/current/reset | 현재 체험 초기화 및 새 토큰 발급 |
 | GET /rooms/products | 인증된 세션에서 정원 초과 상품까지 포함한 공용 마스터 7종 조회 |
-| GET /rooms/availability (기존 /availability 호환) | arrival, departure, guestCount로 기간 조회. 물리 공실·현재 입실 가능·기간 가용·확보·판매 중지를 구분 |
+| GET /rooms/availability (기존 /availability 호환) | arrival, departure, guestCount로 기간 조회. 물리 공실·현재 입실 가능·기간 가용·확보·판매 중지를 구분하고 미배정 예약에 따른 예약·현장 방문 제한을 heldBack·walkInHeldBack으로 구분 |
 | POST /reservations, POST /walk-ins | 예약 또는 즉시 입실과 모의결제. 선택 쿼리 예시 `?events=EARLY,EXTEND,LATE,OVERDUE` |
 | GET /reservations, GET·PATCH /reservations/{reservationNo} | 내 예약 목록, 상세 조회, 전체 조건 변경 |
 | POST /reservations/{reservationNo}/preview | 본문 생략 시 취소, 조건 입력 시 변경 정산 미리보기 |
 | POST /reservations/{reservationNo}/{cancel,check-in,check-out,late-checkout,extend,move,recover} | 취소, 입실(early=true 가능), 퇴실, 레이트, 연장, 이동, 노쇼 복구 |
 | GET /reservations/{reservationNo}/trace | 프로세스 추적 |
 | GET /operations/summary | 같은 시점의 가상 시각, 지표, 오늘의 입퇴실, 청소 작업량, 누적 노쇼·현재 지연·판매 중지와 미해결 경보 |
+| GET /operations/room-board | 현재부터 1박의 호실 확정 배정·즉시 입실 여부와 상품별 공실·미배정 확보·즉시 판매 수량을 동일 스냅샷으로 조회 |
 | GET /operations/rooms | 4축 상태와 확보 여부. floor와 grade로 필터링 |
 | GET /operations/schedule | from·to 필수. 활성 배정과 투숙·준비 지연·무단 지연을 결합한다. 예정 구간이 지난 미퇴실도 조회한다 |
 | GET /operations/reservations/{reservationNo} | 운영용 예약 상세. 목록과 상세 모두 walkIn 및 arrivedAt을 포함하고 선택 메모와 이름은 제외 |
@@ -155,9 +156,9 @@ erDiagram
 | POST /simulation/presets/cleaning-bottleneck | 이틀 연속 예약을 생성해 지연 퇴실과 청소 대기를 유발 |
 | POST /simulation/reset | 새 토큰 발급. 호텔명은 유지하고 `sameSeed=false`로 새 시드 선택 |
 | GET /sandboxes/current/events/stream | `text/event-stream`. 인증 필요. 재접속은 `Last-Event-ID` 또는 `after`, 연결 초과 시 429 |
-| PATCH /sandboxes/current/ai-preference | 체험별 mode 및 model 별칭 선택 |
+| PATCH /sandboxes/current/ai-preference | 체험별 mode 및 허용 모델 ID 선택 |
 | GET /ai/status | 현재 후보 경로·제한 사유와 본인 사용량, 무료 전송 고지 |
-| POST /ai/chat | question과 선택 freeNoticeAcknowledged로 읽기 전용 분석 요청 |
+| POST /ai/chat | question과 선택 comparison으로 읽기 전용 분석 요청 |
 | GET /ai/chat/history | 본인 질문과 답변 쌍을 시간순으로 조회 |
 
 운영자 전용 경로는 공개 OpenAPI에서 제외한다. [운영자 절차](DEPLOYMENT.md#유료-경로를-열기-전)를 따른다.

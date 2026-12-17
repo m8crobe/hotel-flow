@@ -156,14 +156,14 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 
 ## AI 화면 사용법
 
-- 하단의 예시 질문을 누르거나 질문을 입력한다. 최근 답변에서 이전 대화를 펼치거나 전체 대화로 전환한다. 왼쪽 **AI 분석 챗봇**(`#chat`)에서 이어서 질문할 수 있다. “현재 매출 얼마야”에 이어 “이번 달은?”을 물으면 각 답변에 최신 가상 시각과 원화 금액이 나온다. 원인 분석을 요청한 경우 **상세 분석 보기**에서 참조 근거를 선택해 조회 시각과 서버가 계산한 값을 확인할 수 있다.
+- 하단에서 모드와 모델을 선택하고 예시 질문을 누르거나 직접 입력한다. **접기**와 **AI 질문**으로 입력창을 숨기고 다시 열 수 있다. 최근 답변에서 이전 대화를 펼치거나 전체 대화로 전환한다. 왼쪽 **AI 분석 챗봇**(`#chat`)에서 이어서 질문할 수 있다. “현재 매출 얼마야”에 이어 “이번 달은?”을 물으면 각 답변에 최신 가상 시각과 원화 금액이 나온다. 원인 분석을 요청한 경우 **상세 분석 보기**에서 참조 근거를 선택해 조회 시각과 서버가 계산한 값을 확인할 수 있다.
 - **AI API 현황**(`#usage`)은 현재 후보 경로와 제한 사유, 앱 전체의 금액 추정치와 내 세션의 사용량을 구분해 보여준다. 답변마다 실제 적용 경로를 확인한다. 키가 없으면 무료·유료 전송 없이 규칙 요약으로 동작한다.
-- 무료 프로젝트를 연결하려면 서버에 `GEMINI_FREE_API_KEY`를 비밀값으로 주입하고 `GEMINI_FREE_MODEL`은 해당 프로젝트에서 허용한 모델 ID로, `GEMINI_FREE_INPUT_USD_PER_MILLION_TOKENS`와 `GEMINI_FREE_OUTPUT_USD_PER_MILLION_TOKENS`는 각각 0으로 설정한다. 서버에서 `generativelanguage.googleapis.com`을 허용하고 재기동한다. 저장소에 키를 커밋하지 않는다. 무료 전송 안내를 확인한 후 가상 데이터만 사용한다.
+- 무료 프로젝트를 연결하려면 서버에 `GEMINI_FREE_API_KEY`를 비밀값으로 주입하고 [허용 목록과 단가](docs/AI_DESIGN.md#모델-허용-목록과-단가)를 확인한다. 유료 예산이 소진되면 기본 정책에서 무료 API로 자동 전환한다. 서버에서 `generativelanguage.googleapis.com`을 허용하고 재기동한다. 저장소에 키를 커밋하지 않는다. 무료 전송 안내를 확인한 후 가상 데이터만 사용한다.
 
 ## 운영 분석 API 사용법
 
-1. Swagger UI에서 샌드박스 토큰으로 인증한 후 `GET /api/ai/status`에서 내 모드·허용 모델 별칭·현재 경로·제한 사유를 확인한다. 무료 API 모드는 가상 데이터 전용이다. 개인정보를 입력하지 않는다.
-2. 외부 호출 없이 확인하려면 `PATCH /api/sandboxes/current/ai-preference`로 `{"mode":"FALLBACK_SIMULATION","model":"standard"}`를 보낸다. 모드와 별칭 중 하나만 바꿔도 된다.
+1. Swagger UI에서 샌드박스 토큰으로 인증한 후 `GET /api/ai/status`에서 내 모드·허용 모델 ID·현재 경로·제한 사유를 확인한다. 무료 API 모드는 가상 데이터 전용이다. 개인정보를 입력하지 않는다.
+2. 외부 호출 없이 확인하려면 `PATCH /api/sandboxes/current/ai-preference`로 `{"mode":"FALLBACK_SIMULATION"}`를 보낸다. 모드와 모델 ID 중 하나만 바꿔도 된다.
 3. `POST /api/ai/chat`으로 `{"question":"오늘 객실 점유율과 청소 대기는 어때?"}`를 보낸다. 재시도할 때는 같은 `Idempotency-Key`를 사용한다. 응답에 호텔명, 요약, 위험 요인, 추천 조치, 근거와 비용이 담긴다.
 4. `GET /api/ai/chat/history`에서 질문과 답변을 시간순으로 확인한다. 체험 초기화 시 해당 대화가 지워지고 서버의 전역 비용은 유지된다.
 

@@ -1,5 +1,18 @@
 # 검수 기록
 
+## 상품 재고와 모델 선택 검증
+
+2026-12-17 · 객실 `3a61cce`, AI 서버 `4eca5fa`, 채팅 UI `de88968`. 아래 과거 검수의 단가 환경변수·별칭·무료 전환 동의 관련 결과는 당시 버전에만 해당한다.
+
+| 항목 | 실행 및 결과 |
+|---|---|
+| 전체 백엔드 | Java 21, PostgreSQL 17 Testcontainers. `backend/`에서 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify` 성공. 121건 통과, 실패·오류·건너뜀 0건. 호텔 통합 56건, AI 통합 24건, AI 보안 16건, 시뮬레이션 11건, 기타 14건 |
+| 객실 정합성 | `stockHoldsDoNotImplyFixedRoomAssignments`에서 동일 상품을 지정 1건과 나머지 임시 예약으로 모두 확보했다. 물리 공실과 미배정 확보 수량을 별도로 검증하고 확정 배정, 즉시 판매 0실, 기간 예약 및 현장 판매 제한을 확인했다 |
+| 비용·격리 | 실제 YAML의 유료 4종·무료 1종 단가와 기본 모델 처리 확인. `selectedModelIsScopedAndBilledAtItsOwnRates`에서 선택 모델의 원장 입력·출력 단가와 예상액, 정산 후 예약액 0, 다른 세션 기본값, 채팅 보존 및 미허용 ID 거절을 확인했다 |
+| 무료 전환 | 예산 소진 후 기존 확인 플래그가 false여도 무료 호출 성공. 원문·이력 제외, 무료 429 이후 규칙 요약, 운영자 중단과 유료 우회 방지를 검증했다. 실제 Gemini 키를 쓰지 않고 모의 모델과 로컬 공급자 응답을 사용했다 |
+| 웹·배포 설정 | `frontend/`의 `npm ci --no-audit --no-fund`, `npm run build` 성공. `bash -n deploy/init.sh`와 가상 값으로 Compose 구성을 검사했다. EC2와 외부 Gemini 이용 가능 여부·실제 요금은 미검증 |
+| Chromium | 키 없는 로컬 API·별도 PostgreSQL에서 `frontend/tests/ai.py`, `guest.py`, `workspace.py`, `ax.py` 순차 실행 통과. 모드별 4개·1개, 모의 전환 안내, 접기·초안·메뉴 이동·뒤로, 전체 채팅 폭과 390·1120·1440px의 하단 카드 노출, 미배정 안내와 툴팁을 검증했다. 병렬 실행 때 AX에서 SSE 연결 대기가 한 차례 만료되어 단독 및 최종 순차 실행으로 재확인했다 |
+
 ## 매출과 후속 질문 회귀 검증
 
 2026-12-17 · F09·F10·N04 · 웹 `75e3869`, API `59f2e09`. 로컬 Java 21, Testcontainers PostgreSQL 17, 모의 ChatModel과 로컬 Gemini 응답 서버를 사용했다. 실제 Gemini 호출·EC2 설정 조회·운영 배포는 수행하지 않았다.
