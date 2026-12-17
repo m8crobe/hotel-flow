@@ -21,18 +21,21 @@ class AiReadService {
     private final DashboardMapper dashboard;
     private final Pricing pricing;
     private final AiMapper ai;
+    private final InventoryMapper inventory;
 
     AiReadService(
             SandboxMapper boxes,
             BookingMapper bookings,
             DashboardMapper dashboard,
             Pricing pricing,
-            AiMapper ai) {
+            AiMapper ai,
+            InventoryMapper inventory) {
         this.boxes = boxes;
         this.bookings = bookings;
         this.dashboard = dashboard;
         this.pricing = pricing;
         this.ai = ai;
+        this.inventory = inventory;
     }
 
     // Bind each callback to its own read-only snapshot. DES can advance between rounds.
@@ -73,28 +76,11 @@ class AiReadService {
                         ai.revenue(s, box.virtualNow())));
     }
 
-    record StandardRate(String product, String name, long priceKrw) {}
-
-    record StandardQuote(String hotelName, LocalDateTime virtualAt, List<StandardRate> offers) {}
-
-    StandardQuote standardQuote(SandboxContext context, AiDialogue.StandardRoom room) {
-        var box = found(boxes.get(context.id()));
-        var today = box.virtualNow().toLocalDate();
-        var offers =
-                pricing.search(box, today, today.plusDays(1), 2).stream()
-                        .filter(offer -> room.includes(offer.product()))
-                        .map(
-                                offer ->
-                                        new StandardRate(
-                                                offer.product().code(),
-                                                offer.product().name(),
-                                                offer.quote().total()))
-                        .toList();
-        return new StandardQuote(box.hotelName(), box.virtualNow(), offers);
-    }
-
     record Capacity(
             String product,
+            String name,
+            int standardOccupancy,
+            int maxOccupancy,
             long available,
             long readyNow,
             long secured,
@@ -120,8 +106,13 @@ class AiReadService {
                         o ->
                                 new Capacity(
                                         o.product().code(),
+                                        o.product().name(),
+                                        o.product().standardOccupancy(),
+                                        o.product().maxOccupancy(),
                                         o.available(),
-                                        o.readyNow(),
+                                        arrival.equals(box.virtualNow().toLocalDate())
+                                                ? o.readyNow()
+                                                : 0,
                                         o.secured(),
                                         o.stopped(),
                                         o.quote().total(),
@@ -129,6 +120,63 @@ class AiReadService {
                                                 ? pricing.readyRooms(box, departure, o)
                                                 : List.of()))
                 .toList();
+    }
+
+    record RoomStatus(
+            int room,
+            String product,
+            String name,
+            String occupancy,
+            String cleaning,
+            String facility,
+            String sale,
+            boolean immediate) {}
+
+    List<RoomStatus> roomStatus(SandboxContext context) {
+        var box = found(boxes.get(context.id()));
+        Map<String, String> names = new HashMap<>();
+        for (var product : inventory.products()) names.put(product.code(), product.name());
+        return RoomAvailability.board(inventory, box).rooms().stream()
+                .map(
+                        card -> {
+                            var r = card.room();
+                            return new RoomStatus(
+                                    r.roomNo(),
+                                    r.product(),
+                                    names.get(r.product()),
+                                    r.occupancyStatus(),
+                                    r.cleaningStatus(),
+                                    r.facilityStatus(),
+                                    r.saleStatus(),
+                                    card.immediate());
+                        })
+                .toList();
+    }
+
+    List<AiRoomService.Rate> firstStay(
+            SandboxContext context, String product, LocalDate from, int guestCount, int nights) {
+        var box = found(boxes.get(context.id()));
+        var today = box.virtualNow().toLocalDate();
+        require(
+                from != null
+                        && !from.isBefore(today)
+                        && !from.isAfter(today.plusYears(1))
+                        && guestCount >= 1
+                        && guestCount <= 4
+                        && nights >= 1
+                        && nights <= 31,
+                "AI_TOOL_ARGUMENT");
+        var chosen =
+                pricing.search(box, from, from.plusDays(nights), guestCount).stream()
+                        .filter(o -> o.product().code().equals(product))
+                        .findFirst();
+        require(chosen.isPresent(), "AI_TOOL_ARGUMENT");
+        return AiRoomService.firstRates(
+                inventory,
+                pricing,
+                box,
+                List.of(chosen.get()),
+                new AiRoomQuestion.Stay(from, guestCount, nights, false));
     }
 
     record Overdue(int room, LocalDateTime dueAt, boolean readyDelayed, LocalDate nextArrival) {}
@@ -202,6 +250,27 @@ class AiReadService {
                 cancelled,
                 days.stream().mapToDouble(Dashboard.PeriodStats::occupancyRate).average().orElse(0),
                 reservations == 0 ? 0 : (double) cancelled / reservations);
+    }
+
+    String bookingDetails(
+            SandboxContext context,
+            AiBookingQuestion question,
+            AiSafety safety,
+            List<AiMapper.Turn> history) {
+        String sandbox = context.id();
+        String no = safety.reservation(question.input());
+        Integer room = question.roomNumber();
+        if (no == null && room != null) {
+            no = ai.occupiedReservation(sandbox, room);
+            if (no == null) return room + "호에는 현재 투숙 중인 고객이 없습니다.";
+        }
+        if (no == null && question.latest()) {
+            no = ai.latestUserReservation(sandbox);
+            if (no == null) return "이 호텔에서 직접 만든 예약이 없습니다.";
+        }
+        if (no == null && !history.isEmpty()) no = safety.reservation(history.getLast().question());
+        if (no == null) return "확인할 예약번호나 현재 투숙 중인 호실을 알려 주세요.";
+        return question.describe(bookings.get(sandbox, no));
     }
 
     Hotel.Policy policy(SandboxContext context, String no) {

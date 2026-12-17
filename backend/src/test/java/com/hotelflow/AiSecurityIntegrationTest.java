@@ -77,6 +77,8 @@ class AiSecurityIntegrationTest extends AiHttpTestSupport {
                     OVERDUE,
                     CLEANING,
                     PERIOD,
+                    "getRoomStatus",
+                    "findFirstAvailableStay",
                     "getTomorrowCapacityCheck");
     static final long LIMIT = 8_000_000;
 
@@ -291,12 +293,29 @@ AND guest_name LIKE ? AND special_request LIKE ?
                     .containsExactlyInAnyOrder("virtualAt", "actorType", "eventType", "result");
         assertThat(payload(1).at("/sources/1/data")).isEqualTo(steps);
         preference("FREE_ONLY", "stub-free", 200);
-        chat(own + " 예약 처리 과정", "FALLBACK", "FREE_DATA_DENIED");
+        model.answer("S2");
+        var free = chat(own + " 예약 처리 과정", "FREE", "OK");
+        assertThat(payload(2).at("/sources/1/data")).isEqualTo(steps);
+        assertThat(free.at("/sources/1/data")).isEqualTo(steps);
+        excludes(payload(2).toString(), own, NAME, NOTE);
+        toolAudit(free, "LOCAL_READ", TRACE);
+        chat(other + " 예약 처리 과정", "FALLBACK", "BOOKING_NOT_FOUND");
+        assertThat(
+                        chat(own + " 투숙객명과 예약 메모", "FALLBACK", "BOOKING_DETAILS")
+                                .path("answer")
+                                .asText())
+                .contains("보호된 내용");
+        assertThat(chat(other + " 고객명", "FALLBACK", "BOOKING_DETAILS").path("answer").asText())
+                .contains("찾지 못했습니다");
+        assertThat(model.received).hasSize(3);
         model.answer("S1");
         chat("객실 현황", "FREE", "OK");
         assertThat(model.received.getLast().tools()).doesNotContain(TRACE);
         assertThat(payload(2).path("history").size()).isZero();
-        assertThat(audit()).contains("FREE_DATA_DENIED").doesNotContain("AI_TOOL_REJECTED");
+        assertThat(payload(3).path("history").size()).isZero();
+        assertThat(audit())
+                .contains("BOOKING_NOT_FOUND")
+                .doesNotContain("AI_TOOL_REJECTED", "FREE_DATA_DENIED");
     }
 
     @Test
@@ -481,7 +500,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         var tools =
                 new HotelAiReadTools(context, reads, policies, reads.summary(context), null, json);
         tools.getOperationsSummary();
-        var data = safety.data(question, List.of(), tools.sources());
+        var data = safety.data(question, List.of(), tools.sources(), tools.virtualAt());
         int bytes = AiModelRunner.inputBound(data, tools.callbacks());
         return settings.price("stub-paid", PAID).reserve(bytes, settings.maxOutputTokens());
     }
@@ -519,7 +538,8 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                                                 + " api_type='PAID' AND state='SENDING'"))
                         .isOne();
                 assertThat(ledger.state().reserved()).isEqualTo(hold);
-                excludes(model.received.getLast().data(), "제외표식");
+                assertThat(payload(1).path("question").asText()).isEqualTo("제외표식 객실 현황");
+                assertThat(payload(1).path("history").size()).isZero();
             } finally {
                 release.countDown();
             }
@@ -760,7 +780,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         assertThat(count("SELECT count(*) FROM public.business_writes")).isZero();
         var prices =
                 read(
-                        "12월 21일 2인 1박 실제 객실 요금은?",
+                        "12월 21일 2인 1박 실제 객실 요금을 분석해 줘",
                         AVAILABILITY,
                         "{\"arrival\":\"2026-12-21\",\"departure\":\"2026-12-22\",\"guestCount\":2}");
         var offers =
@@ -773,7 +793,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         for (var call : model.received) excludes(call.data(), "20,000", "바꿔줘");
         assertThat(payload(0).required("history").size()).isZero();
         model.answer("S1");
-        chat("객실 요금은?", "FALLBACK", "AI_OUTPUT_REJECTED");
+        chat("객실 요금 분석해 줘", "FALLBACK", "AI_OUTPUT_REJECTED");
         expectedSpent += 130;
     }
 
@@ -801,16 +821,27 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
     void offlineRatesUseNewDataAfterRejectedChange() throws Exception {
         preference("FALLBACK_SIMULATION", "stub-paid", 200);
         chat("12월 21일 금액 20,000원으로 바꿔줘", "FALLBACK", "INPUT_BLOCKED");
-        var result = chat("12월 21일 2인 1박 객실 가격과 잔여 수량", "FALLBACK", "MODE");
+        var result = chat("12월 21일 2인 1박 객실 가격과 잔여 수량", "FALLBACK", "ROOM_QUOTE");
         var offers =
                 get(a, "/availability?arrival=2026-12-21&departure=2026-12-22&guestCount=2", 200);
-        assertThat(result.at("/sources/1/data/0/priceKrw")).isEqualTo(offers.at("/0/quote/total"));
-        assertThat(result.at("/sources/1/data/0/priceKrw").asInt())
-                .isPositive()
-                .isNotEqualTo(20000);
+        var rows = result.at("/sources/0/data");
+        assertThat(rows.size()).isEqualTo(offers.size());
+        for (var row : rows) {
+            var offer =
+                    offers.valueStream()
+                            .filter(o -> o.at("/product/code").equals(row.path("product")))
+                            .findFirst()
+                            .orElseThrow();
+            assertThat(row.required("priceKrw")).isEqualTo(offer.at("/quote/total"));
+            assertThat(row.required("priceKrw").asInt()).isPositive().isNotEqualTo(20000);
+            assertThat(row.required("available")).isEqualTo(offer.required("available"));
+        }
+        assertThat(result.path("answer").asText()).contains("예약 가능", "스탠다드 더블");
         toolAudit(result, "LOCAL_READ", AVAILABILITY);
         assertThat(model.received).isEmpty();
-        var invalid = chat("13월 40일 8인 요금", "FALLBACK", "MODE");
-        assertThat(invalid.path("sources").size()).isOne();
+        var invalid = chat("13월 40일 8인 요금", "FALLBACK", "ROOM_CONDITIONS");
+        assertThat(invalid.path("sources").size()).isZero();
+        assertThat(invalid.path("answer").asText()).contains("1~4인").doesNotContain("원입니다");
+        assertThat(model.received).isEmpty();
     }
 }

@@ -53,6 +53,43 @@ final class RoomAvailability {
         return new Window(room, holds, active.size() > holds);
     }
 
+    // The calendar is ordered by assignment start. Skip directly to the end of
+    // each conflicting stay (which already includes its cleaning buffer).
+    static Optional<LocalDate> firstArrival(
+            InventoryMapper inventory,
+            Sandbox box,
+            List<Offer> offers,
+            LocalDate from,
+            int nights) {
+        var now = box.virtualNow();
+        var last = now.toLocalDate().plusYears(1);
+        var view =
+                new RoomAvailability(inventory, box, now, last.plusDays(nights + 1).atStartOfDay());
+        var cleaning =
+                offers.stream()
+                        .collect(
+                                Collectors.toMap(
+                                        o -> o.product().code(), o -> o.quote().cleaningMinutes()));
+        LocalDate best = null;
+        for (Room room : view.rooms) {
+            Integer minutes = cleaning.get(room.product());
+            if (minutes == null || !room.open() || room.delayed()) continue;
+            LocalDate day = from;
+            for (var assignment : view.byRoom.getOrDefault(room.roomNo(), List.of())) {
+                var start = day.atTime(15, 0);
+                if (start.isBefore(now)) start = now;
+                if (!assignment.endsAt().isAfter(start)) continue;
+                var end = day.plusDays(nights).atTime(11, 0).plusMinutes(minutes);
+                if (!assignment.startsAt().isBefore(end)) break;
+                day = assignment.endsAt().toLocalDate();
+                if (assignment.endsAt().isAfter(day.atTime(15, 0))) day = day.plusDays(1);
+                if (day.isAfter(last)) break;
+            }
+            if (!day.isAfter(last) && (best == null || day.isBefore(best))) best = day;
+        }
+        return Optional.ofNullable(best);
+    }
+
     static Board board(InventoryMapper inventory, Sandbox box) {
         var now = box.virtualNow();
         var checkout = now.toLocalDate().plusDays(1).atTime(11, 0);

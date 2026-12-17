@@ -10,7 +10,6 @@ import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
 
-import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -23,6 +22,8 @@ final class HotelAiReadTools {
             Set.of(
                     "getOperationsSummary",
                     "getRoomAvailability",
+                    "getRoomStatus",
+                    "findFirstAvailableStay",
                     "getOverdueCheckouts",
                     "getCleaningBottleneckAnalysis",
                     "getTomorrowCapacityCheck",
@@ -54,6 +55,10 @@ final class HotelAiReadTools {
         this.allowedReservation = allowedReservation;
         this.json = json;
         at = base.virtualAt();
+    }
+
+    java.time.LocalDateTime virtualAt() {
+        return at;
     }
 
     List<Source> sources() {
@@ -135,6 +140,21 @@ final class HotelAiReadTools {
                 rows);
     }
 
+    @Tool(description = "현재 모든 호실의 번호, 상품명, 점유, 청소, 시설, 판매 상태, 1인 1박 즉시 입실 여부. CLEAN은 투숙 중에도 가능하다.")
+    public String getRoomStatus() {
+        return add("getRoomStatus", "호실별 현재 상태", reads.roomStatus(context));
+    }
+
+    @Tool(
+            description =
+                    "상품 코드 product와 가장 이른 입실 희망일 from(YYYY-MM-DD), 인원 guestCount(1~4), 숙박"
+                        + " nights(1~31)에 맞춰 1년 내 첫 예약 가능일과 총액을 찾는다. 상품 코드는 getRoomAvailability로"
+                        + " 확인한다.")
+    public String findFirstAvailableStay(String product, String from, int guestCount, int nights) {
+        var rows = reads.firstStay(context, product, date(from), guestCount, nights);
+        return add("findFirstAvailableStay", product + " 첫 예약 가능일", rows);
+    }
+
     @Tool(description = "현재 무단 퇴실 지연 객실과 예정 시각, 다음 입실일")
     public String getOverdueCheckouts() {
         return add("getOverdueCheckouts", "무단 지연", reads.overdue(context));
@@ -164,7 +184,11 @@ final class HotelAiReadTools {
         require(
                 allowedReservation != null && allowedReservation.equals(reservationNo),
                 "AI_TOOL_DENIED");
-        return add("getReservationProcessTrace", "예약 처리 과정", reads.trace(context, reservationNo));
+        return includeTrace(reads.trace(context, reservationNo));
+    }
+
+    String includeTrace(List<AiMapper.TraceStep> steps) {
+        return add("getReservationProcessTrace", "예약 처리 과정", steps);
     }
 
     @Tool(description = "호텔 정책 검색. 한국어 키워드 query, version은 1, k는 1~3")
@@ -231,39 +255,17 @@ final class HotelAiReadTools {
                     } else if (tomorrow.isPresent() && !question.contains("현재")) {
                         getTomorrowCapacityCheck(tomorrow.getAsInt());
                     } else if (rates || question.contains("바로 입실")) {
-                        var guests = GUESTS.matcher(question);
-                        var nights = NIGHTS.matcher(question);
-                        var date = ARRIVAL.matcher(question);
-                        try {
-                            int n = guests.find() ? Integer.parseInt(guests.group(1)) : 2;
-                            int length = nights.find() ? Integer.parseInt(nights.group(1)) : 1;
-                            LocalDate start = today;
-                            if (date.find()) {
-                                start =
-                                        LocalDate.of(
-                                                date.group(1) == null
-                                                        ? today.getYear()
-                                                        : Integer.parseInt(date.group(1)),
-                                                Integer.parseInt(date.group(2)),
-                                                Integer.parseInt(date.group(3)));
-                                if (date.group(1) == null && start.isBefore(today))
-                                    start = start.plusYears(1);
-                                if (date.find()) return;
-                            } else if (question.contains("내일") && !question.contains("현재"))
-                                start = today.plusDays(1);
-                            if (n < 1
-                                    || n > 4
-                                    || length < 1
-                                    || length > 31
-                                    || start.isBefore(today)
-                                    || start.isAfter(today.plusYears(1))) return;
-                            getRoomAvailability(
-                                    start.toString(), start.plusDays(length).toString(), n);
-                            if (question.contains("내일") && start.equals(today))
-                                getTomorrowCapacityCheck(n);
-                        } catch (DateTimeException | NumberFormatException invalid) {
-                            // Malformed or ambiguous dates do not yield a quote.
-                        }
+                        AiRoomQuestion.stay(question, today)
+                                .ifPresent(
+                                        stay -> {
+                                            getRoomAvailability(
+                                                    stay.arrival().toString(),
+                                                    stay.departure().toString(),
+                                                    stay.guests());
+                                            if (question.contains("내일")
+                                                    && stay.arrival().equals(today))
+                                                getTomorrowCapacityCheck(stay.guests());
+                                        });
                     }
                 });
     }

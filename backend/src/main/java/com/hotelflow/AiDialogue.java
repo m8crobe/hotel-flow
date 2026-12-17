@@ -26,11 +26,6 @@ final class AiDialogue {
     private static final Pattern SALES = Pattern.compile("매출|매상|판매액|수익|얼마벌|얼마나벌");
     private static final Pattern ROOM = Pattern.compile("(?<![0-9])([1-9][0-9]{2,3})\\s*호");
     private static final Pattern ANALYSIS = Pattern.compile("분석|개선|문제점|위험|리스크|대책|조치|해결|방안|추천|원인");
-    private static final Pattern STANDARD_RATE =
-            Pattern.compile(
-                    "(?i)(?:(?:오늘|현재))?(?:스탠다드|스탠더드|standard)(더블|트윈)?(?:객실|룸)?"
-                            + "(?:은|는)?(?:가격|요금|금액)?(?:은|이)?"
-                            + "(?:얼마야|얼마예요|얼마인가요|얼마|알려줘요?|알려주세요|어떻게돼)[?!.]*");
 
     private AiDialogue() {}
 
@@ -73,52 +68,27 @@ final class AiDialogue {
         return recent;
     }
 
-    record Query(String text, List<AiMapper.Turn> history, Lookup lookup, StandardRoom room) {
+    record Query(
+            String input,
+            String text,
+            List<AiMapper.Turn> history,
+            Lookup lookup,
+            AiRoomQuestion room) {
         static Query prepare(String input, List<AiMapper.Turn> history, boolean frozen) {
-            if (frozen) return new Query(input, List.of(), null, null);
+            if (frozen) return new Query(input, input, List.of(), null, null);
             String resolved = resolve(input, history);
+            var lookup = AiDialogue.lookup(resolved);
             return new Query(
-                    resolved, history, AiDialogue.lookup(resolved), standardRate(resolved));
+                    input,
+                    resolved,
+                    history,
+                    lookup,
+                    lookup == null ? AiRoomQuestion.parse(input, history) : null);
         }
 
         boolean local() {
             return lookup != null || room != null;
         }
-    }
-
-    enum StandardRoom {
-        ALL,
-        DOUBLE,
-        TWIN;
-
-        boolean includes(Hotel.Product product) {
-            return product.grade().equals("STD")
-                    && switch (this) {
-                        case ALL -> true;
-                        case DOUBLE -> product.roomType().equals("D");
-                        case TWIN -> product.roomType().equals("T");
-                    };
-        }
-    }
-
-    static StandardRoom standardRate(String question) {
-        var match = STANDARD_RATE.matcher(compact(question));
-        if (!match.matches()) return null;
-        return switch (match.group(1)) {
-            case "더블" -> StandardRoom.DOUBLE;
-            case "트윈" -> StandardRoom.TWIN;
-            case null -> StandardRoom.ALL;
-            default -> throw new IllegalStateException("Invalid standard room type");
-        };
-    }
-
-    static String standardRateAnswer(AiReadService.StandardQuote quote) {
-        if (quote.offers().isEmpty()) return "현재 조회할 수 있는 스탠다드 객실 요금이 없습니다.";
-        var prices =
-                quote.offers().stream()
-                        .map(offer -> offer.name() + " " + won(offer.priceKrw()))
-                        .collect(Collectors.joining(", "));
-        return quote.virtualAt().toLocalDate() + " 입실, 2인 1박 기준 " + prices + "입니다.";
     }
 
     record HistoryItem(List<String> topics, List<String> tools, boolean analysis, String subject) {}
@@ -131,7 +101,9 @@ final class AiDialogue {
                 switch (reason) {
                     case "HOTEL_NAME" -> "호텔명";
                     case "HOTEL_AGE", "WHY_UNKNOWN" -> "개업일 미등록";
-                    case "ROOM_QUOTE" -> "스탠다드 2인 1박";
+                    case "ROOM_QUOTE" -> "객실 상품별 요금";
+                    case "ROOM_NEXT" -> "첫 예약 가능일";
+                    case "ROOM_STATUS" -> "객실 상태";
                     case "REVENUE", "REVENUE_REASON" -> "순매출";
                     default -> "";
                 };
@@ -144,19 +116,6 @@ final class AiDialogue {
         if (SALES.matcher(compact).find() || !FOLLOW_UP.matcher(compact).matches()) return question;
         String period = "";
         for (var turn : history.reversed()) {
-            if (turn.response().at("/metadata/reason").asText().equals("ROOM_QUOTE")
-                    && compact.matches("(?:그럼)?얼마(?:야|냐고)?")) {
-                var previous = standardRate(turn.question());
-                if (previous == null) {
-                    var rows = turn.response().at("/sources/0/data");
-                    if (rows.size() == 1)
-                        return rows.get(0).path("product").asText().equals("STD-D")
-                                ? "스탠다드 더블 얼마야"
-                                : "스탠다드 트윈 얼마야";
-                    return "스탠다드 얼마야";
-                }
-                return turn.question();
-            }
             String prior = turn.question().replaceAll("\\s+", "");
             if (period.isEmpty()) {
                 if (prior.contains("이번달") || prior.contains("금월") || prior.contains("이달"))
@@ -244,7 +203,7 @@ final class AiDialogue {
         };
     }
 
-    private static String won(long amount) {
+    static String won(long amount) {
         return String.format(Locale.KOREA, "%,d원", amount);
     }
 
@@ -292,7 +251,7 @@ final class AiDialogue {
                                         + data.valueStream()
                                                 .map(
                                                         row ->
-                                                                row.path("product").asText()
+                                                                row.path("name").asText()
                                                                         + " "
                                                                         + won(
                                                                                 row.path("priceKrw")

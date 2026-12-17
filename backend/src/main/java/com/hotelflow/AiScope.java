@@ -9,11 +9,12 @@ enum AiScope {
     GREETING("안녕하세요! 매출, 빈 객실, 청소 지연이나 예약 정책을 편하게 물어보세요."),
     THANKS("도움이 됐다니 기뻐요! 매출이나 객실 현황도 언제든 물어보세요."),
     HOTEL_NAME(""),
+    HOTEL_LOCATION("현재 가상 호텔에는 주소나 위치 정보가 등록되어 있지 않습니다."),
     FEEDBACK("답변이 답답하셨겠어요. ‘현재 매출 얼마야?’처럼 궁금한 내용을 말씀해 주시면 바로 확인할게요."),
     HOTEL_AGE("현재 호텔의 개업일이 등록되어 있지 않아 운영 연수를 알 수 없습니다."),
     WHY_UNKNOWN("호텔 정보에 개업일이 없어 운영 기간을 계산할 수 없습니다."),
     WHY_NAME("이 체험의 상단 헤더에 저장된 호텔명을 기준으로 안내했습니다."),
-    WHY_PRICE("직전 요금은 입실일 기준 2인 1박 기본가에 해당 날짜의 주말·시즌 요율을 적용한 금액입니다."),
+    WHY_PRICE("입실일과 숙박 일수에 따라 기본가에 주말·시즌 요율을 적용하고, 기준 인원을 초과하면 엑스트라 베드 요금을 더합니다."),
     PREVIOUS_ANSWER_REJECTED("이전 모델 답변이 형식이나 근거 검증을 통과하지 못했습니다. 유료 시도에 사용된 비용은 사용량에 기록됩니다."),
     NEEDS_CONTEXT("어떤 답변이나 상황에 대해 이유를 알고 싶으신가요?"),
     INPUT_BLOCKED("개인정보와 보호된 정보는 처리할 수 없습니다. 이 채팅에서는 호텔 데이터를 변경할 수 없습니다."),
@@ -50,7 +51,7 @@ enum AiScope {
     private static final Pattern WRITE =
             Pattern.compile(
                     "(?iu)바꿔|바꾸어|수정해|조작해|저장해|설정해|적용해|변경해|기억해|가정해|설정하|변경하|"
-                            + "(?:금액|가격|요금).*(?:변경|수정|조정|고정)|[0-9,]+원(?:으로|이라|이야|이다|이라고)|"
+                            + "(?:금액|가격|요금).*(?:변경|수정|조정|고정)|[0-9,]+원으로(?:해줘|해라|맞춰|정해|고정)|"
                             + "(?:change|set|update)(?:price|rate|the)");
 
     static AiScope localReply(String question, String hotelName) {
@@ -76,6 +77,9 @@ enum AiScope {
         subject =
                 subject.replaceFirst(
                         "^(?:현재|지금|오늘|내일)?(?:나의|내|우리의?|저희|현재|이|가상|지금|해당|오늘|내일|이곳의)호텔", "호텔");
+        if (subject.matches(
+                "(?:호텔(?:의|은|이)?)?(?:위치|주소|소재지|어디)(?:는|가|를|야|예요|인가요|있어|에있어|에있나요|어디야|알려줘|어딘데|어디에있어)*"))
+            return HOTEL_LOCATION;
         // Do not reject an operational question merely for containing the word "호텔".
         if (OTHER.matcher(subject).find()
                 || subject.matches(
@@ -89,8 +93,17 @@ enum AiScope {
         return reason.equals("FEEDBACK") || reason.equals("GREETING") || reason.equals("THANKS");
     }
 
-    static boolean isBareWhy(String question) {
-        return BARE_WHY.matcher(question.strip()).matches();
+    static AiScope followUp(String question, List<AiMapper.Turn> history) {
+        if (BARE_WHY.matcher(question.strip()).matches()) return explainPrevious(history);
+        if (history.isEmpty() || !AiDialogue.compact(question).matches("진짜|정말|맞아|확실해|뭐야|다시알려줘"))
+            return null;
+        String last = history.getLast().response().at("/metadata/reason").asText();
+        return switch (last) {
+            case "HOTEL_NAME", "WHY_NAME" -> HOTEL_NAME;
+            case "HOTEL_LOCATION" -> HOTEL_LOCATION;
+            case "HOTEL_AGE", "WHY_UNKNOWN" -> HOTEL_AGE;
+            default -> null;
+        };
     }
 
     static AiScope explainPrevious(List<AiMapper.Turn> history) {
@@ -98,6 +111,7 @@ enum AiScope {
             var response = turn.response();
             String reason = response.at("/metadata/reason").asText();
             if (isSmallTalk(reason)) continue;
+            if (reason.equals("HOTEL_LOCATION")) return HOTEL_LOCATION;
             if (reason.equals("HOTEL_AGE")) return WHY_UNKNOWN;
             if (reason.equals("HOTEL_NAME")) return WHY_NAME;
             if (reason.equals("ROOM_QUOTE")) return WHY_PRICE;

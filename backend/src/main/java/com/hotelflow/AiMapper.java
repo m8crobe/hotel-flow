@@ -61,7 +61,7 @@ FROM ledger
 
     @Select(
             "SELECT count(*) FROM hotel.ai_request WHERE sandbox_id=#{s} AND NOT local_only AND"
-                + " created_at>="
+                    + " created_at>="
                     + TODAY)
     int sessionCount(String s);
 
@@ -89,7 +89,7 @@ WHERE u.api_type<>'FALLBACK' AND u.state<>'VOID' AND u.created_at>=
 
     @Select(
             "SELECT EXISTS(SELECT 1 FROM hotel.ai_request WHERE id=#{request} AND sandbox_id=#{s}"
-                + " AND NOT local_only)")
+                    + " AND NOT local_only)")
     boolean active(String s, String request);
 
     @Insert(
@@ -164,6 +164,13 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
             ORDER BY length(reservation_no) DESC, reservation_no DESC LIMIT 1
             """)
     String latestUserReservation(String s);
+
+    @Select(
+            """
+            SELECT reservation_no FROM hotel.reservation
+            WHERE sandbox_id=#{s} AND room_no=#{room} AND status='CHECKED_IN'
+            """)
+    String occupiedReservation(String s, int room);
 
     record Preparation(int room, String cause, java.time.LocalDateTime expectedEnd) {}
 

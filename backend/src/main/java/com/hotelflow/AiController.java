@@ -186,15 +186,16 @@ class AiController {
                     "AX_CHANGED");
         }
         var box = found(boxes.get(s));
-        var localReply = AiScope.localReply(q, box.hotelName());
+        var fields = frame == null ? AiBookingQuestion.parse(q) : null;
+        String screened = fields == null ? q : fields.screenedInput();
+        var localReply = AiScope.localReply(screened, box.hotelName());
         var history =
                 frame == null && localReply == null
                         ? AiDialogue.context(ai.history(s, 6))
                         : List.<AiMapper.Turn>of();
-        if (localReply == null && frame == null && AiScope.isBareWhy(q))
-            localReply = AiScope.explainPrevious(history);
+        if (localReply == null && frame == null) localReply = AiScope.followUp(q, history);
         String question =
-                localReply == AiScope.INPUT_BLOCKED || AiSafety.unsafe(q)
+                localReply == AiScope.INPUT_BLOCKED || AiSafety.unsafe(screened)
                         ? AiSafety.REDACTED
                         : q.strip();
         var query =
@@ -209,22 +210,22 @@ class AiController {
                             History.hash(http.getRemoteAddr()),
                             key == null ? UUID.randomUUID().toString() : History.hash(key),
                             fingerprint,
-                            localReply != null || query.local());
+                            localReply != null || fields != null || query.local());
         } catch (Problem denied) {
             ai.audit(null, denied.getMessage());
             throw denied;
         }
         if (admission.previous() != null)
             return json.convertValue(admission.previous().response(), AiAnalysisResponse.class);
-        var result =
-                localReply != null
-                        ? runner.localReply(box, admission.request(), preference(s), localReply)
-                        : runner.run(
-                                new SandboxContext(s),
-                                admission.request(),
-                                preference(s),
-                                query,
-                                frame);
+        var pref = preference(s);
+        AiAnalysisResponse result;
+        if (localReply != null) {
+            result = runner.localReply(box, admission.request(), pref, localReply);
+        } else if (fields != null) {
+            result = runner.bookingReply(box, admission.request(), pref, fields, history);
+        } else {
+            result = runner.run(new SandboxContext(s), admission.request(), pref, query, frame);
+        }
         if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
             throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");
         return result;
