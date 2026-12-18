@@ -28,7 +28,8 @@ class AiController {
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties("freeNoticeAcknowledged")
     record Question(
             @Schema(maxLength = 500, example = "현재 호텔의 청소 병목을 알려줘") String question,
-            AxComparison.Selection comparison) {}
+            AxComparison.Selection comparison,
+            Preference expectedPreference) {}
 
     record Budget(
             String period,
@@ -103,7 +104,7 @@ class AiController {
         Route target = mode == Mode.FREE_ONLY ? FREE : PAID;
         String model =
                 input.model() == null
-                        ? settings.resolve(new Preference(mode, previous.model())).model()
+                        ? settings.resolve(new Preference(mode, target == PAID ? ai.paidModel(s) : previous.model())).model()
                         : input.model();
         if (!settings.allowed(model, target)) {
             ai.audit(null, "AI_MODEL_DENIED");
@@ -201,6 +202,9 @@ class AiController {
         var query =
                 AiDialogue.Query.prepare(
                         question.replace(box.hotelName(), "현재 호텔"), history, frame != null);
+        var pref = preference(s);
+        if (body.expectedPreference() != null)
+            check(pref.equals(body.expectedPreference()), "AI_PREFERENCE_CHANGED");
         String fingerprint = History.hash(q + "|" + (frame == null ? "" : frame.version()));
         AiBudgetGuardService.Admission admission;
         try {
@@ -217,7 +221,6 @@ class AiController {
         }
         if (admission.previous() != null)
             return json.convertValue(admission.previous().response(), AiAnalysisResponse.class);
-        var pref = preference(s);
         AiAnalysisResponse result;
         if (localReply != null) {
             result = runner.localReply(box, admission.request(), pref, localReply);

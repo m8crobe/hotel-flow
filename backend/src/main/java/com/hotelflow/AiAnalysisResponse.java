@@ -33,5 +33,7 @@ public record AiAnalysisResponse(
             BigDecimal estimatedKrw,
             BigDecimal priorAttemptUsd,
             boolean usageUncertain,
-            String reason) {}
+            String reason,
+            String selectedModel,
+            String switchReason) {}
 }

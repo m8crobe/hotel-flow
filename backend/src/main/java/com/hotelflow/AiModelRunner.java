@@ -62,6 +62,7 @@ class AiModelRunner {
         long micros;
         boolean uncertain;
         String reason = "MODE";
+        String switchReason;
     }
 
     AiAnalysisResponse localReply(
@@ -258,6 +259,7 @@ class AiModelRunner {
                         metadata(request, base.virtualAt(), pref, route, start, usage, "OK"));
             }
             if (usage.reason.startsWith("AI_") || usage.calls >= MAX_TOOLS + 1) break;
+            usage.switchReason = usage.reason;
         }
         if (query.room() != null)
             return roomReply(context, request, pref, query.room(), start, usage);
@@ -587,7 +589,11 @@ class AiModelRunner {
                 cost.multiply(settings.krwPerUsd()).setScale(6, RoundingMode.UP),
                 usd(route == PAID ? 0 : usage.micros),
                 usage.uncertain,
-                reason);
+                reason,
+                pref.model(),
+                route == FREE && pref.mode() == Mode.AUTO_PAID_FIRST
+                        ? Objects.requireNonNullElse(usage.switchReason, "FREE_FIRST")
+                        : null);
     }
 
     private static long elapsed(long start) {

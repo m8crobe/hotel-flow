@@ -286,6 +286,7 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
                 ? '이전 모델 정보 없음'
                 : m.model}
           </span>
+          {m.switchReason && <span>{m.selectedModel} 선택 · 무료 전환 사유 {reason(m.switchReason)}</span>}
           <span>{m.latencyMs.toLocaleString()} ms</span>
           {m.priorAttemptUsd > 0 ? (
             <span>유료 시도 포함 추정 {usd(m.estimatedUsd + m.priorAttemptUsd)}</span>

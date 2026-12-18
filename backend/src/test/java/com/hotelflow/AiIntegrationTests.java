@@ -982,6 +982,24 @@ class AiIntegrationTests {
                                 .content("{\"mode\":\"FREE_ONLY\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.preference.model").value("test-free"));
+        mvc.perform(patch(path).header("X-Sandbox-Token", session.token())
+                        .contentType("application/json").content("{\"mode\":\"AUTO_PAID_FIRST\"}"))
+                .andExpect(jsonPath("$.preference.model").value("alternate"));
+        mvc.perform(post("/api/ai/chat").header("X-Sandbox-Token", session.token())
+                        .contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("question","운영 현황","expectedPreference",pref))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("AI_PREFERENCE_CHANGED"));
+        assertThat(sent).hasSize(2);
+        responses.add("429");
+        responses.add(answer("S1"));
+        var switched = chat("switched","운영 현황",false);
+        assertThat(sent.get(1)).contains("/models/alternate:");
+        assertThat(sent.get(2)).contains("/models/alternate:");
+        assertThat(sent.get(3)).contains("/models/test-free:");
+        assertThat(switched.at("/metadata/selectedModel").asText()).isEqualTo("alternate");
+        assertThat(switched.at("/metadata/model").asText()).isEqualTo("test-free");
+        assertThat(switched.at("/metadata/switchReason").asText()).isEqualTo("HTTP_429");
     }
 
     @Test

@@ -154,21 +154,27 @@ def simulated_routes(p):
     status = p.request.get(URL+"/api/ai/status",headers=headers).json()
     response = p.request.post(URL+"/api/ai/chat",headers=headers,data={"question":"운영 현황"}).json()
     status.update(effectiveRoute="PAID",restrictions={},budgetStatus="NORMAL")
+    paid_model=status["preference"]["model"]
     turns=[]
     held=[]
     def handle(route):
+        nonlocal paid_model
         req=route.request
         if req.url.endswith("ai-preference"):
             status["preference"].update(req.post_data_json)
             status["effectiveRoute"]="FREE" if status["preference"]["mode"]=="FREE_ONLY" else "PAID"
             if status["effectiveRoute"]=="FREE":
                 status["preference"]["model"]="gemini-3.5-flash-lite"
+            else:
+                paid_model=req.post_data_json.get("model",paid_model)
+                status["preference"]["model"]=paid_model
             status["effectiveModel"]=status["preference"]["model"]
         if req.url.endswith("/history"):
             return route.fulfill(json=turns)
         if req.url.endswith("/chat"):
             body=req.post_data_json
             assert "freeNoticeAcknowledged" not in body
+            assert body["expectedPreference"]==status["preference"]
             meta=dict(response["metadata"],apiType=status["effectiveRoute"],model=status["effectiveModel"],requestId=str(len(turns)),reason="OK")
             unsafe='**분석 완료** ![x](https://example.invalid/tracker) <img src="https://example.invalid/raw"> [unsafe](javascript:alert) [data](data:text/plain,test) [ok](https://example.invalid/ok)'
             answer=dict(response,metadata=meta,answer=unsafe)
@@ -202,6 +208,7 @@ def simulated_routes(p):
     expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text(status["freeNotice"])
     p.get_by_label("AI 모드").select_option("AUTO_PAID_FIRST")
     expect(p.locator(".ai-dock .ai-disclosure")).to_have_text(paid_notice)
+    expect(p.get_by_label("AI 모델")).to_have_value("gemini-4-neon")
     p.get_by_label("AI 모드").select_option("FREE_ONLY")
     expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text(status["freeNotice"])
     expect(p.locator(".room")).to_have_count(25)

@@ -26,7 +26,8 @@ class ApiErrors {
                     case "DATA_CONFLICT" -> "기존 배정 또는 거래와 충돌합니다. 최신 상태를 확인해 주세요.";
                     case "INVALID_INPUT" -> "필수 입력값과 요청 형식을 확인해 주세요.";
                     case "AI_QUESTION_LENGTH" -> "질문은 1~500자로 입력해 주세요.";
-                    case "AI_MODEL_DENIED" -> "허용된 모델 별칭을 선택해 주세요.";
+                    case "AI_MODEL_DENIED" -> "허용된 모델을 선택해 주세요.";
+                    case "AI_PREFERENCE_CHANGED" -> "AI 설정이 변경되었습니다. 모델을 확인하고 다시 보내 주세요.";
                     case "SANDBOX_RATE_LIMIT" -> "체험 생성·초기화 한도에 도달했습니다. 1분 후 다시 시도해 주세요.";
                     case "AI_RATE_LIMIT" -> "오늘의 AI 질문 한도에 도달했습니다. 호텔명과 현재 매출은 계속 조회할 수 있습니다.";
                     case "AI_BURST_LIMIT" -> "요청이 많습니다. 잠시 후 다시 질문해 주세요.";

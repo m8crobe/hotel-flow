@@ -52,6 +52,8 @@ export type Answer = {
   sources: { id: string; tool: string; section: string; data: unknown; virtualAt: string }[]
   metadata: {
     requestId: string
+    selectedModel?: string
+    switchReason?: string
     virtualAt: string
     respondedAt: string
     mode: Mode
@@ -79,6 +81,7 @@ export const examples = [
   '내가 방금 만든 예약은 현재 어떤 업무 단계에 있어?',
 ]
 const reasons: Record<string, string> = {
+  FREE_FIRST: '서버 무료 우선 설정',
   BUDGET_LOCK: '유료 예산 잠금',
   KILL_SWITCH: '운영자 일시 중단',
   MODE: '모드 설정',
@@ -207,7 +210,6 @@ export function useAi(page: string) {
   const [error, fail] = useState('')
   const [syncError, syncFail] = useState('')
   const [collapsed, collapse] = useState(false)
-  const paidSelection = useRef<string | undefined>(undefined)
   const version = useRef(0)
   const writing = useRef(false)
   const mounted = useRef(true)
@@ -261,12 +263,7 @@ export function useAi(page: string) {
     setSaving(true)
     fail('')
     try {
-      if (status?.preference.mode === 'AUTO_PAID_FIRST') paidSelection.current = status.preference.model
-      const preference =
-        p.mode === 'AUTO_PAID_FIRST' && !status?.budget.stopped && status?.budgetStatus !== 'BLOCKED'
-          ? { ...p, model: paidSelection.current }
-          : p
-      setStatus(await api<Status>(token, 'sandboxes/current/ai-preference', 'PATCH', preference))
+      setStatus(await api<Status>(token, 'sandboxes/current/ai-preference', 'PATCH', p))
     } catch (e) {
       handle(e, fail)
     } finally {
@@ -297,7 +294,7 @@ export function useAi(page: string) {
         token,
         'ai/chat',
         'POST',
-        { question, comparison },
+        { question, comparison, expectedPreference: status?.preference },
         AbortSignal.timeout(95000),
       )
       setTurns((prev) => [...prev, { question, response }])

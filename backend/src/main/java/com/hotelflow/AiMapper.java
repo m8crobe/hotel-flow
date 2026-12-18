@@ -35,10 +35,15 @@ FROM ledger
 
     @Insert(
             """
-            INSERT INTO hotel.ai_preference VALUES(#{s},#{p.mode},#{p.model})
-            ON CONFLICT(sandbox_id) DO UPDATE SET mode=excluded.mode,model=excluded.model
+            INSERT INTO hotel.ai_preference AS saved(sandbox_id,mode,model,paid_model)
+            VALUES(#{s},#{p.mode},#{p.model},CASE WHEN #{p.mode}<>'FREE_ONLY' THEN #{p.model} END)
+            ON CONFLICT(sandbox_id) DO UPDATE SET mode=excluded.mode,model=excluded.model,
+                paid_model=coalesce(excluded.paid_model,saved.paid_model)
             """)
     void prefer(String s, Preference p);
+
+    @Select("SELECT paid_model FROM hotel.ai_preference WHERE sandbox_id=#{s}")
+    String paidModel(String s);
 
     record Request(String id, String fingerprint, JsonNode response) {}
 
