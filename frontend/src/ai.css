@@ -218,6 +218,17 @@ main:has(.ai-launch) .content {
   width: 16px;
   height: 16px;
 }
+.ai-selection {
+  padding: 6px 16px;
+  background: #f1f7fa;
+}
+.ai-selection button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #185b67;
+}
 .ai-compose > :first-child:not(form) {
   border-radius: 17px 17px 0 0;
 }

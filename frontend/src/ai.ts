@@ -53,6 +53,7 @@ export type Answer = {
   metadata: {
     requestId: string
     selectedModel?: string
+    providerModel?: string
     switchReason?: string
     virtualAt: string
     respondedAt: string
@@ -159,6 +160,9 @@ export function replyBadge(m: Answer['metadata']) {
     case 'WHY_UNKNOWN':
     case 'NEEDS_CONTEXT':
     case 'ROOM_CONDITIONS':
+    case 'PREVIOUS_TRUNCATED':
+    case 'PREVIOUS_INPUT_LIMIT':
+    case 'PREVIOUS_REPEATED':
     case 'PREVIOUS_ANSWER_REJECTED':
     case 'OUT_OF_SCOPE':
     case 'INPUT_BLOCKED':
@@ -198,7 +202,7 @@ function inputNotice(status?: Status) {
 
 // The Layout belongs to one sandbox and survives menu changes. AI traffic is independent of DES ticks.
 export function useAi(page: string) {
-  const { token, expire } = useWorkspace()
+  const { token, expire, selection, selectForAi } = useWorkspace()
   const [status, setStatus] = useState<Status>()
   const [turns, setTurns] = useState<Turn[]>([])
   const [draft, edit] = useState('')
@@ -294,7 +298,12 @@ export function useAi(page: string) {
         token,
         'ai/chat',
         'POST',
-        { question, comparison, expectedPreference: status?.preference },
+        {
+          question,
+          comparison,
+          expectedPreference: status?.preference,
+          screen: comparison ? undefined : { page, ...selection },
+        },
         AbortSignal.timeout(95000),
       )
       setTurns((prev) => [...prev, { question, response }])
@@ -314,6 +323,10 @@ export function useAi(page: string) {
     draft,
     input,
     notice: inputNotice(status),
+    selected:
+      selection?.reservationNo ||
+      (selection?.room ? selection.room + '호' : selection?.from && selection.from + ' ~ ' + selection.to),
+    clearSelection: () => selectForAi(undefined),
     edit,
     busy,
     pending,

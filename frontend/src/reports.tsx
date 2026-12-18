@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useData, useWorkspace, useFilter, time, shift, type Stay, type Trace, type Daily } from './api'
 import {
   Badge,
@@ -40,7 +40,7 @@ function Actors({
   )
 }
 export function Reservations() {
-  const { day } = useWorkspace()
+  const { day, selectForAi } = useWorkspace()
   const [view, filter] = useFilter('stayView'),
     [actor, set] = useFilter('stayActor'),
     [kind, choose] = useFilter('stayKind'),
@@ -89,7 +89,10 @@ export function Reservations() {
         <Grid
           rows={rows}
           id={(r) => r.reservationNo}
-          onRow={(r) => open(r.reservationNo)}
+          onRow={(r) => {
+            selectForAi({ reservationNo: r.reservationNo })
+            open(r.reservationNo)
+          }}
           columns={[
             ['예약번호', (r) => r.reservationNo, (r) => <b>{r.reservationNo}</b>],
             ['방식', (r) => Number(r.walkIn), (r) => (r.walkIn ? '현장방문' : '사전예약')],
@@ -119,6 +122,7 @@ export function Reservations() {
 }
 type Payment = { paidAt: string; kind: string; reservationNo: string; amount: number }
 export function Payments() {
+  const { selectForAi } = useWorkspace()
   const ledger = useData<Payment[]>('operations/ledger'),
     fees = useData<Payment[]>('operations/penalties')
   const [entry, open] = useState<Payment>(),
@@ -158,7 +162,10 @@ export function Payments() {
         <Grid
           rows={all.filter((p) => !kind || p.kind === kind)}
           id={(p) => p.i}
-          onRow={(p) => open(p)}
+          onRow={(p) => {
+            selectForAi({ reservationNo: p.reservationNo })
+            open(p)
+          }}
           columns={[
             ['가상 시각', (p) => p.paidAt, (p) => p.paidAt.slice(0, 19).replace('T', ' ')],
             ['예약번호', (p) => p.reservationNo, (p) => p.reservationNo],
@@ -279,7 +286,7 @@ function PeriodChart({
 }
 
 export function Stats() {
-  const { day } = useWorkspace()
+  const { day, selectForAi } = useWorkspace()
   const [unit, setUnit] = useState<(typeof units)[number][0]>('DAILY')
   const [dailyDays, setDaily] = useState(7)
   const [longDays, setLong] = useState(30)
@@ -287,6 +294,13 @@ export function Stats() {
   const daily = unit === 'DAILY'
   const days = daily ? dailyDays : longDays
   const from = shift(day, 1 - days)
+  useEffect(() => {
+    selectForAi({ from, to: day })
+  }, [from, day, unit, selectForAi])
+  function inspect(row: Period) {
+    selectForAi({ from: row.date, to: row.endDate })
+    open(row)
+  }
   const { value, error } = useData<Period[]>(
     'operations/statistics?granularity=' + unit + '&from=' + from + '&to=' + day,
   )
@@ -323,7 +337,7 @@ export function Stats() {
         ) : (
           <div className="graphs">
             {[0, 3, 6].map((i) => (
-              <PeriodChart key={i} rows={value} initial={i} open={open} />
+              <PeriodChart key={i} rows={value} initial={i} open={inspect} />
             ))}
           </div>
         )}
@@ -337,7 +351,7 @@ export function Stats() {
           <Grid<Period>
             rows={value}
             id={(d) => d.period}
-            onRow={open}
+            onRow={inspect}
             columns={[
               ['기간', (d) => d.period, (d) => <b>{d.period}</b>],
               ...indicators.map(([key, title, format]): Column<Period> => [
@@ -365,7 +379,7 @@ export function Stats() {
   )
 }
 export function Events() {
-  const { recent, stream } = useWorkspace()
+  const { recent, stream, selectForAi } = useWorkspace()
   const [actor, set] = useFilter('eventActor'),
     [q, find] = useFilter('eventQ'),
     [entry, open] = useState<Trace>()
@@ -383,7 +397,10 @@ export function Events() {
             [t.reservationNo, t.eventType, label(t.eventType)].join(' ').includes(q.toUpperCase()),
         )}
         id={(t) => t.seq}
-        onRow={open}
+        onRow={(row) => {
+          selectForAi({ reservationNo: row.reservationNo ?? undefined })
+          open(row)
+        }}
         columns={[
           ['순번', (t) => t.seq, (t) => t.seq],
           ['가상 시각', (t) => t.virtualAt, (t) => t.virtualAt.slice(0, 19).replace('T', ' ')],

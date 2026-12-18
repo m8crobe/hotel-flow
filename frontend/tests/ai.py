@@ -19,6 +19,15 @@ def real_session(p):
         "gemini-3.1-pro-preview · 유료 API · 보통",
         "gemini-4-neon · 유료 API · 고가",
     ])
+    model.select_option("gemini-4-neon")
+    expect(model).to_have_value("gemini-4-neon")
+    mode = p.get_by_label("AI 모드")
+    mode.select_option("FREE_ONLY")
+    expect(model).to_have_value("gemini-3.5-flash-lite")
+    p.reload()
+    expect(mode).to_have_value("FREE_ONLY")
+    mode.select_option("AUTO_PAID_FIRST")
+    expect(model).to_have_value("gemini-4-neon")
     model.select_option("gemini-3.1-pro-preview")
     expect(model).to_have_value("gemini-3.1-pro-preview")
     expect(model).to_be_enabled()
@@ -176,6 +185,8 @@ def simulated_routes(p):
             assert "freeNoticeAcknowledged" not in body
             assert body["expectedPreference"]==status["preference"]
             meta=dict(response["metadata"],apiType=status["effectiveRoute"],model=status["effectiveModel"],requestId=str(len(turns)),reason="OK")
+            if body["question"]=="모델 전환":
+                meta.update(selectedModel=status["preference"]["model"],apiType="FREE",model="gemini-3.5-flash-lite",switchReason="HTTP_429")
             unsafe='**분석 완료** ![x](https://example.invalid/tracker) <img src="https://example.invalid/raw"> [unsafe](javascript:alert) [data](data:text/plain,test) [ok](https://example.invalid/ok)'
             answer=dict(response,metadata=meta,answer=unsafe)
             if body['question']=="잠시 기다리기":
@@ -285,6 +296,29 @@ def simulated_routes(p):
     expect(p.locator(".ax-methods .ai-warning")).to_have_text(paid_notice)
     p.locator(".ai-launch").click()
     expect(p.locator(".ai-dock .ai-disclosure")).to_have_text(paid_notice)
+    p.locator('nav a[href="#rooms"]').click()
+    room=p.locator(".room").filter(has_text="101호")
+    room.click()
+    p.get_by_role("dialog").get_by_label("닫기").click()
+    expect(p.get_by_label("AI 선택 해제")).to_contain_text("호 참고")
+    question.fill("여기는 어때?")
+    with p.expect_request("**/api/ai/chat") as sent:
+        question.press("Enter")
+    assert sent.value.post_data_json["screen"]=={"page":"rooms","room":101}
+    expect(p.get_by_label("AI 질문")).to_be_enabled()
+    expect(p.locator(".ai-glass .ai-meta").last).to_contain_text("gemini-4-neon")
+    p.get_by_label("AI 선택 해제").click()
+    expect(p.locator(".ai-selection")).to_have_count(0)
+    p.locator('nav a[href="#stats"]').click()
+    expect(p.get_by_label("AI 선택 해제")).to_contain_text(" ~ ")
+    status.update(routingMode="PAID_FIRST")
+    question.fill("모델 전환")
+    with p.expect_request("**/api/ai/chat") as sent:
+        question.press("Enter")
+    assert set(sent.value.post_data_json["screen"])=={"page","from","to"}
+    expect(p.locator(".ai-glass .ai-meta").last).to_contain_text("gemini-4-neon 선택")
+    expect(p.locator(".ai-glass .ai-meta").last).to_contain_text("공급자 요청 한도 초과")
+    expect(p.locator(".ai-glass .ai-meta").last).to_contain_text("gemini-3.5-flash-lite")
     assert not leaks
 
 

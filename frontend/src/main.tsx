@@ -353,7 +353,7 @@ function Layout() {
   const [previous, setPrevious] = useState('#overview')
   const [menu, toggle] = useState(false),
     [help, show] = useState(false)
-  const { stream, refresh, notice, tell, busy, box, command } = useWorkspace()
+  const { stream, refresh, notice, tell, busy, box, command, selectForAi } = useWorkspace()
   const [guest, setGuest] = useState<'resume' | 'keep' | null>(null)
   async function openGuest() {
     if (busy || guest) return
@@ -376,6 +376,7 @@ function Layout() {
   useEffect(() => {
     const move = (event: HashChangeEvent) => {
       if (route().id === 'chat') setPrevious(new URL(event.oldURL).hash || '#overview')
+      selectForAi(undefined)
       navigate(route())
       window.scrollTo(0, 0)
     }

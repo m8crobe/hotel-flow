@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, ArrowDownUp, Search, Clock3 } from 'lucide-react'
 import {
   useFilter,
@@ -131,6 +131,11 @@ function RoomDetail({ room, state, close }: { room: Room; state: string; close: 
   )
 }
 export function Rooms() {
+  const { selectForAi } = useWorkspace()
+  function inspect(room: number) {
+    selectForAi({ room })
+    open(room)
+  }
   const { value, data, error, controls, stocks } = useRooms('rooms')
   const state = (r: Room) =>
     saleState(
@@ -196,7 +201,7 @@ export function Rooms() {
           <Grid
             rows={data}
             id={(r) => r.roomNo}
-            onRow={(r) => open(r.roomNo)}
+            onRow={(r) => inspect(r.roomNo)}
             columns={[
               ['객실', (r) => r.roomNo, (r) => r.roomNo + '호'],
               ['상품', (r) => r.product, (r) => label(r.product)],
@@ -220,7 +225,7 @@ export function Rooms() {
               {data
                 .filter((r) => r.floor === f)
                 .map((r) => (
-                  <button key={r.roomNo} className="room" onClick={() => open(r.roomNo)}>
+                  <button key={r.roomNo} className="room" onClick={() => inspect(r.roomNo)}>
                     <b>{r.roomNo}호</b> {label(r.product)}
                     <div>
                       {axes.map((a) => (
@@ -240,13 +245,16 @@ export function Rooms() {
 }
 const stateOf = (s: Slot) => (s.overdue ? 'OVERDUE' : s.status)
 export function Calendar() {
-  const { day } = useWorkspace()
+  const { day, selectForAi } = useWorkspace()
   const [start, set] = useFilter('start'),
     [no, open] = useState(''),
     [reverse, sort] = useState(false)
   const { value, data, controls, error } = useRooms('calendar')
   const from = start || day
   const days = Array.from({ length: 7 }, (_, i) => shift(from, i))
+  useEffect(() => {
+    selectForAi({ from, to: shift(from, 6) })
+  }, [from, selectForAi])
   const schedule = useData<Slot[]>('operations/schedule?from=' + from + '&to=' + days[6])
   const list = reverse ? [...data].reverse() : data
   const tick = (s: string) => (Date.parse(s + 'Z') - Date.parse(from + 'T00:00Z')) / 86400000
@@ -339,7 +347,10 @@ export function Calendar() {
                             top: late && !s.overdue ? 40 : 7,
                           }}
                           title={s.reservationNo + ' · ' + label(stateOf(s))}
-                          onClick={() => open(s.reservationNo)}
+                          onClick={() => {
+                            selectForAi({ reservationNo: s.reservationNo })
+                            open(s.reservationNo)
+                          }}
                         >
                           {s.reservationNo} · {label(stateOf(s))}
                         </button>
@@ -357,7 +368,10 @@ export function Calendar() {
   )
 }
 export function Process({ no }: { no: string }) {
-  const { recent } = useWorkspace()
+  const { recent, selectForAi } = useWorkspace()
+  useEffect(() => {
+    if (/^R[0-9]{6,12}$/.test(no)) selectForAi({ reservationNo: no })
+  }, [no, selectForAi])
   const suggestions = [...new Set(recent.map((e) => e.reservationNo).filter((n): n is string => !!n))]
   const [query, input] = useState(no),
     [actor, filter] = useState(''),

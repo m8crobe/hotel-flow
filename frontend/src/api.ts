@@ -250,7 +250,10 @@ function useStream(token: string, receive: (data: Clock | Trace) => void, expire
   return state
 }
 
+export type AiSelection = { room?: number; reservationNo?: string; from?: string; to?: string }
+
 export function useHotel({ token, sandbox }: Session, expire: () => void, reset: (s: Session) => void) {
+  const [selection, selectForAi] = useState<AiSelection>()
   const filters = useRef(new Map<string, string>())
   const [box, set] = useState(sandbox),
     [revision, update] = useState(0),
@@ -312,6 +315,8 @@ export function useHotel({ token, sandbox }: Session, expire: () => void, reset:
   }
   return {
     filters,
+    selection,
+    selectForAi,
     box,
     stream,
     recent,

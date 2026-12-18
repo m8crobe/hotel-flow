@@ -72,6 +72,12 @@ const fieldNames: Record<string, string> = {
   nextArrival: '다음 입실일',
   readyRooms: '즉시 입실 호실',
   code: '구분 코드',
+  bookedAt: '예약 접수',
+  matches: '전체 일치 건수',
+  paidKrw: '총결제액',
+  refundedKrw: '환불액',
+  cancellationPenaltyKrw: '취소 예상 위약금',
+  cancellationRefundKrw: '취소 예상 환불액',
   cutoffHour: '전날 무료 취소 마감 시각',
   penaltyPct: '첫날 위약금 비율(%)',
   refundable: '환불 가능',
@@ -286,6 +292,7 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
                 ? '이전 모델 정보 없음'
                 : m.model}
           </span>
+          {m.providerModel && m.providerModel !== m.model && <span>Google 응답 버전 {m.providerModel}</span>}
           {m.switchReason && <span>{m.selectedModel} 선택 · 무료 전환 사유 {reason(m.switchReason)}</span>}
           <span>{m.latencyMs.toLocaleString()} ms</span>
           {m.priorAttemptUsd > 0 ? (
@@ -400,6 +407,13 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
       )}
       {ai.limited && (
         <div className="ai-warning">오늘의 AI 질문 한도에 도달했습니다. 호텔명과 현재 매출 등은 계속 조회할 수 있습니다.</div>
+      )}
+      {ai.selected && (
+        <div className="ai-selection">
+          <button type="button" onClick={ai.clearSelection} aria-label="AI 선택 해제">
+            {ai.selected} 참고 <X size={14} />
+          </button>
+        </div>
       )}
       {ai.notice && (
         <div className="ai-disclosure" role="status">
