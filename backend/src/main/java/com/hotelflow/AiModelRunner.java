@@ -143,7 +143,10 @@ class AiModelRunner {
                             base.virtualAt(),
                             json.valueToTree(base.overview()));
             var sources = List.of(source);
-            String answer = AiDialogue.direct(question, base, sources, "");
+            String answer =
+                    lookup == AiDialogue.Lookup.ROOM_COUNT
+                            ? "현재 객실은 총 " + base.overview().metrics().rooms() + "실입니다."
+                            : AiDialogue.direct(question, base, sources, "");
             if (lookup == AiDialogue.Lookup.REVENUE_REASON)
                 answer += " 순매출은 해당 기간의 결제와 추가 결제를 합한 뒤 환불액을 뺀 금액입니다.";
             ai.auditTools(
@@ -306,7 +309,7 @@ class AiModelRunner {
                         case "AI_OUTPUT_TRUNCATED" -> "출력 한도에 도달해 답변을 끝까지 받지 못했습니다.";
                         case "AI_OUTPUT_UNSAFE", "AI_OUTPUT_BLOCKED" ->
                                 "보호 정보가 포함될 수 있어 답변을 표시하지 않았습니다.";
-                        default -> "현재 조회할 수 있는 호텔 정보에서 답을 찾지 못했습니다.";
+                        default -> "현재 가상 호텔에 등록된 정보만으로는 확인하기 어렵습니다.";
                     };
             return new AiAnalysisResponse(
                     base.hotelName(),
@@ -377,7 +380,7 @@ class AiModelRunner {
                 && text.equals(summary(base))
                 && AiDialogue.revenue(question) == AiDialogue.Intent.GENERAL
                 && !question.matches("(?s).*(현황|요약|운영|점유율|공실|빈 방|빈방|입실|지연|대기|병목).*")) {
-            text = "현재 조회할 수 있는 호텔 정보만으로는 이 질문에 답하기 어렵습니다.";
+            text = "현재 가상 호텔에 등록된 정보만으로는 확인하기 어렵습니다.";
             risks.clear();
         }
         if (analysis && text.equals(summary(base)) && risks.isEmpty())

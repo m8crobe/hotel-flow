@@ -344,6 +344,34 @@ class AiIntegrationTests {
     }
 
     @Test
+    void virtualProfileKeepsFreeFollowUpsSeparateFromZeroResults() throws Exception {
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
+        sessions.rename(s, new Hotel.Rename("가상서울표식"));
+        assertThat(chat("profile-name", "우리 호텔 이름이 뭐야?", false).path("answer").asText())
+                .contains("가상서울표식");
+        assertThat(chat("profile-city", "어디에 있어?", false).path("answer").asText())
+                .contains("가상 호텔", "위치", "등록되어 있지")
+                .doesNotContain("서울");
+        assertThat(chat("profile-age", "몇 년 됐어?", false).path("answer").asText())
+                .contains("가상 호텔", "개업일", "알 수 없습니다");
+        assertThat(sent).isEmpty();
+
+        responses.add(response(Map.of("text", "이 가상 호텔에는 수영장 정보가 등록되어 있지 않아요.")));
+        var reply = chat("profile-extra", "수영장도 있어?", false);
+        assertThat(reply.path("answer").asText()).contains("가상 호텔", "수영장");
+        assertThat(reply.path("sources")).isEmpty();
+        assertThat(sent.getFirst())
+                .contains("HOTEL_AGE", "0건", "시설이 없다고 단정하지 않는다")
+                .doesNotContain("가상서울표식", "몇 년 됐어");
+        assertThat(chat("profile-count", "그럼 객실은 몇 개야?", false).path("answer").asText())
+                .contains("25실");
+        var empty = chat("profile-fault", "고장난 객실은?", false);
+        assertThat(empty.path("answer").asText()).doesNotContain("미등록", "등록되어 있지");
+        assertThat(empty.at("/metadata/reason").asText()).isEqualTo("ROOM_STATUS");
+        assertThat(sent).hasSize(1);
+    }
+
+    @Test
     void basicRepliesAndSimpleLookupsAreLocalAndDoNotUseTheDailyQuota() throws Exception {
         int i = 0;
         for (String q : List.of("  안녕! ", "고마워", "너무별로야", "짜증", "반가워!")) {
@@ -781,7 +809,7 @@ class AiIntegrationTests {
         long paid =
                 sql.queryForObject(
                         "SELECT sum(amount) FROM hotel.payment_transaction WHERE sandbox_id=? AND"
-                            + " reservation_no=?",
+                                + " reservation_no=?",
                         Long.class,
                         s,
                         no);
@@ -886,7 +914,7 @@ class AiIntegrationTests {
         var booking = makeStay(Hotel.Actor.USER, 101, false);
         sql.update(
                 "UPDATE hotel.payment_transaction SET amount=5127000,paid_at='2026-06-17 12:00'"
-                    + " WHERE sandbox_id=?",
+                        + " WHERE sandbox_id=?",
                 s);
         sql.update(
                 "INSERT INTO"

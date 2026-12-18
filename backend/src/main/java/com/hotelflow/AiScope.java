@@ -11,8 +11,8 @@ enum AiScope {
     HOTEL_NAME(""),
     HOTEL_LOCATION("현재 가상 호텔에는 주소나 위치 정보가 등록되어 있지 않습니다."),
     FEEDBACK("답변이 답답하셨겠어요. ‘현재 매출 얼마야?’처럼 궁금한 내용을 말씀해 주시면 바로 확인할게요."),
-    HOTEL_AGE("현재 호텔의 개업일이 등록되어 있지 않아 운영 연수를 알 수 없습니다."),
-    WHY_UNKNOWN("호텔 정보에 개업일이 없어 운영 기간을 계산할 수 없습니다."),
+    HOTEL_AGE("이 가상 호텔에는 개업일이 등록되어 있지 않아 운영 연수를 알 수 없습니다."),
+    WHY_UNKNOWN("가상 호텔의 운영 기록이 시작된 날짜만으로는 실제 개업일을 알 수 없습니다."),
     WHY_NAME("이 체험의 상단 헤더에 저장된 호텔명을 기준으로 안내했습니다."),
     WHY_PRICE("입실일과 숙박 일수에 따라 기본가에 주말·시즌 요율을 적용하고, 기준 인원을 초과하면 엑스트라 베드 요금을 더합니다."),
     PREVIOUS_TRUNCATED("모델이 답변을 마치기 전에 출력 한도에 도달했어요. 필요한 항목을 좁혀 다시 물어보세요."),
@@ -71,18 +71,17 @@ enum AiScope {
         if (exact.matches("좋아|고마워(요)?|고맙습니다|감사(해|해요|합니다)?|(?i:thanks?)")) return THANKS;
         String phrase = AiDialogue.compact(exact);
         if (HOTEL_NAME_QUESTION.matcher(phrase).matches()) return HOTEL_NAME;
-        if (phrase.matches(
-                "(?:(?:나의|내|우리의?|저희|현재|이|가상)호텔|호텔)(?:은|이|의)?(?:몇년된.*|몇년됐.*|개업일.*|개관일.*|언제(?:생겼|열었|개업|개관).*|운영연수.*)"))
-            return HOTEL_AGE;
-
         String name = AiDialogue.compact(hotelName);
         String subject = name.equals("호텔") ? phrase : phrase.replace(name, "현재호텔");
         subject =
                 subject.replaceFirst(
                         "^(?:현재|지금|오늘|내일)?(?:나의|내|우리의?|저희|현재|이|가상|지금|해당|오늘|내일|여기|이곳의?)호텔", "호텔");
-        if (subject.matches(
-                "(?:호텔(?:의|은|이)?)?(?:위치|주소|소재지|어디)(?:는|가|를|야|예요|인가요|있어|에있어|에있나요|어디야|알려줘|어딘데|어디에있어)*"))
+        // Only a complete, unambiguous profile query is answered locally.
+        String field = subject.replaceFirst("^(?:호텔|여기|이곳)(?:의|은|이|는)?", "");
+        if (field.matches(
+                "(?:위치|주소|소재지|어디)(?:는|가|를)?(?:야|예요|인가요|있어|에있어|에있나요|어디야|알려줘|어딘데|어디에있어|어디에있나요)?"))
             return HOTEL_LOCATION;
+        if (hotelAge(field) && !field.equals(subject)) return HOTEL_AGE;
         // Do not reject an operational question merely for containing the word "호텔".
         if (OTHER.matcher(subject).find()
                 || subject.matches(
@@ -92,15 +91,22 @@ enum AiScope {
         return null;
     }
 
+    private static boolean hotelAge(String field) {
+        return field.matches(
+                "몇년(?:된거야|된건가요|됐어|됐지|됐나요|됐어요|되었나요|됐냐)|(?:개업일|개관일|운영연수)(?:은|이|을)?(?:언제야|언제인가요|알려줘)?|언제(?:생겼|열었|개업했|개관했)(?:어|나요|지)");
+    }
+
     static boolean isSmallTalk(String reason) {
         return reason.equals("FEEDBACK") || reason.equals("GREETING") || reason.equals("THANKS");
     }
 
     static AiScope followUp(String question, List<AiMapper.Turn> history) {
         if (BARE_WHY.matcher(question.strip()).matches()) return explainPrevious(history);
-        if (history.isEmpty() || !AiDialogue.compact(question).matches("진짜|정말|맞아|확실해|뭐야|다시알려줘"))
-            return null;
+        if (history.isEmpty()) return null;
         String last = history.getLast().response().at("/metadata/reason").asText();
+        String q = AiDialogue.compact(question);
+        if (last.startsWith("HOTEL_") && hotelAge(q)) return HOTEL_AGE;
+        if (!q.matches("진짜|정말|맞아|확실해|뭐야|다시알려줘")) return null;
         return switch (last) {
             case "HOTEL_NAME", "WHY_NAME" -> HOTEL_NAME;
             case "HOTEL_LOCATION" -> HOTEL_LOCATION;
@@ -123,7 +129,7 @@ enum AiScope {
             if (reason.equals("AI_TOOL_REPEAT")) return PREVIOUS_REPEATED;
             if (reason.startsWith("AI_OUTPUT") || reason.equals("AI_EMPTY"))
                 return PREVIOUS_ANSWER_REJECTED;
-            if (!response.path("sources").isEmpty()) return null;
+            if (reason.equals("OK") || !response.path("sources").isEmpty()) return null;
             break;
         }
         return NEEDS_CONTEXT;

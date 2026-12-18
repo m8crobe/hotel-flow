@@ -51,7 +51,8 @@ final class AiDialogue {
         REVENUE,
         REVENUE_REASON,
         VACANCY,
-        OCCUPANCY
+        OCCUPANCY,
+        ROOM_COUNT
     }
 
     // Positive matches only. Anything more complex is a normal conversation, not a denial.
@@ -64,6 +65,9 @@ final class AiDialogue {
         if (q.matches("매출(?:오늘|이번달|누적)?왜요?")) return Lookup.REVENUE_REASON;
         if (q.matches("(?:현재|지금|오늘)?(?:빈방|빈객실|공실)(?:이|은)?(?:몇개|몇실|몇방|얼마나)(?:야|이야|있어|남았어|있나요)?"))
             return Lookup.VACANCY;
+        if (q.matches(
+                "(?:그럼|그러면)?(?:현재|지금)?(?:총|전체)?(?:객실|방)(?:수|은|이|은총|이총)?(?:몇개|몇실)(?:야|이야|있어|있나요)?"))
+            return Lookup.ROOM_COUNT;
         if (q.matches("(?:현재|지금)?(?:객실)?점유율(?:은|이)?(?:얼마야|몇퍼센트야|알려줘)?")) return Lookup.OCCUPANCY;
         return null;
     }
@@ -118,6 +122,7 @@ final class AiDialogue {
         String subject =
                 switch (reason) {
                     case "HOTEL_NAME" -> "호텔명";
+                    case "HOTEL_LOCATION" -> "위치 미등록";
                     case "HOTEL_AGE", "WHY_UNKNOWN" -> "개업일 미등록";
                     case "ROOM_QUOTE" -> "객실 상품별 요금";
                     case "ROOM_NEXT" -> "첫 예약 가능일";
@@ -166,6 +171,10 @@ final class AiDialogue {
             for (var name : source.path("data").findValuesAsText("name"))
                 if (!name.isBlank() && answer.contains(name)) products.add(name);
         }
+        String reason = response.at("/metadata/reason").asText();
+        if (reason.startsWith("HOTEL_")
+                || reason.equals("WHY_UNKNOWN")
+                || reason.equals("WHY_NAME")) topics.add(reason);
         if (topics.isEmpty()) return Map.of();
         return Map.of("lastRead", topics, "rooms", rooms, "products", products);
     }

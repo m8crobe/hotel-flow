@@ -104,6 +104,7 @@ const reasons: Record<string, string> = {
   REVENUE: '순매출 조회',
   REVENUE_REASON: '순매출 계산 기준',
   OCCUPANCY: '점유율 조회',
+  ROOM_COUNT: '전체 객실 수 조회',
   VACANCY: '공실 조회',
   HTTP_429: '공급자 요청 한도 초과',
   PROVIDER_ERROR: '공급자 연결 오류',
@@ -146,6 +147,7 @@ export function replyBadge(m: Answer['metadata']) {
     case 'REVENUE_REASON':
     case 'VACANCY':
     case 'OCCUPANCY':
+    case 'ROOM_COUNT':
     case 'ROOM_QUOTE':
     case 'ROOM_NEXT':
     case 'ROOM_STATUS':
