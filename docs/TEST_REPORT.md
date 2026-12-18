@@ -1,5 +1,15 @@
 # 검수 기록
 
+## Gemini 연결과 후속 대화
+
+2026-12-18 · F09·F10. 데스크톱에서 최근 실패한 두 질문은 각각 유료와 무료 양쪽에 `PROVIDER_ERROR`가 기록됐다. 과거 로그에는 예외 원인이 없어 개별 요청의 실패 지점은 확정할 수 없다. 같은 JDK로 재현했을 때 프록시 없이 주소 해석이 실패했고, 프록시만 설정하면 TLS 인증서 경로 검증에 실패했다. 시스템 인증서 저장소를 지정한 뒤 같은 애플리케이션의 무료 Gemini 생성을 확인했다. 기존 사용량 미확인 선점액은 이번 검증에서 변경하지 않았다.
+
+- 최종 백엔드 소스와 같은 작업 사본에서 외부 키를 비우고 PostgreSQL 17과 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify`를 실행했다. 155건 모두 통과했고 실패·오류·건너뜀은 0건이다. AI 통합 56건과 보안 통합 16건을 포함한다. 보안 시험에서는 모델 요청과 실제 도구 감사 기록을 대조하고, 업무 테이블 쓰기 0건과 별도 세션 이력 유출이 없음을 확인했다.
+- 실연동은 별도 가상 호텔과 `FREE_ONLY`에서 진행했다. 점유율의 의미 → 쉬운 설명 → 공실과 즉시 입실의 차이 → 우선 확인할 곳 순서로 질의했다. 첫 실행에서 마지막 요청이 `AI_TOOL_REPEAT`로 끝났다. 수정 후 네 질문 모두 `gemini-3.5-flash-lite`, `FREE`, `OK`로 응답했다. 25실 중 투숙 2실(8%), 즉시 입실 22실, 104호 시설 상태를 안내했다. 입력 토큰은 차례로 2,683 / 2,756 / 2,768 / 15,472개였다. 마지막 질의는 서로 다른 조회 4건을 거쳐 5회 호출했다. 이 측정은 무료 경로의 단일 시드 사례다. 유료 실호출과 EC2 검증은 수행하지 않았다.
+- 도구 반복은 SDK 모의 응답으로 별도 재현했다. `repeatedToolIsReadOnceThenAnsweredWithNoToolsWithinTheBudget`에서 조회 성공 1건, 중복 기록 1건, 도구가 없는 마지막 요청과 3회분 정산을 확인했다. `finalAnswerCannotRequestAnotherRead`에서 마지막 응답에 포함된 추가 조회를 차단했다.
+- `paidConversationKeepsTheLastReplyWithoutRewritingQuestionsOrLeakingItToFree`와 `previousReplyIsBoundedAndScreenedEvenInsideThePaidProject`가 직전 대화 인용·유료/무료 경계·호텔명과 예약번호 치환·민감정보 제외를 검증한다. `connectionFailureReleasesOnlyUnsentRequestsOnce`가 DNS와 TLS의 중복 정산 방지 및 타임아웃 시 선점 유지를 검사한다.
+- 프런트엔드는 깨끗한 작업 사본에서 `npm ci`와 `npm run build`(TypeScript와 Vite)를 통과했다. 최종 API와 키 없는 별도 DB에서 `python3 tests/ai.py`로 Chromium 채팅, 입력 포커스, 모델 선택과 자동 전환, 악성 Markdown, 모바일 화면을 검증했다. 이 브라우저 테스트의 모델 응답은 모의 자료다.
+
 ## 모델 연결과 짧은 후속 질문
 
 2026-12-18 · F09·F10. 데스크톱 체험의 이전 15건 중 10건은 모델 사용 불가, 4건은 인사, 1건은 서버 매출 조회였다. 이때 Gemini 호출은 0건이었다. 자동 검증용 프로세스에 빈 키와 전환 기준 0을 지정한 것이 원인이었다.
