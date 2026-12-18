@@ -400,17 +400,10 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
       {ai.limited && (
         <div className="ai-warning">오늘의 AI 질문 한도에 도달했습니다. 호텔명과 현재 매출 등은 계속 조회할 수 있습니다.</div>
       )}
-      {ai.freeNotice && (
+      {ai.notice && (
         <div className="ai-disclosure" role="status">
           <ShieldCheck />
-          <span>
-            {mode === 'FREE_ONLY'
-              ? '무료 API 사용 중입니다. '
-              : ai.free
-                ? '무료 API로 전환되었습니다. '
-                : ''}
-            {ai.freeNotice}
-          </span>
+          <span>{ai.notice}</span>
         </div>
       )}
       {disabledReason && (

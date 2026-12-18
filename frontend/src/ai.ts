@@ -184,6 +184,15 @@ export function paidBlock(s: Status) {
       : ''
 }
 
+// The input describes the next request. Each reply has its own route badge.
+function inputNotice(status?: Status) {
+  if (!status || status.budget.stopped || status.preference.mode === 'FALLBACK_SIMULATION') return ''
+  if (status.effectiveRoute === 'PAID') return '개인정보나 기밀은 입력하지 마세요.'
+  if (status.effectiveRoute !== 'FREE') return ''
+  const switched = status.preference.mode === 'AUTO_PAID_FIRST' && status.routingMode === 'PAID_FIRST'
+  return (switched ? '무료 API로 전환되었습니다. ' : '무료 API 사용 중입니다. ') + status.freeNotice
+}
+
 // The Layout belongs to one sandbox and survives menu changes. AI traffic is independent of DES ticks.
 export function useAi(page: string) {
   const { token, expire } = useWorkspace()
@@ -198,7 +207,6 @@ export function useAi(page: string) {
   const [error, fail] = useState('')
   const [syncError, syncFail] = useState('')
   const [collapsed, collapse] = useState(false)
-  const [switched, setSwitched] = useState(false)
   const paidSelection = useRef<string | undefined>(undefined)
   const version = useRef(0)
   const writing = useRef(false)
@@ -259,7 +267,6 @@ export function useAi(page: string) {
           ? { ...p, model: paidSelection.current }
           : p
       setStatus(await api<Status>(token, 'sandboxes/current/ai-preference', 'PATCH', preference))
-      setSwitched(false)
     } catch (e) {
       handle(e, fail)
     } finally {
@@ -268,14 +275,6 @@ export function useAi(page: string) {
     }
   }
   const busy = saving || !!pending
-  const free = status?.effectiveRoute === 'FREE' || (switched && status?.effectiveRoute === 'PAID')
-  const freeNotice =
-    status &&
-    status.preference.mode !== 'FALLBACK_SIMULATION' &&
-    !status.budget.stopped &&
-    status.routingMode !== 'PAID_ONLY'
-      ? status.freeNotice
-      : ''
   const limited = !!status && status.sessionRequests >= status.sessionLimit
   const locked = !status || busy
   async function send(
@@ -301,7 +300,6 @@ export function useAi(page: string) {
         { question, comparison },
         AbortSignal.timeout(95000),
       )
-      setSwitched(response.metadata.apiType === 'FREE')
       setTurns((prev) => [...prev, { question, response }])
       return response
     } catch (e) {
@@ -318,7 +316,7 @@ export function useAi(page: string) {
     turns,
     draft,
     input,
-    freeNotice,
+    notice: inputNotice(status),
     edit,
     busy,
     pending,
@@ -332,7 +330,6 @@ export function useAi(page: string) {
     error: error || syncError,
     collapsed,
     collapse,
-    free,
     limited,
     locked,
   }

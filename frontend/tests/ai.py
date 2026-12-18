@@ -185,7 +185,8 @@ def simulated_routes(p):
     p.reload()
     p.get_by_label("AI 모델").select_option("gemini-4-neon")
     expect(p.get_by_label("AI 모델")).to_have_value("gemini-4-neon")
-    expect(p.locator(".ai-full .ai-disclosure")).to_contain_text("현재 질문이 무료 Gemini에 전달")
+    paid_notice="개인정보나 기밀은 입력하지 마세요."
+    expect(p.locator(".ai-full .ai-disclosure")).to_have_text(paid_notice)
     p.locator(".ai-start button").first.click()
     answer=p.locator(".ai-answer").first
     expect(answer.locator("strong")).to_have_text("분석 완료")
@@ -198,7 +199,11 @@ def simulated_routes(p):
     expect(p.locator(".ai-full .ai-disclosure")).to_contain_text("무료 API 사용 중")
     expect(p.get_by_label("AI 모델").locator("option")).to_have_text(["gemini-3.5-flash-lite · 무료 API · 무료"])
     p.locator('nav a[href="#rooms"]').click()
-    expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text("개인정보나 기밀")
+    expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text(status["freeNotice"])
+    p.get_by_label("AI 모드").select_option("AUTO_PAID_FIRST")
+    expect(p.locator(".ai-dock .ai-disclosure")).to_have_text(paid_notice)
+    p.get_by_label("AI 모드").select_option("FREE_ONLY")
+    expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text(status["freeNotice"])
     expect(p.locator(".room")).to_have_count(25)
     p.locator(".ai-fold").click()
     expect(p.locator(".ai-disclosure")).to_have_count(0)
@@ -261,6 +266,18 @@ def simulated_routes(p):
     p.locator(".ai-fold").click()
     p.goto(URL+"/#ax")
     expect(p.locator(".ax-methods .ai-warning")).to_contain_text("무료 Gemini")
+    # The next request can be paid even when the last reply used the free model.
+    status.update(effectiveRoute="PAID",effectiveModel="gemini-4-neon",budgetStatus="NORMAL",restrictions={})
+    p.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(p.locator(".ax-methods .ai-warning")).to_have_text(paid_notice)
+    status.update(effectiveRoute="FREE",routingMode="FREE_FIRST",effectiveModel="gemini-3.5-flash-lite")
+    p.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(p.locator(".ax-methods .ai-warning")).to_have_text("무료 API 사용 중입니다. "+status["freeNotice"])
+    status.update(effectiveRoute="PAID",routingMode="PAID_ONLY",effectiveModel="gemini-4-neon")
+    p.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(p.locator(".ax-methods .ai-warning")).to_have_text(paid_notice)
+    p.locator(".ai-launch").click()
+    expect(p.locator(".ai-dock .ai-disclosure")).to_have_text(paid_notice)
     assert not leaks
 
 
