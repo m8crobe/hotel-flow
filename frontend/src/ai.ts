@@ -106,6 +106,10 @@ const reasons: Record<string, string> = {
   PERIOD_STATISTICS: '기간 통계 조회',
   REVENUE_REASON: '순매출 계산 기준',
   OCCUPANCY: '점유율 조회',
+  OCCUPANCY_EXPLANATION: '점유율 설명',
+  OCCUPANCY_CALCULATION: '점유율 계산 기준',
+  VIRTUAL_TIME: '가상 시각 조회',
+  FUTURE_REVENUE: '매출 집계 기준',
   ROOM_COUNT: '전체 객실 수 조회',
   VACANCY: '공실 조회',
   HTTP_429: '공급자 요청 한도 초과',
@@ -151,6 +155,9 @@ export function replyBadge(m: Answer['metadata']) {
     case 'REVENUE_REASON':
     case 'VACANCY':
     case 'OCCUPANCY':
+    case 'OCCUPANCY_EXPLANATION':
+    case 'OCCUPANCY_CALCULATION':
+    case 'VIRTUAL_TIME':
     case 'ROOM_COUNT':
     case 'ROOM_QUOTE':
     case 'ROOM_NEXT':
@@ -158,6 +165,7 @@ export function replyBadge(m: Answer['metadata']) {
     case 'BOOKING_DETAILS':
     case 'BOOKING_NOT_FOUND':
       return '실시간 조회'
+    case 'FUTURE_REVENUE':
     case 'GREETING':
     case 'THANKS':
     case 'FEEDBACK':
@@ -201,7 +209,8 @@ export function paidBlock(s: Status) {
 function inputNotice(status?: Status) {
   if (!status || status.budget.stopped || status.preference.mode === 'FALLBACK_SIMULATION') return ''
   if (status.effectiveRoute === 'PAID') return '개인정보나 기밀은 입력하지 마세요.'
-  if (status.effectiveRoute !== 'FREE') return ''
+  if (status.effectiveRoute === 'FALLBACK')
+    return '현재 AI 모델을 사용할 수 없어 호텔 데이터 기본 조회만 가능합니다.'
   const switched = status.preference.mode === 'AUTO_PAID_FIRST' && status.routingMode === 'PAID_FIRST'
   return (switched ? '무료 API로 전환되었습니다. ' : '무료 API 사용 중입니다. ') + status.freeNotice
 }

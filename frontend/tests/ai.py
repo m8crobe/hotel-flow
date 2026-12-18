@@ -12,6 +12,7 @@ def real_session(p):
     expect(p.locator(".ai-dock")).to_have_count(1)
     expect(p.locator(".ai-dock .ai-path")).to_have_count(0)
     model = p.get_by_label("AI 모델")
+    expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text("기본 조회")
     expect(model.locator("option")).to_have_count(4)
     expect(model.locator("option")).to_have_text([
         "gemini-3.8-flash · 유료 API · 저렴",
@@ -121,7 +122,7 @@ def real_session(p):
         ("내 호텔 몇 년 된 거야", "알 수 없습니다"),
         ("스탠다드 얼마야", re.compile(r"더블 [0-9,]+원.*트윈 [0-9,]+원")),
         ("스탠다드얼마야", re.compile(r"더블 [0-9,]+원.*트윈 [0-9,]+원")),
-        ("현재 매출얼마야", re.compile(r"기준 누적 순매출은 [0-9,]+원")),
+        ("현재 매출얼마야", re.compile(r"기준 (?:초기 가상 통계를 포함한 )?누적 순매출은 [0-9,]+원")),
         ("얼마냐고", re.compile(r"누적 순매출은 [0-9,]+원")),
         ("왜?", "환불액을 뺀"),
         ("오늘 날씨 어때", "가상 호텔"),
@@ -132,6 +133,12 @@ def real_session(p):
         ("아니 상관없이 제일비싼거", "프레지덴셜 스위트"),
         ("청소완료된 객실은", "청소 완료"),
         ("고장난객실은", "시설 고장"),
+        ("점유율이 뭐야", "투숙 중인 객실의 비율"),
+        ("무슨 뜻이지", "100을 곱하면"),
+        ("몇 시야", "가상 시각"),
+        ("오늘매출얼마야", "오늘 순매출"),
+        ("내일은", "아직 확정"),
+        ("어제는", re.compile(r"순매출은 -?[0-9,]+원")),
         ("호텔이름", "호텔 플로우 서울"),
         ("진짜?", "호텔 플로우 서울"),
         ("위치는?", "등록되어 있지"),

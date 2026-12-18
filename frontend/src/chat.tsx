@@ -125,6 +125,7 @@ const fieldNames: Record<string, string> = {
   totalGrossRevenueKrw: '누적 결제',
   totalRefundKrw: '누적 환불',
   totalNetRevenueKrw: '누적 순매출',
+  metric: '조회 지표',
   coverage: '운영 기록 범위',
   detailFrom: '개별 내역 시작일',
   highest: '일 순매출 최고',
