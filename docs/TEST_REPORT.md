@@ -1,5 +1,33 @@
 # 검수 기록
 
+## 예약·기간 대화와 Gemini 경로 검증
+
+2026-12-18 · F09·F10·N01·N04. 검증 환경은 로컬 Spring, PostgreSQL 17 Testcontainers, Chromium이다. 운영 서버 로그나 과거 공급자 응답을 재생하지 않았다.
+
+- `backend/`에서 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify` 실행 결과 기본 142건 통과, 실패·오류·건너뜀 0건. 외부 키는 비운 상태다. AI 통합 45건, AI 보안 16건, 라우팅 4건을 포함한다. V12 적용을 확인했다.
+- `futureStaySurvivesShortFollowUpsAndModelSwitchWithoutExtraCalls`에서 현재 투숙과 미래 미배정 스위트 예약, 다른 가상 고객의 예약을 함께 만들었다. 모드 변경 뒤 같은 예약의 생성일·입퇴실일과 결제액을 재조회했다. 일정과 실결제액 후속 질문의 외부 송신은 0건이다.
+- `reservationSearchFiltersByActorProductStatusAndVirtualDates`에서 주체·상품·기간 필터와 다른 샌드박스의 조회 거부를 확인했다. `selectedBookingCanAnswerWithoutTracingAndFollowUpUsesTheSameBooking`에서 취소 예상액, 처리 이력, 메모, 숙박일을 같은 예약으로 연결했다. 무료 모델의 송신 본문에 예약번호·고객명·메모 표식이 없었다.
+- `periodRevenueAndFollowUpUseOnlyTheRequestedDay`에서 다른 날짜의 결제와 분리해 결제 5,127,000원, 환불 114,000원, 순매출 5,013,000원을 확인했다. 모델의 분석 문장에서도 기간 결제·환불액이 정상 표시됐다. `screenOnlySuppliesScopedReferences`에서 선택 호실을 DB로 다시 조회하고 허용하지 않은 화면·형식·역순 기간은 HTTP 400으로 거부했다.
+- 모의 공급자에서 설정 불일치는 HTTP 409와 추가 송신 0건, 유료 429 이후 무료 전환은 요청 URI와 응답의 선택 모델·사용 모델·사유로 검증했다. 과거 대화에 보인 서로 다른 유료 ID의 당시 선택 상태는 기록이 없어 원인을 확정할 수 없다.
+
+### 입력창과 운영 화면
+
+- `frontend/`에서 프로젝트용 캐시로 `npm ci --offline` 후 `npm run build`를 실행했다. TypeScript와 Vite 프로덕션 빌드가 통과했다.
+- 키를 비운 서버로 `python3 tests/ai.py`를 실행했다. 작업 환경의 전환 기준 0에서는 유료 모델 선택이 비활성화됐다. 테스트 전용 프로세스에 기본 기준 8을 지정한 뒤 Neon → 무료 → 새로고침 → 자동 모드에서 같은 Neon 선택을 복원했다. 외부 호출 없이 실제 서버의 설정을 검증했다. 모의 응답으로 429 전환 사유·모델명, 호실과 통계 기간 전송, 선택 해제 및 입력 포커스를 확인했다.
+- 같은 서버에서 `tests/ax.py`, `tests/statistics.py`, `tests/guest.py`, `tests/workspace.py`도 Chromium으로 실행해 통과했다. 마지막 스크립트 실행 중 PostgreSQL 연결 5개가 사용 중인 상태에서 대기 시간 1.5초를 넘겼다. 서버 로그에서 세션 인증과 자동 진행 조회 실패, SSE 연결 종료를 확인했다. 새 PostgreSQL과 서버에서 동일한 풀 크기로 `workspace.py`만 재실행했을 때는 같은 문제가 재현되지 않았다. 여러 세션이 활성화될 때의 연결 대기는 추가 부하 검증 대상이다.
+
+### 실제 Gemini 호출
+
+`AiLiveSmokeTest`를 기본 검증과 분리해 각각 합성 호텔의 내일 2인 객실 가용성을 질문했다. 유료 테스트 1회당 앱 추정 한도는 $0.10이다. 성공 판정에는 Google 응답의 모델 버전 확인, `getTomorrowCapacityCheck` 감사 기록, 비용 정산과 이력 저장을 포함했다.
+
+| 실행 | 요청과 관측 결과 |
+|---|---|
+| 무료 전용 | 요청과 응답 버전 모두 `gemini-3.5-flash-lite`. 통과, 앱 추정 $0 |
+| 유료 전용 첫 실행 | Neon 두 번째 호출에서 `MAX_TOKENS`, 입력 3,555, 본문 0, 추론 1,024, 재시도 0. 답변이 없어 테스트 실패 |
+| 유료 전용 재검증 | Neon에 추론 수준 LOW 적용, 내일 1박 가용성 도구 지침 정리 후 같은 질문으로 통과. 요청과 응답 버전 모두 `gemini-4-neon`. 앱 정산 $0.027723, 남은 선점액 $0 |
+
+재검증 금액은 성공한 질문 한 건의 앱 추정치다. 첫 실행도 유료 요청을 보냈으며 두 실행의 총액과 실제 청구액은 확인하지 않았다. 모든 질문의 출력 잘림 해소나 나머지 모델의 이용 가능 여부는 이 결과로 보장하지 않는다.
+
 ## AI 안내와 대화 진단
 
 2026-12-18 · F09·F10 · 로컬 PostgreSQL 17과 키 없는 서버에서 검증했다. Gemini 유료·무료 상태는 브라우저에서 모의했다. 외부 호출과 EC2 배포는 수행하지 않았다.
@@ -223,14 +251,14 @@ done
 
 ### 선택적 Gemini 검증
 
-기본 빌드에서 `live-ai` 태그를 제외한다. 실제 키와 외부 전송 승인이 있는 테스트 프로젝트에서만 실행한다. 해당 경로의 `GEMINI_FREE_*` 또는 `GEMINI_PAID_*` 키·모델·단가를 환경변수로 주입한다. 무료 경로의 두 단가는 0, 유료는 검토한 양수여야 한다. 테스트는 합성 데이터로 한 질문만 보내고 최대 5회 호출하며 유료 추정 상한은 실행당 0.10 USD다. 테스트 DB는 매번 새로 생성되므로 프로젝트 지출 한도는 별도로 확인한다.
+기본 빌드에서 `live-ai` 태그를 제외한다. 실제 키와 외부 전송 승인이 있는 테스트 프로젝트에서만 실행한다. 해당 경로의 `GEMINI_FREE_API_KEY` 또는 `GEMINI_PAID_API_KEY`와 모델 선택 변수 `GEMINI_FREE_MODEL` 또는 `GEMINI_PAID_MODEL`을 환경변수로 주입한다. 단가는 `application.yml`의 모델별 허용 목록을 따른다. 무료 경로의 두 단가는 0, 유료는 검토한 양수여야 한다. 테스트는 합성 데이터로 한 질문만 보내고 최대 5회 호출하며 유료 추정 상한은 실행당 0.10 USD다. 테스트 DB는 매번 새로 생성되므로 프로젝트 지출 한도는 별도로 확인한다.
 
 ```bash
 cd backend
 HOTEL_FLOW_LIVE_AI=FREE ./mvnw -DexcludedGroups=none -Dgroups=live-ai -Dtest=AiLiveSmokeTest test
 ```
 
-유료 전용 시험은 선택값을 `PAID`로 바꾼다. 실행 선택값을 생략한 경우와 FREE를 선택하고 키를 비운 경우에 각각 1건이 건너뛰어지는 것을 확인했다. 실제 Gemini 응답·청구·프로젝트 한도는 이번 검증 범위에 포함하지 않았다.
+유료 전용 시험은 선택값을 `PAID`로 바꾼다. 실행 선택값을 생략한 경우와 FREE를 선택하고 키를 비운 경우에 각각 1건이 건너뛰어지는 것을 확인했다. 해당 단계에서 실제 청구·프로젝트 한도를 확인하지 않았다. 이후 실행 결과는 [실제 Gemini 호출](#실제-gemini-호출)에 기록했다.
 
 ## 2026-12-15 · 기간별 운영 통계, 시간 전진과 예약 사유 안내
 
