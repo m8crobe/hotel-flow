@@ -1477,6 +1477,22 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
     }
 
     @Test
+    void missingModelIsNotReportedAsMissingHotelData() throws Exception {
+        for (String question : List.of("무슨 뜻이지", "우리 직원들은 어떻게 움직여?")) {
+            mvc.perform(
+                            post("/api/ai/chat")
+                                    .header("X-Sandbox-Token", session.token())
+                                    .contentType("application/json")
+                                    .content("{\"question\":\"" + question + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.metadata.reason").value("UNAVAILABLE"))
+                    .andExpect(
+                            jsonPath("$.answer")
+                                    .value(org.hamcrest.Matchers.containsString("연결된 AI 모델")));
+        }
+    }
+
+    @Test
     void noModelKeysReturnsLocalSummaryAndRestoresChat() throws Exception {
         mvc.perform(
                         post("/api/ai/chat")

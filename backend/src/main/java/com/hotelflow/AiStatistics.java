@@ -14,14 +14,20 @@ final class AiStatistics {
     private AiStatistics() {}
 
     enum Measure {
-        SALES,
-        HIGHEST,
-        LOWEST,
-        MONTHLY,
-        CANCELLATIONS,
-        BOOKINGS,
-        NO_SHOWS,
-        OCCUPANCY
+        SALES("순매출"),
+        HIGHEST("최고 순매출일"),
+        LOWEST("최저 순매출일"),
+        MONTHLY("월별 순매출"),
+        CANCELLATIONS("취소 건수"),
+        BOOKINGS("예약 건수"),
+        NO_SHOWS("노쇼 건수"),
+        OCCUPANCY("평균 점유율");
+
+        final String label;
+
+        Measure(String label) {
+            this.label = label;
+        }
     }
 
     private static final Pattern SIMPLE =

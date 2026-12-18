@@ -143,12 +143,7 @@ class AiModelRunner {
                             base.virtualAt(),
                             json.valueToTree(base.overview()));
             var sources = List.of(source);
-            String answer =
-                    lookup == AiDialogue.Lookup.ROOM_COUNT
-                            ? "현재 객실은 총 " + base.overview().metrics().rooms() + "실입니다."
-                            : AiDialogue.direct(question, base, sources, "");
-            if (lookup == AiDialogue.Lookup.REVENUE_REASON)
-                answer += " 순매출은 해당 기간의 결제와 추가 결제를 합한 뒤 환불액을 뺀 금액입니다.";
+            String answer = AiDialogue.lookupAnswer(lookup, question, base, sources);
             ai.auditTools(
                     request, "LOCAL_READ", json.valueToTree(List.of(source.tool())).toString());
             guard.fallback(request, lookup.name(), elapsed(start));
@@ -314,7 +309,7 @@ class AiModelRunner {
                         case "AI_OUTPUT_TRUNCATED" -> "출력 한도에 도달해 답변을 끝까지 받지 못했습니다.";
                         case "AI_OUTPUT_UNSAFE", "AI_OUTPUT_BLOCKED" ->
                                 "보호 정보가 포함될 수 있어 답변을 표시하지 않았습니다.";
-                        default -> "현재 가상 호텔에 등록된 정보만으로는 확인하기 어렵습니다.";
+                        default -> unavailable(usage.reason);
                     };
             return new AiAnalysisResponse(
                     base.hotelName(),
@@ -385,7 +380,7 @@ class AiModelRunner {
                 && text.equals(summary(base))
                 && AiDialogue.revenue(question) == AiDialogue.Intent.GENERAL
                 && !question.matches("(?s).*(현황|요약|운영|점유율|공실|빈 방|빈방|입실|지연|대기|병목).*")) {
-            text = "현재 가상 호텔에 등록된 정보만으로는 확인하기 어렵습니다.";
+            text = unavailable(usage.reason);
             risks.clear();
         }
         if (analysis && text.equals(summary(base)) && risks.isEmpty())
@@ -400,6 +395,17 @@ class AiModelRunner {
                         : List.of(),
                 sources,
                 metadata(request, base.virtualAt(), pref, FALLBACK, start, usage, usage.reason));
+    }
+
+    private static String unavailable(String reason) {
+        return switch (reason) {
+            case "MODE" -> "지금은 기본 조회 모드예요. 자유롭게 질문하려면 AI 모드를 자동 또는 무료로 바꿔 주세요.";
+            case "KILL_SWITCH" -> "운영자가 AI 답변을 잠시 중단했습니다. 기본 호텔 정보와 운영 수치는 계속 조회할 수 있어요.";
+            case "UNAVAILABLE" ->
+                    "현재 연결된 AI 모델이 없어 이 질문을 해석하기 어려워요. 호텔 시각, 점유율, 매출 등은 바로 조회할 수 있어요.";
+            case "HTTP_429", "COOLDOWN", "DAILY_LIMIT" -> "AI 호출 한도에 도달했어요. 기본 조회는 계속 이용할 수 있어요.";
+            default -> "이번 질문에 대한 AI 답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.";
+        };
     }
 
     private AiAnalysisResponse factReply(
@@ -423,6 +429,7 @@ class AiModelRunner {
                             ? span.from().toString()
                             : span.from() + " ~ " + span.to();
             com.fasterxml.jackson.databind.node.ObjectNode evidence = json.valueToTree(report);
+            evidence.put("metric", span.measure().label);
             if (report.totals() != null) {
                 var point =
                         switch (span.measure()) {

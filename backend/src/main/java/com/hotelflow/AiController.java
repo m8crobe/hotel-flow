@@ -214,7 +214,7 @@ class AiController {
                         question.replace(box.hotelName(), "현재 호텔"), history, frame != null);
         var conversation =
                 AiConversation.resolve(
-                        question,
+                        query.text(),
                         frame == null ? body.screen() : null,
                         history,
                         box.virtualNow().toLocalDate(),

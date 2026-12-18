@@ -372,6 +372,66 @@ class AiIntegrationTests {
     }
 
     @Test
+    void desktopConversationKeepsMetricWhenOnlyTheDateChanges() throws Exception {
+        addClosedYear();
+        assertThat(chat("hello", "반갑다", false).at("/metadata/reason").asText())
+                .isEqualTo("GREETING");
+        assertThat(chat("occupation", "점유율이뭐야", false).path("answer").asText())
+                .contains("투숙", "비율", "25실");
+        assertThat(chat("explain", "무슨뜻이지", false).path("answer").asText())
+                .contains("점유율", "나누")
+                .doesNotContain("판매 가능한");
+        assertThat(chat("time", "몇시야", false).path("answer").asText())
+                .contains("가상 시각", "2026-06-18 15:00");
+        assertThat(chat("today", "오늘매출얼마야", false).path("answer").asText()).contains("오늘 순매출");
+        assertThat(chat("future", "내일은", false).path("answer").asText())
+                .contains("2026-06-19", "아직 확정")
+                .doesNotContain("0원", "누적");
+        var yesterday = chat("past", "어제는", false);
+        assertThat(yesterday.path("answer").asText()).contains("2026-06-17", "순매출은 190,000원");
+        assertThat(yesterday.at("/sources/0/tool").asText()).isEqualTo("getPeriodStatistics");
+        assertThat(chat("month", "그럼 지난달은?", false).path("answer").asText())
+                .contains("2026-05-01", "2026-05-31");
+        assertThat(ai.sessionCount(s)).isZero();
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
+    void dateFollowUpSurvivesEarlierOfflineRepliesButNotATopicChange() throws Exception {
+        addClosedYear();
+        chat("sales", "오늘 매출 얼마야", false);
+        chat("tomorrow", "내일은", false);
+        chat("yesterday", "어제는", false);
+        sql.update(
+                """
+                UPDATE hotel.ai_chat_message
+                SET response='{"metadata":{"reason":"UNAVAILABLE"},"sources":[]}'::jsonb
+                WHERE sandbox_id=? AND question IN ('내일은','어제는')
+                """,
+                s);
+        assertThat(chat("retry", "어제는?", false).path("answer").asText())
+                .contains("2026-06-17", "190,000원");
+        chat("switch", "오늘 날씨 어때", false);
+        assertThat(AiDialogue.context(ai.history(s, 6))).isEmpty();
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
+    void freeModelGetsPreviousMetricWithoutReplayingQuestionsOrRevivingOldSales() throws Exception {
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
+        chat("today", "오늘 매출", false);
+        chat("now", "점유율이 뭐야", false);
+        responses.add(response(Map.of("text", "내일의 점유율은 입퇴실 상황에 따라 달라집니다.")));
+        var next = chat("next", "내일은?", false);
+        assertThat(next.at("/metadata/apiType").asText()).isEqualTo("FREE");
+        assertThat(next.path("answer").asText()).contains("점유율").doesNotContain("매출");
+        assertThat(sent).hasSize(1);
+        assertThat(sent.getFirst())
+                .contains("subject", "객실 점유율", "내일은?")
+                .doesNotContain("점유율이 뭐야", "오늘 매출");
+    }
+
+    @Test
     void basicRepliesAndSimpleLookupsAreLocalAndDoNotUseTheDailyQuota() throws Exception {
         int i = 0;
         for (String q : List.of("  안녕! ", "고마워", "너무별로야", "짜증", "반가워!")) {

@@ -39,7 +39,7 @@ enum AiScope {
                     "(?:(?:나의|내|우리의?|저희|현재|이|가상)?호텔|(?:여기|이곳)(?:호텔)?)(?:의)?(?:이름|명칭|명)"
                             + "(?:은|이|을)?(?:뭐야|먼데|뭔데|뭐예요|뭐에요|뭔가요|무엇인가요|무엇입니까|알려줘요?|알려주세요)?");
     private static final Pattern SHORT_FEEDBACK =
-            Pattern.compile("(?:(?:너무)?별로(?:야|예요|네요)?|짜증(?:나|나요|나네)?|답답해(?:요)?|실망이야)");
+            Pattern.compile("(?:(?:너무)?별로(?:야|예요|네요)?|짜증(?:나|나요|나네)?|답답해(?:요)?|실망이야|휴|에휴)");
     private static final Pattern BARE_WHY = Pattern.compile("왜(?:요)?[?!？！？.~]*");
 
     private static final Pattern EXTERNAL_ACTION =
@@ -66,7 +66,7 @@ enum AiScope {
         String exact = raw.replaceAll("^[\\p{P}\\p{Z}\\s~]+|[\\p{P}\\p{Z}\\s~]+$", "");
         if (SHORT_FEEDBACK.matcher(exact).matches()) return FEEDBACK;
         if (exact.matches(
-                "안녕(하세요|하십니까)?|하이|반가워(요)?|반갑습니다|도움말|뭐(를)? 할 수 있(어|나요|어요)|무엇을 할 수"
+                "안녕(하세요|하십니까)?|하이|반가워(요)?|반갑다|반갑습니다|도움말|뭐(를)? 할 수 있(어|나요|어요)|무엇을 할 수"
                         + " 있나요|(?i:hi|hello|help)")) return GREETING;
         if (exact.matches("좋아|고마워(요)?|고맙습니다|감사(해|해요|합니다)?|(?i:thanks?)")) return THANKS;
         String phrase = AiDialogue.compact(exact);
