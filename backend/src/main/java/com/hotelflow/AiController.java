@@ -204,14 +204,19 @@ class AiController {
                 frame == null && localReply == null
                         ? AiDialogue.context(ai.history(s, 6))
                         : List.<AiMapper.Turn>of();
-        if (localReply == null && frame == null) localReply = AiScope.followUp(q, history);
+        var pref = preference(s);
+        var state = ledger.state();
+        boolean online =
+                routing.candidates(pref.mode()).stream()
+                        .anyMatch(route -> routing.exclusion(state, pref, route) == null);
+        if (localReply == null && frame == null) localReply = AiScope.followUp(q, history, online);
         String question =
                 localReply == AiScope.INPUT_BLOCKED || AiSafety.unsafe(screened)
                         ? AiSafety.REDACTED
                         : q.strip();
         var query =
                 AiDialogue.Query.prepare(
-                        question.replace(box.hotelName(), "현재 호텔"), history, frame != null);
+                        question.replace(box.hotelName(), "현재 호텔"), history, frame != null, online);
         var conversation =
                 AiConversation.resolve(
                         query.text(),
@@ -219,7 +224,6 @@ class AiController {
                         history,
                         box.virtualNow().toLocalDate(),
                         safety);
-        var pref = preference(s);
         if (body.expectedPreference() != null)
             check(pref.equals(body.expectedPreference()), "AI_PREFERENCE_CHANGED");
         String fingerprint =

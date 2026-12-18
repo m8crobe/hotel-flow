@@ -100,8 +100,8 @@ enum AiScope {
         return reason.equals("FEEDBACK") || reason.equals("GREETING") || reason.equals("THANKS");
     }
 
-    static AiScope followUp(String question, List<AiMapper.Turn> history) {
-        if (BARE_WHY.matcher(question.strip()).matches()) return explainPrevious(history);
+    static AiScope followUp(String question, List<AiMapper.Turn> history, boolean online) {
+        if (BARE_WHY.matcher(question.strip()).matches()) return explainPrevious(history, online);
         if (history.isEmpty()) return null;
         String last = history.getLast().response().at("/metadata/reason").asText();
         String q = AiDialogue.compact(question);
@@ -115,11 +115,12 @@ enum AiScope {
         };
     }
 
-    static AiScope explainPrevious(List<AiMapper.Turn> history) {
+    static AiScope explainPrevious(List<AiMapper.Turn> history, boolean online) {
         for (var turn : history.reversed()) {
             var response = turn.response();
             String reason = response.at("/metadata/reason").asText();
             if (isSmallTalk(reason)) continue;
+            if (online && (reason.startsWith("HOTEL_") || reason.equals("ROOM_QUOTE"))) return null;
             if (reason.equals("HOTEL_LOCATION")) return HOTEL_LOCATION;
             if (reason.equals("HOTEL_AGE")) return WHY_UNKNOWN;
             if (reason.equals("HOTEL_NAME")) return WHY_NAME;

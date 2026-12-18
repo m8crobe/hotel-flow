@@ -135,13 +135,10 @@ class AiModelRunner {
             ai.auditTools(request, "LOCAL_READ", json.valueToTree(names).toString());
         }
         if (lookup != null) {
-            var source =
-                    new Source(
-                            "S1",
-                            "getOperationsSummary",
-                            "운영 현황",
-                            base.virtualAt(),
-                            json.valueToTree(base.overview()));
+            com.fasterxml.jackson.databind.node.ObjectNode data = json.valueToTree(base.overview());
+            if (lookup == AiDialogue.Lookup.REVENUE || lookup == AiDialogue.Lookup.REVENUE_REASON)
+                data.put("salesPeriod", AiDialogue.revenue(question).name());
+            var source = new Source("S1", "getOperationsSummary", "운영 현황", base.virtualAt(), data);
             var sources = List.of(source);
             String answer = AiDialogue.lookupAnswer(lookup, question, base, sources);
             ai.auditTools(
@@ -189,7 +186,16 @@ class AiModelRunner {
                 }
             }
         }
-        // Unknown phrasing still reaches the model, without preloading hotel evidence.
+        // Refresh the last dashboard read for short follow-ups. A past amount is never
+        // trusted as evidence for the current answer.
+        boolean refreshSummary =
+                !query.history().isEmpty()
+                        && query.history()
+                                .getLast()
+                                .response()
+                                .at("/sources/0/tool")
+                                .asText()
+                                .equals("getOperationsSummary");
         boolean operational =
                 frame != null
                         || !AiSafety.topics(question).isEmpty()
@@ -221,7 +227,7 @@ class AiModelRunner {
                                     json);
             // The historical tool already supplies period figures and coverage.
             if (frame == null
-                    && operational
+                    && (operational || refreshSummary)
                     && AiDialogue.revenue(question) != AiDialogue.Intent.REVENUE_PERIOD)
                 tools.getOperationsSummary();
             if (route == FREE && frame == null && no != null) {
@@ -403,6 +409,8 @@ class AiModelRunner {
             case "KILL_SWITCH" -> "운영자가 AI 답변을 잠시 중단했습니다. 기본 호텔 정보와 운영 수치는 계속 조회할 수 있어요.";
             case "UNAVAILABLE" ->
                     "현재 연결된 AI 모델이 없어 이 질문을 해석하기 어려워요. 호텔 시각, 점유율, 매출 등은 바로 조회할 수 있어요.";
+            case "AI_TOOL_REPEAT", "AI_TOOL_LIMIT" ->
+                    "이번 조회 범위에서 결론을 내리지 못했어요. 확인할 기간이나 대상을 좁혀 주세요.";
             case "PROVIDER_DNS", "PROVIDER_TLS", "PROVIDER_ERROR" ->
                     "호텔 서버에서 AI 서비스에 연결하지 못했어요. 호텔 시각, 매출, 객실 수는 바로 확인할 수 있어요.";
             case "COOLDOWN" -> "AI 호출을 잠시 쉬고 있어요. 기본 조회는 계속 이용할 수 있어요.";
@@ -560,8 +568,12 @@ class AiModelRunner {
             boolean detailed) {
         var callbacks = frozen ? List.<ToolCallback>of() : tools.callbacks();
         var performed = new HashSet<Map.Entry<String, com.fasterxml.jackson.databind.JsonNode>>();
+        boolean finishOnly = false;
         while (usage.calls < MAX_TOOLS + 1) {
-            var available = usage.tools == MAX_TOOLS ? List.<ToolCallback>of() : callbacks;
+            var available =
+                    finishOnly || usage.tools == MAX_TOOLS || usage.calls == MAX_TOOLS
+                            ? List.<ToolCallback>of()
+                            : callbacks;
             String data =
                     safety.data(
                             q,
@@ -653,7 +665,7 @@ class AiModelRunner {
                         // Never persist untrusted names, arguments, or tool results.
                         if (!registered.contains(call.name()))
                             throw new Problem(400, "AI_TOOL_DENIED");
-                        // No third round for an identical tool request. Arguments stay in memory.
+                        // Never execute the same read twice. Arguments stay in memory.
                         if (call.arguments() == null || call.arguments().length() > 512)
                             throw new Problem(400, "AI_TOOL_ARGUMENT");
                         if (!performed.add(
@@ -679,6 +691,16 @@ class AiModelRunner {
                 metrics.warn(usage.calls, outcome);
             }
             usage.micros += guard.settle(ticket, input, output, modelMs, outcome);
+            if (outcome.equals("AI_TOOL_REPEAT")
+                    && !finishOnly
+                    && !tools.sources().isEmpty()
+                    && usage.calls < MAX_TOOLS + 1) {
+                // Keep the evidence. The remaining answer-only round has no tools and
+                // goes through the same reservation, spend and safety checks.
+                ai.audit(request, outcome);
+                finishOnly = true;
+                continue;
+            }
             if (outcome.startsWith("AI_")) return blocked(request, usage, outcome);
             if (answer != null) return answer;
         }

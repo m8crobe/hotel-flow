@@ -20,9 +20,6 @@ final class AiDialogue {
     }
 
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-    private static final Pattern FOLLOW_UP =
-            Pattern.compile(
-                    "^(?:그럼|그러면|그래서|아니)?(?:얼마.*|이번달.*|오늘은.*|어제는.*|누적은.*|그객실.*|그방.*|왜(?:그래|그런|지연|늦|줄|늘|떨어|올|높|낮|그렇|이래|그랬|그럴|요|[?？]).*|왜|원인은.*|더자세히.*|다시알려.*|금액만.*|몇개.*|몇실.*|그건.*)$");
     private static final Pattern DATE_FOLLOW =
             Pattern.compile(
                     "(?:그럼|그러면)?(어제|오늘|내일|이번달|지난달|저번달|전월|올해|작년|누적)(?:은|는|도)?(?:요|얼마야|알려줘)?");
@@ -63,7 +60,7 @@ final class AiDialogue {
     }
 
     // Positive matches only. Anything more complex is a normal conversation, not a denial.
-    static Lookup lookup(String question) {
+    static Lookup lookup(String question, boolean online) {
         String q = compact(question).replaceFirst("^(?:내|우리|현재|저희|이)?호텔(?:의)?", "");
         if (q.matches(
                 "(?:현재|지금|오늘|이번달|금월|누적|총)?(?:순)?(?:매출액?|매상|판매액|수익)(?:이|은|을)?(?:오늘|이번달|누적)?(?:얼마(?:야|지|냐고|인가요|예요|에요)?|알려줘|알려주세요|보여줘)?"))
@@ -71,17 +68,18 @@ final class AiDialogue {
         if (q.matches("(?:지금|현재|가상)?(?:몇시|시간|시각|날짜|며칠)(?:야|예요|인가요|지|이야|알려줘)?"))
             return Lookup.VIRTUAL_TIME;
         if (q.matches("내일(?:의)?(?:순)?매출액?(?:이|은)?(?:얼마야|얼마지|알려줘)?")) return Lookup.FUTURE_REVENUE;
-        if (q.matches("(?:객실)?점유율(?:계산법|계산방법|어떻게계산해)")) return Lookup.OCCUPANCY_CALCULATION;
-        if (q.matches("(?:객실)?점유율(?:이|은|의|이란)?(?:뭐야|뭔데|뭐예요|무슨뜻이야|뜻|정의|설명해줘)"))
-            return Lookup.OCCUPANCY_EXPLANATION;
-        if (q.matches("매출(?:오늘|이번달|누적)은")) return Lookup.REVENUE;
-        if (q.matches("매출(?:오늘|이번달|누적)?왜요?")) return Lookup.REVENUE_REASON;
         if (q.matches("(?:현재|지금|오늘)?(?:빈방|빈객실|공실)(?:이|은)?(?:몇개|몇실|몇방|얼마나)(?:야|이야|있어|남았어|있나요)?"))
             return Lookup.VACANCY;
         if (q.matches(
                 "(?:그럼|그러면)?(?:현재|지금)?(?:총|전체)?(?:객실|방)(?:수|은|이|은총|이총)?(?:몇개|몇실)(?:야|이야|있어|있나요)?"))
             return Lookup.ROOM_COUNT;
         if (q.matches("(?:현재|지금)?(?:객실)?점유율(?:은|이)?(?:얼마야|몇퍼센트야|알려줘)?")) return Lookup.OCCUPANCY;
+        if (online) return null;
+        // Minimal help when the model is disabled. Never intercept a live explanation.
+        if (q.matches("(?:객실)?점유율(?:계산법|계산방법|어떻게계산해)")) return Lookup.OCCUPANCY_CALCULATION;
+        if (q.matches("(?:객실)?점유율(?:이|은|의|이란)?(?:뭐야|뭔데|뭐예요|무슨뜻이야|뜻|정의|설명해줘)"))
+            return Lookup.OCCUPANCY_EXPLANATION;
+        if (q.matches("(?:오늘|이번달|누적)?매출왜요?")) return Lookup.REVENUE_REASON;
         return null;
     }
 
@@ -107,10 +105,11 @@ final class AiDialogue {
             List<AiMapper.Turn> history,
             Lookup lookup,
             AiRoomQuestion room) {
-        static Query prepare(String input, List<AiMapper.Turn> history, boolean frozen) {
+        static Query prepare(
+                String input, List<AiMapper.Turn> history, boolean frozen, boolean online) {
             if (frozen) return new Query(input, input, List.of(), null, null);
-            String resolved = resolve(input, history);
-            var lookup = AiDialogue.lookup(resolved);
+            String resolved = resolve(input, history, online);
+            var lookup = AiDialogue.lookup(resolved, online);
             return new Query(
                     input,
                     resolved,
@@ -162,7 +161,15 @@ final class AiDialogue {
             case "ROOM_COUNT" -> "전체 객실 수";
             case "VACANCY" -> "공실";
             case "VIRTUAL_TIME" -> "가상 시각";
-            default -> "";
+            default ->
+                    turn.response().at("/metadata/apiType").asText().equals("FALLBACK")
+                                    && turn.response()
+                                            .at("/sources/0/tool")
+                                            .asText()
+                                            .equals("getOperationsSummary")
+                                    && revenue(turn.question()) != Intent.GENERAL
+                            ? "순매출"
+                            : "";
         };
     }
 
@@ -172,10 +179,13 @@ final class AiDialogue {
         if (history.isEmpty()) return Map.of();
         var last = history.getLast();
         var refs = references(last);
-        if (refs.isEmpty()) return refs;
+        if (refs.isEmpty()) refs = new LinkedHashMap<>();
         String subject = subject(last);
         if (!subject.isEmpty()) refs.put("subject", subject);
-        var keywords = AiSafety.topics(last.question());
+        var keywords = new LinkedHashSet<>(AiSafety.topics(last.question()));
+        // Extract only approved topics, even when an answer needed no tool call.
+        if (last.response().at("/metadata/reason").asText().equals("OK"))
+            keywords.addAll(AiSafety.topics(last.response().path("answer").asText()));
         if (!keywords.isEmpty()) refs.put("topics", keywords);
         return refs;
     }
@@ -215,51 +225,36 @@ final class AiDialogue {
         refs.put("asOf", response.at("/metadata/virtualAt").asText());
         var date = AiStatistics.referenceDate(turn);
         if (date != null) refs.put("selectedDate", date);
+        var period = response.at("/sources/0/data/salesPeriod");
+        if (period.isTextual()) refs.put("salesPeriod", period.asText());
         if (!rooms.isEmpty()) refs.put("rooms", rooms);
         if (!products.isEmpty()) refs.put("products", products);
         return refs;
     }
 
-    static String resolve(String question, List<AiMapper.Turn> history) {
-        String compact = compact(question);
-        if (!history.isEmpty()) {
-            String subject = subject(history.getLast());
-            if (subject.equals("객실 점유율") && compact.matches("(?:그게|그건)?무슨뜻(?:이지|이야|이에요)?|쉽게설명해줘"))
-                return "점유율 계산법";
-            var date = DATE_FOLLOW.matcher(compact);
-            if (date.matches() && subject.equals("순매출")) return date.group(1) + " 매출";
-        }
-        if (SALES.matcher(compact).find() || !FOLLOW_UP.matcher(compact).matches()) return question;
-        // A prior period may refer to a selected day or a peak, not cumulative sales.
-        if (!history.isEmpty()
-                && AiStatistics.source(history.getLast()) != null
-                && compact.startsWith("왜")) return question;
-        String period = "";
-        for (var turn : history.reversed()) {
-            String prior = turn.question().replaceAll("\\s+", "");
-            if (period.isEmpty()) {
-                if (prior.contains("이번달") || prior.contains("금월") || prior.contains("이달"))
-                    period = "이번 달";
-                else if (prior.contains("오늘") || prior.contains("금일")) period = "오늘";
-                else if (prior.contains("누적")) period = "누적";
-                else if (prior.contains("어제")) period = "어제";
-                else if (prior.contains("일주일")) period = "최근 일주일";
+    // Carry a date or repeat an unambiguous figure. Never rewrite a conversational
+    // question using a keyword found several turns back.
+    private static String resolve(String question, List<AiMapper.Turn> history, boolean online) {
+        if (history.isEmpty()) return question;
+        var last = history.getLast();
+        String subject = subject(last);
+        String q = compact(question);
+        if (subject.equals("순매출")) {
+            var date = DATE_FOLLOW.matcher(q);
+            if (date.matches()) return date.group(1) + " 매출";
+            if (q.matches("얼마(?:야|냐고)?") || (!online && q.matches("왜요?"))) {
+                var period = last.response().at("/sources/0/data/salesPeriod").asText();
+                String suffix = q.startsWith("왜") ? " 왜" : "";
+                return switch (period) {
+                    case "REVENUE_TODAY" -> "오늘 매출" + suffix;
+                    case "REVENUE_MONTH" -> "이번 달 매출" + suffix;
+                    case "REVENUE_TOTAL" -> "누적 매출" + suffix;
+                    default -> question;
+                };
             }
-            if (SALES.matcher(prior).find()) {
-                if (compact.matches(".*(객실|그방|지연|청소|점유율|예약|요금|가격|취소율).*")) return question;
-                if (compact.matches(".*(오늘|이번달|누적|어제).*")) period = "";
-                return ("매출 " + period + " " + question).strip();
-            }
-            if (FOLLOW_UP.matcher(prior).matches()
-                    && AiSafety.topics(prior).stream()
-                            .noneMatch(
-                                    t ->
-                                            Set.of("객실", "예약", "청소", "지연", "점유율", "가격", "요금")
-                                                    .contains(t))) continue;
-            // Arbitrary follow-ups stay intact. The model receives structured references
-            // separately.
-            return question;
         }
+        if (!online && subject.equals("객실 점유율") && q.matches("(?:그게|그건)?무슨뜻(?:이지|이야|이에요)?|쉽게설명해줘"))
+            return "점유율 계산법";
         return question;
     }
 
