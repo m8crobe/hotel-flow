@@ -320,7 +320,8 @@ class AiIntegrationTests {
                 .andExpect(status().isOk());
 
         int requestNumber = 0;
-        for (String question : List.of("내 호텔 이름이뭐야", "우리 호텔 이름은 뭐예요?", "호텔명 알려줘")) {
+        for (String question :
+                List.of("내 호텔 이름이뭐야", "우리 호텔 이름은 뭐예요?", "호텔명 알려줘", "여기 이름이 뭐야?", "여기 호텔 이름이 먼데")) {
             var reply = chat("hotel-name-" + ++requestNumber, question, false);
             assertThat(reply.path("hotelName").asText()).isEqualTo("호텔 짱");
             assertThat(reply.path("answer").asText()).isEqualTo("현재 호텔 이름은 ‘호텔 짱’입니다.");
@@ -742,6 +743,206 @@ class AiIntegrationTests {
                 c -> service.book(c, request, walkIn, null));
     }
 
+    private Hotel.Reservation futureSuite() {
+        var arrival = session.sandbox().virtualNow().toLocalDate().plusDays(3);
+        var booking =
+                new Hotel.Request(
+                        "STE-K", arrival, arrival.plusDays(1), 2, null, "STANDARD", "메모표식", "고객표식");
+        return bus.execute(
+                s,
+                Hotel.Actor.USER,
+                "suite",
+                "BOOK",
+                null,
+                booking,
+                Hotel.Reservation.class,
+                c -> service.book(c, booking, false, null));
+    }
+
+    @Test
+    void futureStaySurvivesShortFollowUpsAndModelSwitchWithoutExtraCalls() throws Exception {
+        makeStay(Hotel.Actor.USER, 101, true);
+        var suite = futureSuite();
+        makeStay(Hotel.Actor.VIRTUAL_GUEST, 102, false);
+        var no = suite.reservationNo();
+        responses.add(function("getReservationProcessTrace", Map.of("reservationNo", no)));
+        responses.add(response(Map.of("text", "스위트 예약 결제를 확인했어요.")));
+        var first = chat("trace-latest", "내가 방금 만든 예약은 현재 어떤 업무 단계에 있어?", false);
+        assertThat(first.at("/metadata/bookingRef").asText()).isEqualTo(no);
+        assertThat(sent.getFirst()).contains("2026-06-21").doesNotContain("메모표식", "고객표식");
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
+        for (String q : List.of("내가 6월 몇일에 예약했더라", "내가 예약한게 언제껀데?", "다시 봐 내 예약 며칠인지", "며칠이지?")) {
+            var reply = chat(UUID.randomUUID().toString(), q, false);
+            assertThat(reply.path("answer").asText())
+                    .as(q)
+                    .contains(no, "스위트", "2026-06-18", "2026-06-21", "2026-06-22");
+            assertThat(reply.at("/metadata/inputTokens").asInt()).isZero();
+        }
+        long paid =
+                sql.queryForObject(
+                        "SELECT sum(amount) FROM hotel.payment_transaction WHERE sandbox_id=? AND"
+                            + " reservation_no=?",
+                        Long.class,
+                        s,
+                        no);
+        assertThat(chat("howmuch", "얼마 냈어?", false).path("answer").asText())
+                .contains(AiDialogue.won(paid));
+        assertThat(sent).hasSize(2);
+        responses.add(response(Map.of("text", "수수료를 고려해 보세요.")));
+        chat("fee", "그 예약 지금 취소한다면 얼마 돌려받아?", false);
+        assertThat(sent.getLast())
+                .contains("cancellationRefundKrw", "2026-06-21")
+                .doesNotContain(no, "메모표식", "고객표식");
+    }
+
+    @Test
+    void selectedBookingCanAnswerWithoutTracingAndFollowUpUsesTheSameBooking() throws Exception {
+        var suite = futureSuite();
+        String no = suite.reservationNo();
+        var preview = reads.selectedBooking(new SandboxContext(s), no);
+        responses.add(
+                response(Map.of("text", "예상 환불액은 " + preview.cancellationRefundKrw() + "원입니다.")));
+        var amount = chat("refund", no + " 지금 취소할 경우 예상 환불액은?", false);
+        assertThat(amount.at("/metadata/reason").asText()).isEqualTo("OK");
+        assertThat(amount.path("answer").asText())
+                .contains(AiDialogue.won(preview.cancellationRefundKrw()));
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
+        responses.add(response(Map.of("text", "예약과 결제 단계를 거쳤습니다.")));
+        var trace = chat("reuse", "그 예약의 처리 이력은?", false);
+        assertThat(trace.required("sources").findValuesAsText("tool"))
+                .contains("getReservationProcessTrace");
+        assertThat(sent.getLast()).doesNotContain(no, "메모표식", "고객표식");
+        assertThat(chat("note", "그 예약의 메모는?", false).path("answer").asText()).contains("메모표식");
+        assertThat(chat("when", "며칠이지?", false).path("answer").asText()).contains(no, "2026-06-21");
+        assertThat(sent).hasSize(2);
+    }
+
+    @Test
+    void reservationSearchFiltersByActorProductStatusAndVirtualDates() throws Exception {
+        makeStay(Hotel.Actor.USER, 101, true);
+        var suite = futureSuite();
+        var no = suite.reservationNo();
+        makeStay(Hotel.Actor.VIRTUAL_GUEST, 102, false);
+        var day = suite.arrivalDate();
+        var context = new SandboxContext(s);
+        var other = sessions.create(new Hotel.CreateSandbox(null, 6L));
+        assertThat(reads.selectedBooking(new SandboxContext(other.sandbox().sandboxId()), no))
+                .isNull();
+        assertThat(reads.search(context, "USER", "ALL", "CONFIRMED", "ARRIVAL", day, day))
+                .hasSize(1);
+        assertThat(reads.search(context, "USER", "스위트", "ALL", "BOOKED", day, day)).isEmpty();
+        assertThat(
+                        reads.search(
+                                context,
+                                "USER",
+                                "스위트",
+                                "ALL",
+                                "BOOKED",
+                                day.minusDays(3),
+                                day.minusDays(3)))
+                .hasSize(1);
+        assertThatThrownBy(
+                        () ->
+                                reads.search(
+                                        context,
+                                        "USER",
+                                        "ALL",
+                                        "ALL",
+                                        "STAY",
+                                        day,
+                                        day.minusDays(1)))
+                .isInstanceOf(Problem.class);
+        assertThatThrownBy(() -> reads.search(context, "ALL", "invalid", "ALL", "ALL", day, day))
+                .isInstanceOf(Problem.class);
+        ai.prefer(s, new Preference(Mode.FREE_ONLY, "test-free"));
+        Map<String, Object> filter =
+                Map.of(
+                        "actor",
+                        "USER",
+                        "product",
+                        "스위트",
+                        "status",
+                        "CONFIRMED",
+                        "by",
+                        "ALL",
+                        "from",
+                        "ALL",
+                        "to",
+                        "ALL");
+        responses.add(function("searchReservations", filter));
+        responses.add(response(Map.of("text", "스위트는 6월 21일 입실이에요.")));
+        var reply = chat("my-suite", "그거말고 스위트룸 예약했어", false);
+        assertThat(reply.at("/metadata/bookingRef").asText()).isEqualTo(no);
+        assertThat(reply.at("/sources/1/data/0/room").isNull()).isTrue();
+        assertThat(sent.getLast())
+                .contains("2026-06-21")
+                .doesNotContain(no, "비공개표식", "가상표식", "메모표식", "고객표식");
+        assertThat(chat("dates", "며칠이지?", false).path("answer").asText()).contains("2026-06-21");
+        assertThat(sent).hasSize(2);
+    }
+
+    @Test
+    void periodRevenueAndFollowUpUseOnlyTheRequestedDay() throws Exception {
+        var booking = makeStay(Hotel.Actor.USER, 101, false);
+        sql.update(
+                "UPDATE hotel.payment_transaction SET amount=5127000,paid_at='2026-06-17 12:00'"
+                    + " WHERE sandbox_id=?",
+                s);
+        sql.update(
+                "INSERT INTO"
+                    + " hotel.payment_transaction(sandbox_id,reservation_no,payment_key,kind,amount,paid_at)"
+                    + " VALUES(?,?,'part','REFUND',114000,'2026-06-17 13:00')",
+                s,
+                booking.reservationNo());
+        futureSuite();
+        for (var q : List.of("6월 17일 매출", "총결제액이 왜 안나와?", "환불액은?")) {
+            var result = chat(UUID.randomUUID().toString(), q, false);
+            assertThat(result.path("answer").asText())
+                    .contains("2026-06-17", "5,013,000원", "5,127,000원", "114,000원");
+        }
+        assertThat(sent).isEmpty();
+        responses.add(
+                function("getPeriodStatistics", Map.of("from", "2026-06-17", "to", "2026-06-17")));
+        responses.add(response(Map.of("text", "총결제 5127000원, 환불 114000원입니다.")));
+        assertThat(chat("period-analysis", "어제 매출 분석해줘", false).path("answer").asText())
+                .contains("5,127,000원", "114,000원")
+                .doesNotContain("금액 확인 필요");
+    }
+
+    @Test
+    void screenOnlySuppliesScopedReferences() throws Exception {
+        responses.add(response(Map.of("text", "객실 상태를 확인했어요.")));
+        String path = "/api/ai/chat";
+        mvc.perform(
+                        post(path)
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content(
+                                        json.writeValueAsString(
+                                                Map.of(
+                                                        "question",
+                                                        "여기 왜 예약 안 돼?",
+                                                        "screen",
+                                                        Map.of("page", "rooms", "room", 101)))))
+                .andExpect(status().isOk());
+        assertThat(sent.getFirst()).contains("selection", "101", "STD-D", "occupancy");
+        for (var screen :
+                List.of(
+                        Map.of("page", "outside"),
+                        Map.of("page", "rooms", "room", -10),
+                        Map.of("page", "trace", "reservationNo", "malformed"),
+                        Map.of("page", "stats", "from", "2026-06-30", "to", "2026-01-01")))
+            mvc.perform(
+                            post(path)
+                                    .header("X-Sandbox-Token", session.token())
+                                    .contentType("application/json")
+                                    .content(
+                                            json.writeValueAsString(
+                                                    Map.of("question", "이건?", "screen", screen))))
+                    .andExpect(status().isBadRequest());
+        assertThat(sent).hasSize(1);
+    }
+
     @Test
     void wholeHotelIsDefaultScopeAndViewsAreReadOnly() throws Exception {
         var user = makeStay(Hotel.Actor.USER, 101, false);
@@ -982,18 +1183,29 @@ class AiIntegrationTests {
                                 .content("{\"mode\":\"FREE_ONLY\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.preference.model").value("test-free"));
-        mvc.perform(patch(path).header("X-Sandbox-Token", session.token())
-                        .contentType("application/json").content("{\"mode\":\"AUTO_PAID_FIRST\"}"))
+        mvc.perform(
+                        patch(path)
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content("{\"mode\":\"AUTO_PAID_FIRST\"}"))
                 .andExpect(jsonPath("$.preference.model").value("alternate"));
-        mvc.perform(post("/api/ai/chat").header("X-Sandbox-Token", session.token())
-                        .contentType("application/json")
-                        .content(json.writeValueAsString(Map.of("question","운영 현황","expectedPreference",pref))))
+        mvc.perform(
+                        post("/api/ai/chat")
+                                .header("X-Sandbox-Token", session.token())
+                                .contentType("application/json")
+                                .content(
+                                        json.writeValueAsString(
+                                                Map.of(
+                                                        "question",
+                                                        "운영 현황",
+                                                        "expectedPreference",
+                                                        pref))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("AI_PREFERENCE_CHANGED"));
         assertThat(sent).hasSize(2);
         responses.add("429");
         responses.add(answer("S1"));
-        var switched = chat("switched","운영 현황",false);
+        var switched = chat("switched", "운영 현황", false);
         assertThat(sent.get(1)).contains("/models/alternate:");
         assertThat(sent.get(2)).contains("/models/alternate:");
         assertThat(sent.get(3)).contains("/models/test-free:");
@@ -1145,7 +1357,7 @@ class AiIntegrationTests {
                 new HotelAiReadTools(
                         context, reads, policies, reads.summary(context), "R000001", json);
         var callbacks = tools.callbacks();
-        assertThat(callbacks).hasSize(11);
+        assertThat(callbacks).hasSize(12);
         tools.execute(
                 callbacks,
                 "getRoomAvailability",

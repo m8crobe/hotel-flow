@@ -24,6 +24,7 @@ final class HotelAiReadTools {
                     "getRoomAvailability",
                     "getRoomStatus",
                     "getHotelOperations",
+                    "searchReservations",
                     "findFirstAvailableStay",
                     "getOverdueCheckouts",
                     "getCleaningBottleneckAnalysis",
@@ -40,6 +41,12 @@ final class HotelAiReadTools {
     private final ObjectMapper json;
     private java.time.LocalDateTime at;
     private final List<Source> evidence = new ArrayList<>();
+    private String singleResult;
+
+    String singleResult() {
+        return singleResult;
+    }
+
     private final Set<Integer> tomorrowGuestCounts = new HashSet<>();
 
     HotelAiReadTools(
@@ -163,6 +170,32 @@ final class HotelAiReadTools {
                 "getHotelOperations",
                 target + " " + label + (room == 0 ? "" : " " + room + "호"),
                 rows);
+    }
+
+    @Tool(
+            description =
+                    """
+                    예약 검색. actor는 ALL/USER(직접 생성)/VIRTUAL_GUEST, product는 한글 상품명 또는 ALL,
+                    status는 ALL/CONFIRMED/CHECKED_IN/COMPLETED/CANCELLED/NO_SHOW.
+                    by는 ARRIVAL(입실일)/DEPARTURE(퇴실일)/BOOKED(예약일)/STAY(숙박일)/ALL(기간 무관).
+                    from,to는 YYYY-MM-DD 양끝 포함 최대 366일, by=ALL이면 둘 다 ALL.
+                    matches는 전체 건수, 최신 10건을 반환한다. 호실 미정과 미래 예약도 포함한다.\
+                    """)
+    public String searchReservations(
+            String actor, String product, String status, String by, String from, String to) {
+        boolean all = "ALL".equals(by);
+        require(!all || ("ALL".equals(from) && "ALL".equals(to)), "AI_TOOL_ARGUMENT");
+        var results =
+                reads.search(
+                        context,
+                        actor,
+                        product,
+                        status,
+                        by,
+                        all ? at.toLocalDate() : date(from),
+                        all ? at.toLocalDate() : date(to));
+        singleResult = results.size() == 1 ? results.getFirst().reservationNo() : null;
+        return add("searchReservations", "예약 검색 · " + by + " " + from + " ~ " + to, results);
     }
 
     @Tool(description = "현재 모든 호실의 번호, 상품명, 점유, 청소, 시설, 판매 상태, 1인 1박 즉시 입실 여부. CLEAN은 투숙 중에도 가능하다.")

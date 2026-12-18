@@ -29,7 +29,8 @@ class AiController {
     record Question(
             @Schema(maxLength = 500, example = "현재 호텔의 청소 병목을 알려줘") String question,
             AxComparison.Selection comparison,
-            Preference expectedPreference) {}
+            Preference expectedPreference,
+            AiConversation.Screen screen) {}
 
     record Budget(
             String period,
@@ -59,6 +60,7 @@ class AiController {
     private final SandboxMapper boxes;
     private final BigDecimal monthlyCredit;
     private final AiMapper ai;
+    private final AiSafety safety;
     private final AiSettings settings;
     private final AiBudgetMapper ledger;
     private final AiRoutingPolicy routing;
@@ -71,6 +73,7 @@ class AiController {
             SandboxMapper boxes,
             @Value("${AI_MONTHLY_CREDIT_USD:10.00}") BigDecimal monthlyCredit,
             AiMapper ai,
+            AiSafety safety,
             AiSettings settings,
             AiBudgetMapper ledger,
             AiRoutingPolicy routing,
@@ -81,6 +84,7 @@ class AiController {
         this.boxes = boxes;
         this.monthlyCredit = monthlyCredit;
         this.ai = ai;
+        this.safety = safety;
         this.settings = settings;
         this.ledger = ledger;
         this.routing = routing;
@@ -104,7 +108,13 @@ class AiController {
         Route target = mode == Mode.FREE_ONLY ? FREE : PAID;
         String model =
                 input.model() == null
-                        ? settings.resolve(new Preference(mode, target == PAID ? ai.paidModel(s) : previous.model())).model()
+                        ? settings.resolve(
+                                        new Preference(
+                                                mode,
+                                                target == PAID
+                                                        ? ai.paidModel(s)
+                                                        : previous.model()))
+                                .model()
                         : input.model();
         if (!settings.allowed(model, target)) {
             ai.audit(null, "AI_MODEL_DENIED");
@@ -202,10 +212,22 @@ class AiController {
         var query =
                 AiDialogue.Query.prepare(
                         question.replace(box.hotelName(), "현재 호텔"), history, frame != null);
+        var conversation =
+                AiConversation.resolve(
+                        question,
+                        frame == null ? body.screen() : null,
+                        history,
+                        box.virtualNow().toLocalDate(),
+                        safety);
         var pref = preference(s);
         if (body.expectedPreference() != null)
             check(pref.equals(body.expectedPreference()), "AI_PREFERENCE_CHANGED");
-        String fingerprint = History.hash(q + "|" + (frame == null ? "" : frame.version()));
+        String fingerprint =
+                History.hash(
+                        q
+                                + "|"
+                                + (frame == null ? "" : frame.version())
+                                + (body.screen() == null ? "" : "|" + body.screen()));
         AiBudgetGuardService.Admission admission;
         try {
             admission =
@@ -214,7 +236,10 @@ class AiController {
                             History.hash(http.getRemoteAddr()),
                             key == null ? UUID.randomUUID().toString() : History.hash(key),
                             fingerprint,
-                            localReply != null || fields != null || query.local());
+                            localReply != null
+                                    || fields != null
+                                    || query.local()
+                                    || conversation.fact() != null);
         } catch (Problem denied) {
             ai.audit(null, denied.getMessage());
             throw denied;
@@ -225,9 +250,16 @@ class AiController {
         if (localReply != null) {
             result = runner.localReply(box, admission.request(), pref, localReply);
         } else if (fields != null) {
-            result = runner.bookingReply(box, admission.request(), pref, fields, history);
+            result = runner.bookingReply(box, admission.request(), pref, fields, conversation);
         } else {
-            result = runner.run(new SandboxContext(s), admission.request(), pref, query, frame);
+            result =
+                    runner.run(
+                            new SandboxContext(s),
+                            admission.request(),
+                            pref,
+                            query,
+                            frame,
+                            conversation);
         }
         if (ai.save(s, admission.request(), question, json.valueToTree(result).toString()) != 1)
             throw new Problem(401, "SANDBOX_INVALID_OR_EXPIRED");

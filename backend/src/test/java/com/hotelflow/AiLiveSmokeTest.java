@@ -50,9 +50,23 @@ class AiLiveSmokeTest extends AiHttpTestSupport {
                         200);
         assertThat(status.required("effectiveRoute").asText()).isEqualTo(ROUTE);
         var answer = ask(a, "내일 2인 객실 가용 현황을 확인해 주세요", true);
+        System.out.printf(
+                "Live ledgers spentMicros=%d reservedMicros=%d%n",
+                ledger.state().spent(), ledger.state().reserved());
         assertThat(answer.at("/metadata/apiType").asText())
                 .as("decision %s, audits %s", answer.at("/metadata/reason").asText(), audit())
                 .isEqualTo(ROUTE);
+        var metadata = answer.required("metadata");
+        String model = status.required("effectiveModel").asText();
+        assertThat(metadata.required("selectedModel").asText()).isEqualTo(model);
+        assertThat(metadata.required("model").asText()).isEqualTo(model);
+        assertThat(metadata.required("providerModel").asText()).startsWith("gemini-");
+        System.out.printf(
+                "Live route=%s requested=%s provider=%s estimatedUsd=%s%n",
+                ROUTE,
+                model,
+                metadata.path("providerModel").asText(),
+                metadata.path("estimatedUsd").decimalValue());
         assertThat(answer.at("/metadata/reason").asText()).isEqualTo("OK");
         assertThat(answer.at("/sources/0/tool").asText()).isEqualTo("getOperationsSummary");
         assertThat(answer.required("sources").findValuesAsText("tool"))

@@ -103,7 +103,13 @@ final class AiDialogue {
         }
     }
 
-    record HistoryItem(List<String> topics, List<String> tools, boolean analysis, String subject) {}
+    record HistoryItem(
+            List<String> topics,
+            List<String> tools,
+            boolean analysis,
+            String subject,
+            Hotel.Actor actor,
+            Map<String, Object> references) {}
 
     static HistoryItem historyItem(AiMapper.Turn turn) {
         var tools = new ArrayList<String>();
@@ -120,14 +126,22 @@ final class AiDialogue {
                     default -> "";
                 };
         return new HistoryItem(
-                AiSafety.topics(turn.question()), tools, analysis(turn.question()), subject);
+                AiSafety.topics(turn.question()),
+                tools,
+                analysis(turn.question()),
+                subject,
+                bookingActor(turn.question()),
+                references(turn));
     }
 
     // Keep only validated hotel references. Earlier prose and reservation identifiers
     // never become input to a free call. New figures must come from live reads.
     static Map<String, Object> focus(List<AiMapper.Turn> history) {
         if (history.isEmpty()) return Map.of();
-        var turn = history.getLast();
+        return references(history.getLast());
+    }
+
+    private static Map<String, Object> references(AiMapper.Turn turn) {
         var response = turn.response();
         String answer = response.path("answer").asText();
         Set<Integer> rooms = new LinkedHashSet<>();
@@ -136,7 +150,11 @@ final class AiDialogue {
         for (var source : response.path("sources")) {
             String tool = source.path("tool").asText();
             topics.add(tool);
+            if (tool.equals("getPeriodStatistics"))
+                topics.add(
+                        source.at("/data/from").asText() + " ~ " + source.at("/data/to").asText());
             if (Set.of(
+                            "searchReservations",
                             "getHotelOperations",
                             "getRoomAvailability",
                             "getTomorrowCapacityCheck",

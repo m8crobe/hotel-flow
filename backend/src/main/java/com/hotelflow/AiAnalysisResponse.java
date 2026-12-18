@@ -35,5 +35,7 @@ public record AiAnalysisResponse(
             boolean usageUncertain,
             String reason,
             String selectedModel,
-            String switchReason) {}
+            String switchReason,
+            String bookingRef,
+            String providerModel) {}
 }

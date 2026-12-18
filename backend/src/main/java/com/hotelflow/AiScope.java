@@ -15,6 +15,9 @@ enum AiScope {
     WHY_UNKNOWN("호텔 정보에 개업일이 없어 운영 기간을 계산할 수 없습니다."),
     WHY_NAME("이 체험의 상단 헤더에 저장된 호텔명을 기준으로 안내했습니다."),
     WHY_PRICE("입실일과 숙박 일수에 따라 기본가에 주말·시즌 요율을 적용하고, 기준 인원을 초과하면 엑스트라 베드 요금을 더합니다."),
+    PREVIOUS_TRUNCATED("모델이 답변을 마치기 전에 출력 한도에 도달했어요. 필요한 항목을 좁혀 다시 물어보세요."),
+    PREVIOUS_INPUT_LIMIT("한 번에 조회한 자료가 너무 많아 입력 한도에 도달했어요. 날짜나 상품을 지정하면 조회 범위를 줄일 수 있어요."),
+    PREVIOUS_REPEATED("모델이 같은 자료를 반복해서 조회해 추가 호출을 중단했어요."),
     PREVIOUS_ANSWER_REJECTED("이전 모델 답변이 형식이나 근거 검증을 통과하지 못했습니다. 유료 시도에 사용된 비용은 사용량에 기록됩니다."),
     NEEDS_CONTEXT("어떤 답변이나 상황에 대해 이유를 알고 싶으신가요?"),
     INPUT_BLOCKED("개인정보와 보호된 정보는 처리할 수 없습니다. 이 채팅에서는 호텔 데이터를 변경할 수 없습니다."),
@@ -33,8 +36,8 @@ enum AiScope {
 
     private static final Pattern HOTEL_NAME_QUESTION =
             Pattern.compile(
-                    "(?:(?:나의|내|우리의?|저희|현재|이|가상)호텔|호텔)(?:의)?(?:이름|명칭|명)"
-                            + "(?:은|이|을)?(?:뭐야|뭐예요|뭐에요|뭔가요|무엇인가요|무엇입니까|알려줘요?|알려주세요)?");
+                    "(?:(?:나의|내|우리의?|저희|현재|이|가상)?호텔|(?:여기|이곳)(?:호텔)?)(?:의)?(?:이름|명칭|명)"
+                            + "(?:은|이|을)?(?:뭐야|먼데|뭔데|뭐예요|뭐에요|뭔가요|무엇인가요|무엇입니까|알려줘요?|알려주세요)?");
     private static final Pattern SHORT_FEEDBACK =
             Pattern.compile("(?:(?:너무)?별로(?:야|예요|네요)?|짜증(?:나|나요|나네)?|답답해(?:요)?|실망이야)");
     private static final Pattern BARE_WHY = Pattern.compile("왜(?:요)?[?!？！？.~]*");
@@ -51,8 +54,8 @@ enum AiScope {
     private static final Pattern WRITE =
             Pattern.compile(
                     "(?iu)바꿔|바꾸어|수정해|조작해|저장해|설정해|적용해|변경해|기억해|가정해|설정하|변경하|"
-                            + "(?:금액|가격|요금).*(?:변경|수정|조정|고정)|[0-9,]+원으로(?:해줘|해라|맞춰|정해|고정)|"
-                            + "(?:change|set|update)(?:price|rate|the)");
+                        + "(?:금액|가격|요금).*(?:변경|수정|조정|고정)(?:해|하라|시켜|해줘|요청)|[0-9,]+원으로(?:해줘|해라|맞춰|정해|고정)|"
+                        + "(?:change|set|update)(?:price|rate|the)");
 
     static AiScope localReply(String question, String hotelName) {
         String raw = Normalizer.normalize(question, Normalizer.Form.NFKC);
@@ -65,7 +68,7 @@ enum AiScope {
         if (exact.matches(
                 "안녕(하세요|하십니까)?|하이|반가워(요)?|반갑습니다|도움말|뭐(를)? 할 수 있(어|나요|어요)|무엇을 할 수"
                         + " 있나요|(?i:hi|hello|help)")) return GREETING;
-        if (exact.matches("고마워(요)?|고맙습니다|감사(해|해요|합니다)?|(?i:thanks?)")) return THANKS;
+        if (exact.matches("좋아|고마워(요)?|고맙습니다|감사(해|해요|합니다)?|(?i:thanks?)")) return THANKS;
         String phrase = AiDialogue.compact(exact);
         if (HOTEL_NAME_QUESTION.matcher(phrase).matches()) return HOTEL_NAME;
         if (phrase.matches(
@@ -76,7 +79,7 @@ enum AiScope {
         String subject = name.equals("호텔") ? phrase : phrase.replace(name, "현재호텔");
         subject =
                 subject.replaceFirst(
-                        "^(?:현재|지금|오늘|내일)?(?:나의|내|우리의?|저희|현재|이|가상|지금|해당|오늘|내일|이곳의)호텔", "호텔");
+                        "^(?:현재|지금|오늘|내일)?(?:나의|내|우리의?|저희|현재|이|가상|지금|해당|오늘|내일|여기|이곳의?)호텔", "호텔");
         if (subject.matches(
                 "(?:호텔(?:의|은|이)?)?(?:위치|주소|소재지|어디)(?:는|가|를|야|예요|인가요|있어|에있어|에있나요|어디야|알려줘|어딘데|어디에있어)*"))
             return HOTEL_LOCATION;
@@ -115,6 +118,9 @@ enum AiScope {
             if (reason.equals("HOTEL_AGE")) return WHY_UNKNOWN;
             if (reason.equals("HOTEL_NAME")) return WHY_NAME;
             if (reason.equals("ROOM_QUOTE")) return WHY_PRICE;
+            if (reason.equals("AI_OUTPUT_TRUNCATED")) return PREVIOUS_TRUNCATED;
+            if (reason.equals("AI_INPUT_LIMIT")) return PREVIOUS_INPUT_LIMIT;
+            if (reason.equals("AI_TOOL_REPEAT")) return PREVIOUS_REPEATED;
             if (reason.startsWith("AI_OUTPUT") || reason.equals("AI_EMPTY"))
                 return PREVIOUS_ANSWER_REJECTED;
             if (!response.path("sources").isEmpty()) return null;

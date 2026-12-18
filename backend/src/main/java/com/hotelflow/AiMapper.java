@@ -202,6 +202,60 @@ WHERE r.sandbox_id=#{s} ORDER BY h.seq DESC LIMIT 10
             """)
     List<BookingTotals> bookingTotals(String s);
 
+    // Keep the lookup key server-side. Both model routes see only the typed itinerary.
+    record Itinerary(
+            @com.fasterxml.jackson.annotation.JsonIgnore String reservationNo,
+            String actorType,
+            String status,
+            String product,
+            String name,
+            Integer room,
+            int guestCount,
+            LocalDateTime bookedAt,
+            java.time.LocalDate arrival,
+            LocalDateTime dueAt,
+            long paidKrw,
+            long refundedKrw,
+            long matches) {}
+
+    @Select(
+            """
+SELECT r.reservation_no,r.actor_type,r.status,r.product,p.name,
+       CASE WHEN NOT r.room_provisional THEN r.room_no END AS room,r.guest_count,
+       pay.booked_at,r.arrival_date AS arrival,r.due_at,
+       coalesce(pay.paid,0) AS paid_krw,coalesce(pay.refunded,0) AS refunded_krw,
+       count(*) OVER () AS matches
+FROM hotel.reservation r JOIN hotel.product p ON p.code=r.product
+CROSS JOIN LATERAL (
+    SELECT min(paid_at) FILTER (WHERE kind='PAYMENT') AS booked_at,
+           sum(amount) FILTER (WHERE kind IN ('PAYMENT','ADDITIONAL')) AS paid,
+           sum(amount) FILTER (WHERE kind='REFUND') AS refunded
+    FROM hotel.payment_transaction t
+    WHERE t.sandbox_id=r.sandbox_id AND t.reservation_no=r.reservation_no
+) pay
+WHERE r.sandbox_id=#{s} AND (#{no}='' OR r.reservation_no=#{no})
+  AND (#{actor}='ALL' OR r.actor_type=#{actor})
+  AND (#{product}='ALL' OR r.product=#{product} OR p.name=#{product})
+  AND (#{status}='ALL' OR r.status=#{status})
+  AND (#{by}='ALL' OR CASE #{by}
+         WHEN 'BOOKED' THEN pay.booked_at::date BETWEEN #{start} AND #{end}
+         WHEN 'ARRIVAL' THEN r.arrival_date BETWEEN #{start} AND #{end}
+         WHEN 'DEPARTURE' THEN r.due_at::date BETWEEN #{start} AND #{end}
+         WHEN 'STAY' THEN r.arrival_date<=#{end} AND r.due_at::date>#{start}
+       END)
+ORDER BY pay.booked_at DESC NULLS LAST,length(r.reservation_no) DESC,r.reservation_no DESC
+LIMIT 10
+""")
+    List<Itinerary> itineraries(
+            String s,
+            String no,
+            String actor,
+            String product,
+            String status,
+            String by,
+            java.time.LocalDate start,
+            java.time.LocalDate end);
+
     record Stay(
             String actorType,
             String status,

@@ -23,6 +23,7 @@ class AiReadService {
     private final AiMapper ai;
     private final InventoryMapper inventory;
     private final OperationsMapper operations;
+    private final BookingService bookingService;
 
     AiReadService(
             SandboxMapper boxes,
@@ -31,7 +32,9 @@ class AiReadService {
             Pricing pricing,
             AiMapper ai,
             InventoryMapper inventory,
-            OperationsMapper operations) {
+            OperationsMapper operations,
+            BookingService bookingService) {
+        this.bookingService = bookingService;
         this.boxes = boxes;
         this.bookings = bookings;
         this.dashboard = dashboard;
@@ -311,6 +314,63 @@ class AiReadService {
                 ai.preparation(s, day, now, day.atTime(15, 0)));
     }
 
+    List<AiMapper.Itinerary> search(
+            SandboxContext context,
+            String actor,
+            String product,
+            String status,
+            String by,
+            LocalDate start,
+            LocalDate end) {
+        require(
+                Set.of("USER", "VIRTUAL_GUEST", "ALL").contains(actor)
+                        && (status.equals("ALL")
+                                || Arrays.stream(Hotel.Status.values())
+                                        .anyMatch(value -> value.name().equals(status)))
+                        && (product.equals("ALL")
+                                || inventory.products().stream()
+                                        .anyMatch(
+                                                p ->
+                                                        p.code().equals(product)
+                                                                || p.name().equals(product)))
+                        && Set.of("ARRIVAL", "DEPARTURE", "BOOKED", "STAY", "ALL").contains(by)
+                        && !end.isBefore(start)
+                        && ChronoUnit.DAYS.between(start, end) < 366,
+                "AI_TOOL_ARGUMENT");
+        return ai.itineraries(context.id(), "", actor, product, status, by, start, end);
+    }
+
+    record SelectedBooking(
+            @JsonUnwrapped AiMapper.Itinerary stay,
+            Long cancellationPenaltyKrw,
+            Long cancellationRefundKrw) {}
+
+    SelectedBooking selectedBooking(SandboxContext context, String no) {
+        String s = context.id();
+        var now = found(boxes.get(s)).virtualNow();
+        var day = now.toLocalDate();
+        var rows = ai.itineraries(s, no, "ALL", "ALL", "ALL", "ALL", day, day);
+        if (rows.isEmpty()) return null;
+        var stay = rows.getFirst();
+        if (!stay.status().equals("CONFIRMED")) return new SelectedBooking(stay, null, null);
+        var preview =
+                bookingService.preview(
+                        new Hotel.Context(s, now, Hotel.Actor.SYSTEM, ""),
+                        bookings.get(s, no),
+                        null);
+        return new SelectedBooking(stay, preview.penalty(), preview.refund());
+    }
+
+    record FactSnapshot(Hotel.Sandbox box, Period sales, SelectedBooking selected) {}
+
+    FactSnapshot facts(SandboxContext context, AiConversation conversation) {
+        var box = found(boxes.get(context.id()));
+        var span = conversation.sales();
+        return span != null
+                ? new FactSnapshot(box, statistics(context, span.from(), span.to()), null)
+                : new FactSnapshot(box, null, selectedBooking(context, conversation.booking()));
+    }
+
     record Period(
             LocalDate from,
             LocalDate to,
@@ -346,25 +406,30 @@ class AiReadService {
                 reservations == 0 ? 0 : (double) cancelled / reservations);
     }
 
-    String bookingDetails(
+    record BookingDetails(String text, String reference) {}
+
+    BookingDetails bookingDetails(
             SandboxContext context,
             AiBookingQuestion question,
             AiSafety safety,
-            List<AiMapper.Turn> history) {
+            AiConversation conversation) {
         String sandbox = context.id();
         String no = safety.reservation(question.input());
         Integer room = question.roomNumber();
+        if (no == null && room == null && !question.latest() && conversation.screen() != null)
+            room = conversation.screen().room();
         if (no == null && room != null) {
             no = ai.occupiedReservation(sandbox, room);
-            if (no == null) return room + "호에는 현재 투숙 중인 고객이 없습니다.";
+            if (no == null) return new BookingDetails(room + "호에는 현재 투숙 중인 고객이 없습니다.", null);
         }
         if (no == null && question.latest()) {
             no = ai.latestReservation(sandbox, AiDialogue.bookingActor(question.input()));
-            if (no == null) return "현재 호텔에서 해당 조건에 맞는 예약을 찾지 못했습니다.";
+            if (no == null) return new BookingDetails("현재 호텔에서 해당 조건에 맞는 예약을 찾지 못했습니다.", null);
         }
-        if (no == null && !history.isEmpty()) no = safety.reservation(history.getLast().question());
-        if (no == null) return "확인할 예약번호나 현재 투숙 중인 호실을 알려 주세요.";
-        return question.describe(bookings.get(sandbox, no));
+        if (no == null) no = conversation.booking();
+        if (no == null) return new BookingDetails("확인할 예약번호나 현재 투숙 중인 호실을 알려 주세요.", null);
+        var booking = bookings.get(sandbox, no);
+        return new BookingDetails(question.describe(booking), booking == null ? null : no);
     }
 
     Hotel.Policy policy(SandboxContext context, String no) {
