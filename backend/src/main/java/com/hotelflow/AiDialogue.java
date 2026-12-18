@@ -176,12 +176,23 @@ final class AiDialogue {
                 || reason.equals("WHY_UNKNOWN")
                 || reason.equals("WHY_NAME")) topics.add(reason);
         if (topics.isEmpty()) return Map.of();
-        return Map.of("lastRead", topics, "rooms", rooms, "products", products);
+        var refs = new LinkedHashMap<String, Object>();
+        refs.put("lastRead", topics);
+        refs.put("asOf", response.at("/metadata/virtualAt").asText());
+        var date = AiStatistics.referenceDate(turn);
+        if (date != null) refs.put("selectedDate", date);
+        if (!rooms.isEmpty()) refs.put("rooms", rooms);
+        if (!products.isEmpty()) refs.put("products", products);
+        return refs;
     }
 
     static String resolve(String question, List<AiMapper.Turn> history) {
         String compact = compact(question);
         if (SALES.matcher(compact).find() || !FOLLOW_UP.matcher(compact).matches()) return question;
+        // A prior period may refer to a selected day or a peak, not cumulative sales.
+        if (!history.isEmpty()
+                && AiStatistics.source(history.getLast()) != null
+                && compact.startsWith("왜")) return question;
         String period = "";
         for (var turn : history.reversed()) {
             String prior = turn.question().replaceAll("\\s+", "");
@@ -218,7 +229,7 @@ final class AiDialogue {
     static Intent revenue(String q) {
         String compact = compact(q);
         if (!SALES.matcher(compact).find()) return Intent.GENERAL;
-        if (compact.matches(".*(어제|지난|최근|일주일|이번주|전월|[0-9]+[월일]|[0-9]{4}-).*"))
+        if (compact.matches(".*(어제|지난|최근|일주일|이번주|전월|저번달|올해|작년|월별|그날|그기간|[0-9]+[월일년]|[0-9]{4}-).*"))
             return Intent.REVENUE_PERIOD;
         if (compact.contains("이번달") || compact.contains("금월") || compact.contains("이달"))
             return Intent.REVENUE_MONTH;
@@ -229,6 +240,14 @@ final class AiDialogue {
     static String amount(AiReadService.Snapshot base, Intent intent, List<Source> sources) {
         var sales = base.overview().sales();
         String stamp = CLOCK.format(base.virtualAt()) + " 기준 ";
+        var coverage = base.overview().coverage();
+        boolean includesHistory = coverage.from().isBefore(coverage.detailFrom());
+        if (includesHistory
+                && (intent == Intent.REVENUE_TOTAL
+                        || intent == Intent.REVENUE_MONTH
+                                && coverage.detailFrom()
+                                        .isAfter(base.virtualAt().toLocalDate().withDayOfMonth(1))))
+            stamp += "초기 가상 통계를 포함한 ";
         return switch (intent) {
             case REVENUE_TODAY -> stamp + "오늘 순매출은 " + won(sales.todayNetRevenueKrw()) + "입니다.";
             case REVENUE_MONTH -> stamp + "이번 달 순매출은 " + won(sales.monthNetRevenueKrw()) + "입니다.";
@@ -246,16 +265,20 @@ final class AiDialogue {
                             .filter(s -> s.tool().equals("getPeriodStatistics"))
                             .map(
                                     s ->
-                                            CLOCK.format(s.virtualAt())
-                                                    + " 기준 "
-                                                    + s.data().path("from").asText()
-                                                    + " ~ "
-                                                    + s.data().path("to").asText()
-                                                    + " 순매출은 "
-                                                    + won(s.data().path("revenue").asLong())
-                                                    + "입니다.")
+                                            !s.data().hasNonNull("revenue")
+                                                    ? "요청하신 기간의 운영 통계가 없습니다. 통계 시작일은 "
+                                                            + s.data().at("/coverage/from").asText()
+                                                            + "입니다."
+                                                    : CLOCK.format(s.virtualAt())
+                                                            + " 기준 "
+                                                            + s.data().path("from").asText()
+                                                            + " ~ "
+                                                            + s.data().path("to").asText()
+                                                            + " 순매출은 "
+                                                            + won(s.data().path("revenue").asLong())
+                                                            + "입니다.")
                             .findFirst()
-                            .orElse("조회할 시작일과 종료일을 31일 이내의 범위로 알려 주세요.");
+                            .orElse("조회할 시작일과 종료일을 366일 이내의 범위로 알려 주세요.");
             default -> throw new IllegalArgumentException("Expected a revenue intent");
         };
     }

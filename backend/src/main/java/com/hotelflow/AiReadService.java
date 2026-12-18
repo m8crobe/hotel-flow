@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.*;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.stream.Collectors;
 
 record SandboxContext(String id) {}
 
@@ -79,6 +80,7 @@ class AiReadService {
             double simSpeed,
             List<AiMapper.BookingTotals> bookingsByActor,
             List<Staff> staff,
+            DashboardMapper.Coverage coverage,
             @JsonUnwrapped Revenue sales) {}
 
     record Snapshot(String hotelName, LocalDateTime virtualAt, Overview overview) {}
@@ -102,6 +104,7 @@ class AiReadService {
                         box.simSpeed(),
                         ai.bookingTotals(s),
                         staff(s),
+                        dashboard.coverage(s),
                         ai.revenue(s, box.virtualNow())));
     }
 
@@ -371,39 +374,120 @@ class AiReadService {
                 : new FactSnapshot(box, null, selectedBooking(context, conversation.booking()));
     }
 
+    record Extreme(LocalDate date, long revenue) {}
+
+    record Monthly(
+            String month,
+            long revenue,
+            long reservations,
+            long cancelled,
+            long noShows,
+            double occupancyRate) {
+        static Monthly aggregate(YearMonth month, List<Dashboard.PeriodStats> rows) {
+            return new Monthly(
+                    month.toString(),
+                    rows.stream().mapToLong(Dashboard.PeriodStats::revenue).sum(),
+                    rows.stream().mapToLong(Dashboard.PeriodStats::reservations).sum(),
+                    rows.stream().mapToLong(Dashboard.PeriodStats::cancelled).sum(),
+                    rows.stream().mapToLong(Dashboard.PeriodStats::noShows).sum(),
+                    Math.round(
+                                    rows.stream()
+                                                    .mapToDouble(
+                                                            Dashboard.PeriodStats::occupancyRate)
+                                                    .average()
+                                                    .orElseThrow()
+                                            * 10000)
+                            / 10000.0);
+        }
+    }
+
+    // Keep the interval in the response even when no observation is available.
+    // Unknown totals must never enter the grounding check as a measured zero.
+    @com.fasterxml.jackson.annotation.JsonInclude(
+            com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Period(
             LocalDate from,
             LocalDate to,
+            DashboardMapper.Coverage coverage,
+            @JsonUnwrapped PeriodTotals totals) {
+        Long revenue() {
+            return totals == null ? null : totals.revenue();
+        }
+    }
+
+    record PeriodTotals(
             long revenue,
             long periodGrossRevenueKrw,
             long periodRefundKrw,
             @JsonUnwrapped Revenue sales,
             long reservations,
             long cancelled,
+            long noShows,
             double averageOccupancy,
-            double cancellationRate) {}
+            double cancellationRate,
+            Extreme highest,
+            Extreme lowest,
+            List<Monthly> monthly) {}
 
     Period statistics(SandboxContext context, LocalDate from, LocalDate to) {
-        var now = found(boxes.get(context.id())).virtualNow();
+        String id = context.id();
+        var now = found(boxes.get(id)).virtualNow();
         require(
-                !from.isAfter(to)
-                        && ChronoUnit.DAYS.between(from, to) < 31
+                from.getYear() > 0
+                        && !from.isAfter(to)
+                        && ChronoUnit.DAYS.between(from, to) < 366
                         && !to.isAfter(now.toLocalDate()),
                 "AI_TOOL_ARGUMENT");
-        var days = dashboard.daily(context.id(), from, to);
-        long reservations = days.stream().mapToLong(Dashboard.PeriodStats::reservations).sum();
-        long cancelled = days.stream().mapToLong(Dashboard.PeriodStats::cancelled).sum();
+        var coverage = dashboard.coverage(id);
+        if (to.isBefore(coverage.from())) return new Period(from, to, coverage, null);
+        LocalDate first = from.isBefore(coverage.from()) ? coverage.from() : from;
+        var days = dashboard.daily(id, first, to);
+        long reservations = 0, cancelled = 0, noShows = 0, gross = 0, refunds = 0;
+        double occupancy = 0;
+        Extreme high = null, low = null;
+        // At most 366 daily rows in-process. Send monthly rows only across month boundaries.
+        var monthly =
+                YearMonth.from(first).equals(YearMonth.from(to))
+                        ? List.<Monthly>of()
+                        : days.stream()
+                                .collect(
+                                        Collectors.groupingBy(
+                                                d -> YearMonth.from(d.date()),
+                                                TreeMap::new,
+                                                Collectors.toList()))
+                                .entrySet()
+                                .stream()
+                                .map(e -> Monthly.aggregate(e.getKey(), e.getValue()))
+                                .toList();
+        for (var day : days) {
+            gross += day.payments();
+            refunds += day.refunds();
+            reservations += day.reservations();
+            cancelled += day.cancelled();
+            noShows += day.noShows();
+            occupancy += day.occupancyRate();
+            if (high == null || day.revenue() > high.revenue())
+                high = new Extreme(day.date(), day.revenue());
+            if (low == null || day.revenue() < low.revenue())
+                low = new Extreme(day.date(), day.revenue());
+        }
         return new Period(
                 from,
                 to,
-                days.stream().mapToLong(Dashboard.PeriodStats::revenue).sum(),
-                days.stream().mapToLong(Dashboard.PeriodStats::payments).sum(),
-                days.stream().mapToLong(Dashboard.PeriodStats::refunds).sum(),
-                ai.revenue(context.id(), now),
-                reservations,
-                cancelled,
-                days.stream().mapToDouble(Dashboard.PeriodStats::occupancyRate).average().orElse(0),
-                reservations == 0 ? 0 : (double) cancelled / reservations);
+                coverage,
+                new PeriodTotals(
+                        gross - refunds,
+                        gross,
+                        refunds,
+                        ai.revenue(id, now),
+                        reservations,
+                        cancelled,
+                        noShows,
+                        occupancy / days.size(),
+                        reservations == 0 ? 0 : (double) cancelled / reservations,
+                        high,
+                        low,
+                        monthly));
     }
 
     record BookingDetails(String text, String reference) {}

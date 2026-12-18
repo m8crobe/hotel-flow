@@ -937,6 +937,87 @@ class AiIntegrationTests {
                 .doesNotContain("금액 확인 필요");
     }
 
+    private void addClosedYear() {
+        sql.update(
+                """
+INSERT INTO hotel.simulation_daily_history
+(sandbox_id,day,occupied,payments,refunds,reservations,cancelled,no_shows)
+SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
+    WHEN d::date='2026-05-12' THEN 110000 ELSE 200000 END,
+    10000,5,2,0 FROM generate_series(timestamp '2025-06-18',timestamp '2026-06-17',interval '1 day') d
+""",
+                s);
+    }
+
+    @Test
+    void archivedRevenueAndFollowUpsUseVerifiedDatesAndCurrentSandboxOnly() throws Exception {
+        addClosedYear();
+        var reply = chat("high", "지난달 매출이 가장 높았던 날은 언제야?", false);
+        assertThat(reply.path("answer").asText()).contains("2026-05-01", "940,000원");
+        assertThat(reply.at("/sources/0/data/selectedDate").asText()).isEqualTo("2026-05-01");
+        sql.update("UPDATE hotel.sandbox SET virtual_now='2026-07-01 00:01' WHERE sandbox_id=?", s);
+        var follow = chat("then", "그날 취소는?", false);
+        assertThat(follow.path("answer").asText()).contains("2026-05-01", "2건");
+        var low = chat("low", "그럼 제일 낮았던 날은?", false);
+        assertThat(low.path("answer").asText()).contains("2026-05-12", "100,000원");
+        var pay = chat("refund", "그날 환불액은?", false);
+        assertThat(pay.path("answer").asText()).contains("2026-05-12", "10,000원");
+        var zero = chat("zero", "2026년 6월 19일 매출", false);
+        assertThat(zero.path("answer").asText()).contains("순매출은 0원");
+        var missing = chat("missing", "2024년 7월 3일 매출", false);
+        assertThat(missing.path("answer").asText())
+                .contains("2025-06-18", "확인할 수 없")
+                .doesNotContain("0원");
+        assertThat(missing.at("/sources/0/data/revenue").isMissingNode()).isTrue();
+        String other = sessions.create(new Hotel.CreateSandbox(null, 22L)).sandbox().sandboxId();
+        var may = java.time.LocalDate.parse("2026-05-01");
+        assertThat(reads.statistics(new SandboxContext(other), may, may).totals()).isNull();
+        assertThat(sent).isEmpty();
+        assertThat(ai.sessionCount(s)).isZero();
+    }
+
+    @Test
+    void annualSummaryKeepsHighestLowestAndMonthlyTotalsCompact() throws Exception {
+        addClosedYear();
+        var reply = chat("year", "최근 1년 월별 매출 알려줘", false);
+        var data = reply.at("/sources/0/data");
+        assertThat(data.at("/monthly").size()).isEqualTo(13);
+        assertThat(data.at("/highest/date").asText()).isEqualTo("2026-05-01");
+        assertThat(data.at("/lowest/date").asText()).isEqualTo("2026-05-12");
+        assertThat(
+                        data.at("/monthly")
+                                .valueStream()
+                                .mapToLong(row -> row.path("revenue").asLong())
+                                .sum())
+                .isEqualTo(365L * 190000 + 750000 - 90000)
+                .isEqualTo(data.path("revenue").asLong());
+        assertThat(reply.path("answer").asText()).contains("2025-06", "2026-05", "2026-06");
+        assertThat(sent).isEmpty();
+        responses.add(
+                function("getPeriodStatistics", Map.of("from", "2025-06-18", "to", "2026-06-18")));
+        responses.add(response(Map.of("text", "최고 순매출은 2026-05-01의 940000원입니다.")));
+        var model = chat("compare", "이번 일 년 동안 매출이 유독 튀는 시기를 찾아볼래?", false);
+        assertThat(model.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        assertThat(model.path("answer").asText()).contains("940,000원");
+        assertThat(sent.getLast())
+                .contains("highest", "lowest", "monthly")
+                .doesNotContain("2025-09-17");
+        assertThat(chat("day", "그날 취소는?", false).path("answer").asText())
+                .contains("2026-05-01", "2건");
+        assertThat(sent).hasSize(2);
+    }
+
+    @Test
+    void earlierVirtualDayDoesNotBecomeTodayAtMidnight() throws Exception {
+        chat("day-before", "오늘 매출 얼마야?", false);
+        sql.update("UPDATE hotel.sandbox SET virtual_now='2026-06-19 00:01' WHERE sandbox_id=?", s);
+        assertThat(chat("day-after", "그날 매출은?", false).path("answer").asText())
+                .contains("2026-06-18", "0원");
+        assertThat(chat("today-again", "오늘 매출 얼마야?", false).path("answer").asText())
+                .contains("2026-06-19");
+        assertThat(sent).isEmpty();
+    }
+
     @Test
     void screenOnlySuppliesScopedReferences() throws Exception {
         responses.add(response(Map.of("text", "객실 상태를 확인했어요.")));

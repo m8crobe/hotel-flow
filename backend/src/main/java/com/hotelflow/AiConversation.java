@@ -15,7 +15,14 @@ record AiConversation(Screen screen, String booking, Period sales, Fact fact) {
         PERIOD_SALES
     }
 
-    record Period(LocalDate from, LocalDate to) {}
+    record Period(
+            LocalDate from,
+            LocalDate to,
+            @com.fasterxml.jackson.annotation.JsonIgnore AiStatistics.Measure measure) {
+        Period(LocalDate from, LocalDate to) {
+            this(from, to, AiStatistics.Measure.SALES);
+        }
+    }
 
     record Screen(String page, Integer room, String reservationNo, LocalDate from, LocalDate to) {
         Screen {
@@ -108,6 +115,8 @@ record AiConversation(Screen screen, String booking, Period sales, Fact fact) {
 
     private static Period period(
             String q, List<AiMapper.Turn> history, LocalDate today, Screen screen) {
+        var quick = AiStatistics.resolve(q, today, history, screen);
+        if (quick != null) return quick;
         var day = DAILY_SALES.matcher(q);
         if (day.matches()) {
             try {
@@ -134,21 +143,16 @@ record AiConversation(Screen screen, String booking, Period sales, Fact fact) {
                 && screen.page().equals("stats")
                 && screen.from() != null
                 && !screen.to().isAfter(today)
-                && ChronoUnit.DAYS.between(screen.from(), screen.to()) < 31)
+                && ChronoUnit.DAYS.between(screen.from(), screen.to()) < 366)
             return new Period(screen.from(), screen.to());
         return history.isEmpty() ? null : previousPeriod(history.getLast());
     }
 
     private static Period previousPeriod(AiMapper.Turn previous) {
-        var sources =
-                previous.response()
-                        .path("sources")
-                        .valueStream()
-                        .filter(src -> src.path("tool").asText().equals("getPeriodStatistics"))
-                        .toList();
-        if (sources.size() != 1) return null;
-        var data = sources.getFirst().path("data");
-        if (!data.hasNonNull("from") || !data.hasNonNull("to")) return null;
+        var data = AiStatistics.source(previous);
+        if (data == null) return null;
+        var day = AiStatistics.referenceDate(previous);
+        if (day != null) return new Period(day, day);
         return new Period(
                 LocalDate.parse(data.path("from").asText()),
                 LocalDate.parse(data.path("to").asText()));

@@ -1,0 +1,186 @@
+package com.hotelflow;
+
+import static com.hotelflow.AiConversation.Period;
+import static com.hotelflow.AiDialogue.won;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.time.*;
+import java.util.*;
+import java.util.regex.Pattern;
+
+/** Exact statistical lookups only. Leave open-ended questions to the read-only tools. */
+final class AiStatistics {
+    private AiStatistics() {}
+
+    enum Measure {
+        SALES,
+        HIGHEST,
+        LOWEST,
+        MONTHLY,
+        CANCELLATIONS,
+        BOOKINGS,
+        NO_SHOWS,
+        OCCUPANCY
+    }
+
+    private static final Pattern SIMPLE =
+            Pattern.compile(
+                    "(?:그럼|그러면)?(지난달|저번달|전월|이번달|올해|작년|지난1년|최근1년|최근365일|그기간|그날|어제)?(?:의)?"
+                            + "(월별)?(?:순)?(매출액?)?(?:이|가)?(?:가장|제일)?"
+                            + "(높았던날|높은날|최고액?|많았던날|낮았던날|낮은날|최저액?|적었던날|취소건수|취소|예약건수|노쇼|점유율)?"
+                            + "(?:은|는|이|가|을)?(?:언제야|언제였어|얼마야|몇건이야|알려줘|보여줘)?");
+
+    static Period resolve(
+            String q, LocalDate today, List<AiMapper.Turn> history, AiConversation.Screen screen) {
+        var m = SIMPLE.matcher(q);
+        if (!m.matches()) return null;
+        String range = Objects.toString(m.group(1), "");
+        String detail = Objects.toString(m.group(4), "");
+        if (m.group(3) == null && detail.isEmpty()) return null;
+        var metric =
+                switch (detail) {
+                    case "취소건수", "취소" -> Measure.CANCELLATIONS;
+                    case "예약건수" -> Measure.BOOKINGS;
+                    case "노쇼" -> Measure.NO_SHOWS;
+                    case "점유율" -> Measure.OCCUPANCY;
+                    case "" -> m.group(2) == null ? Measure.SALES : Measure.MONTHLY;
+                    default -> detail.matches("(높|최고|많).*") ? Measure.HIGHEST : Measure.LOWEST;
+                };
+        boolean ranking = metric == Measure.HIGHEST || metric == Measure.LOWEST;
+        if (m.group(2) != null && !detail.isEmpty()) return null;
+        if (m.group(3) == null && !ranking && !range.equals("그날")) return null;
+        if (m.group(3) != null && !ranking && !detail.isEmpty()) return null;
+        if (range.isEmpty() && metric == Measure.SALES) return null;
+        var previous = history.isEmpty() ? null : source(history.getLast());
+        if (m.group(3) == null && ranking) {
+            // A follow-up on a single day must not turn that day into a whole comparison.
+            for (var turn : history.reversed()) {
+                previous = source(turn);
+                if (previous == null || !previous.has("revenue")) return null;
+                if (!previous.path("from").equals(previous.path("to"))) break;
+            }
+            if (previous == null || previous.path("from").equals(previous.path("to"))) return null;
+        }
+        var month = today.withDayOfMonth(1);
+        return switch (range) {
+            case "지난달", "저번달", "전월" -> new Period(month.minusMonths(1), month.minusDays(1), metric);
+            case "이번달" -> metric == Measure.SALES ? null : new Period(month, today, metric);
+            case "어제" -> new Period(today.minusDays(1), today.minusDays(1), metric);
+            case "작년" ->
+                    new Period(
+                            today.withDayOfYear(1).minusYears(1),
+                            today.withDayOfYear(1).minusDays(1),
+                            metric);
+            case "올해" -> new Period(today.withDayOfYear(1), today, metric);
+            case "지난1년", "최근1년", "최근365일" ->
+                    new Period(
+                            range.endsWith("365일") ? today.minusDays(365) : today.minusYears(1),
+                            today.minusDays(1),
+                            metric);
+            case "그날" -> {
+                LocalDate day = history.isEmpty() ? null : referenceDate(history.getLast());
+                yield day == null ? null : new Period(day, day, metric);
+            }
+            default -> {
+                if (previous != null && (range.equals("그기간") || m.group(3) == null))
+                    yield new Period(
+                            LocalDate.parse(previous.path("from").asText()),
+                            LocalDate.parse(previous.path("to").asText()),
+                            metric);
+                if (screen != null
+                        && screen.page().equals("stats")
+                        && screen.from() != null
+                        && !screen.to().isAfter(today))
+                    yield new Period(screen.from(), screen.to(), metric);
+                if (range.equals("그기간")) yield null;
+                yield new Period(today.minusYears(1), today.minusDays(1), metric);
+            }
+        };
+    }
+
+    static JsonNode source(AiMapper.Turn turn) {
+        var found =
+                turn.response()
+                        .path("sources")
+                        .valueStream()
+                        .filter(s -> s.path("tool").asText().equals("getPeriodStatistics"))
+                        .map(s -> s.path("data"))
+                        .filter(d -> d.hasNonNull("from") && d.hasNonNull("to"))
+                        .toList();
+        return found.size() == 1 ? found.getFirst() : null;
+    }
+
+    // Never copy free-form dates from the model. Only refer to verified result dates.
+    static LocalDate referenceDate(AiMapper.Turn turn) {
+        var data = source(turn);
+        if (data == null) {
+            String at = turn.response().at("/metadata/virtualAt").asText();
+            if (turn.response().at("/metadata/reason").asText().equals("REVENUE")
+                    && AiDialogue.revenue(turn.question()) == AiDialogue.Intent.REVENUE_TODAY
+                    && !at.isBlank()) return LocalDateTime.parse(at).toLocalDate();
+            return null;
+        }
+        if (!data.has("revenue")) return null;
+        if (data.hasNonNull("selectedDate"))
+            return LocalDate.parse(data.path("selectedDate").asText());
+        if (data.path("from").equals(data.path("to")))
+            return LocalDate.parse(data.path("from").asText());
+        Set<String> days = new HashSet<>();
+        for (var key : List.of("highest", "lowest")) {
+            String date = data.path(key).path("date").asText();
+            if (!date.isBlank()
+                    && turn.response().at("/metadata/reason").asText().equals("OK")
+                    && turn.response().path("answer").asText().contains(date)) days.add(date);
+        }
+        return days.size() == 1 ? LocalDate.parse(days.iterator().next()) : null;
+    }
+
+    static String answer(Period query, AiReadService.Period report) {
+        var totals = report.totals();
+        var first = report.coverage().from();
+        if (totals == null) return "이 가상 호텔의 운영 통계는 " + first + "부터 제공되어 요청하신 기간은 확인할 수 없습니다.";
+        boolean partial = query.from().isBefore(first);
+        LocalDate from = partial ? first : query.from();
+        String span = from.equals(query.to()) ? from.toString() : from + " ~ " + query.to();
+        String result =
+                switch (query.measure()) {
+                    case HIGHEST, LOWEST -> {
+                        boolean high = query.measure() == Measure.HIGHEST;
+                        var value = high ? totals.highest() : totals.lowest();
+                        yield " 중 순매출이 가장 "
+                                + (high ? "높았던" : "낮았던")
+                                + " 날은 "
+                                + value.date()
+                                + "로, "
+                                + won(value.revenue())
+                                + "입니다.";
+                    }
+                    case CANCELLATIONS -> "에 접수된 예약 중 " + totals.cancelled() + "건이 취소됐습니다.";
+                    case BOOKINGS -> " 예약 접수는 " + totals.reservations() + "건입니다.";
+                    case NO_SHOWS -> " 노쇼 확정은 " + totals.noShows() + "건입니다.";
+                    case OCCUPANCY ->
+                            String.format(
+                                    Locale.ROOT,
+                                    " 평균 점유율은 %.1f%%입니다.",
+                                    totals.averageOccupancy() * 100);
+                    case MONTHLY -> {
+                        var months = new StringJoiner(", ");
+                        for (var month : totals.monthly())
+                            months.add(month.month() + " " + won(month.revenue()));
+                        yield " 월별 순매출은 "
+                                + (months.length() == 0 ? won(totals.revenue()) : months.toString())
+                                + "입니다.";
+                    }
+                    case SALES ->
+                            " 순매출은 "
+                                    + won(totals.revenue())
+                                    + "입니다. 총결제액은 "
+                                    + won(totals.periodGrossRevenueKrw())
+                                    + ", 환불액은 "
+                                    + won(totals.periodRefundKrw())
+                                    + "입니다.";
+                };
+        return (partial ? "기록이 있는 기간만 집계했습니다. " : "") + span + result;
+    }
+}

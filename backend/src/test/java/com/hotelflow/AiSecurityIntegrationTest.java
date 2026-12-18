@@ -395,7 +395,7 @@ AND guest_name LIKE ? AND special_request LIKE ?
         for (var invalidTool :
                 List.of(
                         Map.entry(PERIOD, "{\"from\":\"2026-06-18\",\"to\":\"2026-06-01\"}"),
-                        Map.entry(PERIOD, "{\"from\":\"2026-05-01\",\"to\":\"2026-06-18\"}"),
+                        Map.entry(PERIOD, "{\"from\":\"2025-06-17\",\"to\":\"2026-06-18\"}"),
                         Map.entry(
                                 AVAILABILITY,
                                 "{\"arrival\":\"2026-06-18\",\"departure\":\"2026-07-20\",\"guestCount\":2}"),

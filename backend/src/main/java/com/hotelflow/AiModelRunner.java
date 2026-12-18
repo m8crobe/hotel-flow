@@ -224,7 +224,11 @@ class AiModelRunner {
                                     base,
                                     route == PAID ? safety.reservation(q) : null,
                                     json);
-            if (frame == null && operational) tools.getOperationsSummary();
+            // The historical tool already supplies period figures and coverage.
+            if (frame == null
+                    && operational
+                    && AiDialogue.revenue(question) != AiDialogue.Intent.REVENUE_PERIOD)
+                tools.getOperationsSummary();
             if (route == FREE && frame == null && no != null) {
                 var steps = reads.trace(context, no);
                 if (steps.isEmpty()) {
@@ -281,6 +285,7 @@ class AiModelRunner {
                         && !answer.contains("알 수 없")
                         && !answer.endsWith("?")
                         && sources.size() == 1
+                        && sources.getFirst().tool().equals("getOperationsSummary")
                         && analysis) {
                     answer = AiDialogue.direct(query.input(), base, sources, answer);
                 }
@@ -412,28 +417,24 @@ class AiModelRunner {
         String text;
         if (conversation.fact() == AiConversation.Fact.PERIOD_SALES) {
             var span = conversation.sales();
-            var sales = facts.sales();
+            var report = facts.sales();
             String label =
                     span.from().equals(span.to())
                             ? span.from().toString()
                             : span.from() + " ~ " + span.to();
-            sources.add(
-                    new Source(
-                            "S1",
-                            "getPeriodStatistics",
-                            label,
-                            at.virtualNow(),
-                            json.valueToTree(sales)));
-            text =
-                    label
-                            + " 순매출은 "
-                            + AiDialogue.won(sales.revenue())
-                            + "입니다. 총결제액은 "
-                            + AiDialogue.won(sales.periodGrossRevenueKrw())
-                            + ", 환불액은 "
-                            + AiDialogue.won(sales.periodRefundKrw())
-                            + "입니다.";
-            reason = "REVENUE";
+            com.fasterxml.jackson.databind.node.ObjectNode evidence = json.valueToTree(report);
+            if (report.totals() != null) {
+                var point =
+                        switch (span.measure()) {
+                            case HIGHEST -> report.totals().highest();
+                            case LOWEST -> report.totals().lowest();
+                            default -> null;
+                        };
+                if (point != null) evidence.put("selectedDate", point.date().toString());
+            }
+            sources.add(new Source("S1", "getPeriodStatistics", label, at.virtualNow(), evidence));
+            text = AiStatistics.answer(span, report);
+            reason = report.totals() == null ? "NO_STATISTICS" : "PERIOD_STATISTICS";
         } else {
             var selected = facts.selected();
             var actor = AiDialogue.bookingActor(query.input());

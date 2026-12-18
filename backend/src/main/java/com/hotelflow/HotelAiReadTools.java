@@ -232,7 +232,10 @@ final class HotelAiReadTools {
         return result;
     }
 
-    @Tool(description = "과거부터 가상 오늘까지 from, to(YYYY-MM-DD), 양 끝 포함 최대 31일 점유율과 취소율, 매출")
+    @Tool(
+            description =
+                    "기간 통계 from,to(YYYY-MM-DD) 양 끝 포함 최대 366일, 가상 오늘까지. 매출·예약·취소·노쇼·점유율, 일 순매출"
+                        + " 최고/최저일(highest/lowest), 여러 달이면 월별 집계. 동률은 첫날")
     public String getPeriodStatistics(String from, String to) {
         return add("getPeriodStatistics", "기간 통계", reads.statistics(context, date(from), date(to)));
     }

@@ -102,6 +102,8 @@ const reasons: Record<string, string> = {
   WHY_NAME: '호텔명 안내',
   WHY_PRICE: '객실 요금 안내',
   REVENUE: '순매출 조회',
+  NO_STATISTICS: '통계 보유 기간 밖',
+  PERIOD_STATISTICS: '기간 통계 조회',
   REVENUE_REASON: '순매출 계산 기준',
   OCCUPANCY: '점유율 조회',
   ROOM_COUNT: '전체 객실 수 조회',
@@ -144,6 +146,8 @@ export function replyBadge(m: Answer['metadata']) {
     case 'HOTEL_LOCATION':
       return '호텔 정보'
     case 'REVENUE':
+    case 'NO_STATISTICS':
+    case 'PERIOD_STATISTICS':
     case 'REVENUE_REASON':
     case 'VACANCY':
     case 'OCCUPANCY':
