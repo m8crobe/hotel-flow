@@ -403,7 +403,10 @@ class AiModelRunner {
             case "KILL_SWITCH" -> "운영자가 AI 답변을 잠시 중단했습니다. 기본 호텔 정보와 운영 수치는 계속 조회할 수 있어요.";
             case "UNAVAILABLE" ->
                     "현재 연결된 AI 모델이 없어 이 질문을 해석하기 어려워요. 호텔 시각, 점유율, 매출 등은 바로 조회할 수 있어요.";
-            case "HTTP_429", "COOLDOWN", "DAILY_LIMIT" -> "AI 호출 한도에 도달했어요. 기본 조회는 계속 이용할 수 있어요.";
+            case "PROVIDER_DNS", "PROVIDER_TLS", "PROVIDER_ERROR" ->
+                    "호텔 서버에서 AI 서비스에 연결하지 못했어요. 호텔 시각, 매출, 객실 수는 바로 확인할 수 있어요.";
+            case "COOLDOWN" -> "AI 호출을 잠시 쉬고 있어요. 기본 조회는 계속 이용할 수 있어요.";
+            case "HTTP_429", "DAILY_LIMIT" -> "AI 호출 한도에 도달했어요. 기본 조회는 계속 이용할 수 있어요.";
             default -> "이번 질문에 대한 AI 답변을 받지 못했어요. 잠시 후 다시 시도해 주세요.";
         };
     }
@@ -601,7 +604,7 @@ class AiModelRunner {
                 String reason = errorCode(failure);
                 AiCallMetrics.from(null).warn(usage.calls, reason);
                 guard.settle(ticket, 0, 0, elapsed(start), reason);
-                usage.uncertain = true;
+                usage.uncertain |= !AiBudgetGuardService.beforeSend(reason);
                 usage.reason = reason;
                 return null;
             }
@@ -722,9 +725,12 @@ class AiModelRunner {
         return null;
     }
 
-    private static String errorCode(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause())
+    static String errorCode(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof ApiException api && api.code() == 429) return "HTTP_429";
+            if (cause instanceof java.net.UnknownHostException) return "PROVIDER_DNS";
+            if (cause instanceof javax.net.ssl.SSLHandshakeException) return "PROVIDER_TLS";
+        }
         return "PROVIDER_ERROR";
     }
 

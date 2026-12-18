@@ -114,6 +114,8 @@ const reasons: Record<string, string> = {
   VACANCY: '공실 조회',
   HTTP_429: '공급자 요청 한도 초과',
   PROVIDER_ERROR: '공급자 연결 오류',
+  PROVIDER_DNS: 'AI 서비스 주소 확인 실패',
+  PROVIDER_TLS: 'AI 서비스 보안 연결 실패',
   DAILY_LIMIT: '일일 한도 도달',
   INPUT_BLOCKED: '보호 정보 또는 변경 요청',
   OUT_OF_SCOPE: '호텔 운영 범위 외 질문',

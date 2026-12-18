@@ -139,16 +139,22 @@ class AiBudgetGuardService {
         return true;
     }
 
+    // Only failures before the HTTP request can safely release a hold without token counts.
+    static boolean beforeSend(String reason) {
+        return reason.equals("PROVIDER_DNS") || reason.equals("PROVIDER_TLS");
+    }
+
     @Transactional
     long settle(Ticket t, int input, int output, long ms, String result) {
         ledger.lock();
-        boolean known = input > 0 && output > 0;
+        boolean unsent = beforeSend(result) && input == 0 && output == 0;
+        boolean known = unsent || (input > 0 && output > 0);
         Long actual = known ? t.price().cost(input, output) : null;
         int changed =
                 ledger.finish(
                         t.id(),
                         "SENDING",
-                        known ? "SETTLED" : "UNKNOWN",
+                        unsent ? "VOID" : known ? "SETTLED" : "UNKNOWN",
                         known ? input : null,
                         known ? output : null,
                         actual,
@@ -160,7 +166,10 @@ class AiBudgetGuardService {
         boolean immediate = result.equals("HTTP_429") || result.equals("USAGE_MISSING");
         // Do not penalize harmless answer formatting. Invalid tool requests remain rate protected.
         boolean failed =
-                immediate || result.equals("PROVIDER_ERROR") || result.equals("AI_TOOL_REJECTED");
+                immediate
+                        || unsent
+                        || result.equals("PROVIDER_ERROR")
+                        || result.equals("AI_TOOL_REJECTED");
         ledger.recordOutcome(t.route(), failed, immediate);
         ledger.decision(t.request(), t.route().name(), result);
         return known ? actual : 0;

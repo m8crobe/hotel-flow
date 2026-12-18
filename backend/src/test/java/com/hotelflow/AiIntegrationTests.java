@@ -159,6 +159,29 @@ class AiIntegrationTests {
     }
 
     @Test
+    void connectionFailureReleasesOnlyUnsentRequestsOnce() {
+        var dns =
+                AiModelRunner.errorCode(
+                        new RuntimeException(new java.net.UnknownHostException("private")));
+        var tls = AiModelRunner.errorCode(new javax.net.ssl.SSLHandshakeException("private"));
+        var timeout = AiModelRunner.errorCode(new java.net.SocketTimeoutException("private"));
+        assertThat(List.of(dns, tls, timeout))
+                .containsExactly("PROVIDER_DNS", "PROVIDER_TLS", "PROVIDER_ERROR");
+        for (var error : List.of(dns, tls, timeout)) {
+            String id = guard.admit(s, "hash", error, "fp").request();
+            var ticket = guard.reserve(s, id, pref, PAID, 5000).ticket();
+            assertThat(guard.dispatch(ticket, s, pref, "[]")).isTrue();
+            guard.settle(ticket, 0, 0, 5, error);
+            guard.settle(ticket, 0, 0, 5, error);
+            assertThat(ledger.state().reserved())
+                    .isEqualTo(error.equals(timeout) ? ticket.estimate() : 0L);
+            assertThat(ledger.state().spent()).isZero();
+        }
+        assertThat(ledger.unknown(ledger.state().period())).isOne();
+        assertThat(ledger.state().paidUntil()).isNotNull();
+    }
+
+    @Test
     void onlyOneConcurrentHoldAndSingleSettlement() throws Exception {
         long estimate = settings.price("test-paid", PAID).reserve(10000, 1024);
         long spent = settings.limit() - estimate;
