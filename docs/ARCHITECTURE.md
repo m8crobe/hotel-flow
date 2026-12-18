@@ -168,6 +168,12 @@ erDiagram
 
 오류 응답에는 안정적인 `code`와 사용자에게 보여 줄 한국어 `message`를 함께 담는다. 예를 들어 `ROOM_NOT_READY`이면 도착 기록을 보존하고 입실을 대기한다. `SANDBOX_INVALID_OR_EXPIRED`이면 새 세션을 발급받는다. 서버는 만료된 토큰으로 들어온 업무 요청을 새 체험에 자동 재실행하지 않는다.
 
+### 초기 가상 통계와 조회 범위
+
+Flyway V13은 `hotel.sandbox.initialized_on`과 `hotel.simulation_daily_history(sandbox_id, day)`를 추가한다. 이전 세션에는 이관 시의 가상 날짜를 저장하고 조회 시 더 오래된 거래·이벤트를 함께 확인한다. 새 세션에서는 대량 INSERT 한 번으로 마감된 가상 통계를 넣고 샌드박스 삭제 시 함께 정리한다. 같은 날짜에 초기 집계와 상세 원장이 중복 생성되지 않도록 [시드 경계](SIMULATION.md#초기-과거-통계)를 나눈다.
+
+운영 통계의 `historicalDays`는 각 구간에 포함된 초기 집계 일수다. 차트와 AI 분석은 일별 합계를 활용하고 월별 값은 해당 기간에 맞춰 계산한다. 누적·월 매출은 초기 가상 매출과 실제 시뮬레이션 거래를 합한다. 예약 목록·주체별 예약 통계·결제 원장·이벤트와 개별 예약 추적은 상세 기록만 조회한다. AI 통계에서 `coverage.from`은 최초 통계일, `detailFrom`은 상세 기록 시작일이다. 보유 기간 밖이면 금액 필드를 생략한다.
+
 ### 운영 조회 기준
 
 - 요약은 읽기 전용 REPEATABLE READ 트랜잭션으로 조회한다. `workload`에서 오늘 입퇴실 예정은 각각 미입실 확정 예약과 퇴실 예정 재실 건수다. 실제 입퇴실 건수는 별도다. 평균 청소 대기 시간은 작업을 시작한 건의 등록부터 시작까지 걸린 분이다.
@@ -175,7 +181,7 @@ erDiagram
 - 운영 예약 목록은 이름·메모를 제외한다. `view`는 ALL, ARRIVAL, DEPARTURE, IN_HOUSE, NO_SHOW, OVERDUE 중 하나다. `date`는 입퇴실 예정 조회에서만 받으며 기본값은 가상 오늘이다. OVERDUE는 실제 퇴실 전까지만 표시한다.
 - 날짜 구간은 서울 기준 양 끝 날짜를 포함하며 최대 366일이다. 모든 통계는 미래를 허용하지 않는다. 과거 점유율은 다음 날 00시 직전의 재실 수를 전체 객실 수로 나눈다. 오늘은 현재 가상 시각을 사용한다. 순매출은 거래 발생일에 결제·추가 결제를 더하고 환불을 뺀다. 취소율은 해당 날짜 생성 예약 중 현재 CANCELLED인 비율이다. 다음 날 취소하면 전날 취소율이 바뀌고 환불은 다음 날 매출에 반영된다.
 - `DashboardMapper.statistics`는 객실 점유, 거래, 예약 및 노쇼를 샌드박스별 일 단위로 집계한 뒤 기간별로 묶는다. 사건이 없는 날도 포함한다. `period` 라벨은 YYYY-MM-DD, YYYY-MM, YYYY-Q1~Q4, YYYY 중 하나이며 `date`와 `endDate`는 조회 범위에 포함된 실제 시작일·종료일이다.
-- `occupied`와 `occupancyRate`는 일평균 점유 객실 수와 일평균 점유율이다. `payments`는 결제 및 추가 결제 합계, `refunds`는 환불 합계, `revenue`는 두 값의 차다. `reservations`에 현장 방문도 포함한다. `cancellationRate`는 기간 전체의 `cancelled / reservations`이며 분모가 0이면 0이다. 두 비율은 0~1로 전송한다. `noShows`는 해당 기간에 성공한 NO_SHOW 확정 사건 수다. AI 통계는 기존 31일 조회 제한을 유지한다.
+- `occupied`와 `occupancyRate`는 일평균 점유 객실 수와 일평균 점유율이다. `payments`는 결제 및 추가 결제 합계, `refunds`는 환불 합계, `revenue`는 두 값의 차다. `reservations`에 현장 방문도 포함한다. `cancellationRate`는 기간 전체의 `cancelled / reservations`이며 분모가 0이면 0이다. 두 비율은 0~1로 전송한다. `noShows`는 해당 기간에 성공한 NO_SHOW 확정 사건 수다. AI 통계도 1회에 최대 366일을 조회한다. 개별 예약 조회에는 이 기간 제한을 적용하지 않는다.
 
 업무 상태를 바꾸는 예약·입퇴실·시설·시계 명령에는 `Idempotency-Key`가 필요하다. 점유율은 점유 객실 수 / 전체 물리 객실 수, 취소율은 CANCELLED 건수 / 전체 예약 건수다. 분모가 0이면 0이다. 세션을 교체하는 초기화에는 요청 키를 요구하지 않는다. AI와 관리자 API는 [AI 설계](AI_DESIGN.md)를 따른다.
 

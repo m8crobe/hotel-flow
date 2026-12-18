@@ -1,5 +1,25 @@
 # 검수 기록
 
+## 가상 호텔 정보와 기간 통계
+
+2026-12-18 · F01·F07·F09·N01·N03·N04. 새 테스트에 실제 PostgreSQL 17과 모의 Gemini HTTP 응답을 사용했다. 외부 모델의 실제 답변 품질과 청구 비용은 측정하지 않았다.
+
+| 검증 | 테스트와 확인 항목 |
+|---|---|
+| 가상 호텔의 미등록 정보 | `virtualProfileKeepsFreeFollowUpsSeparateFromZeroResults`에서 호텔명을 바꾼 뒤 위치·운영 연수·수영장·객실 수·고장 객실을 이어서 조회했다. 무료 모델 요청의 가상 호텔 지침과 이전 주제 코드, 호텔명과 이전 질문 원문 제외, 로컬 조회와 모델 호출 횟수를 확인했다. |
+| 연간 통계 정합성 | `seededYearIsIsolatedDeterministicAndDoesNotDuplicateTheLedger`에서 기본 가상 날짜 이전의 집계 362일과 상세 이력 3일, 당일을 조회했다. 일별·월별·누적 금액 일치, 다른 시드·샌드박스 격리, 같은 시드 복원과 이전 통계 삭제를 확인했다. |
+| 통계 문맥 | `archivedRevenueAndFollowUpsUseVerifiedDatesAndCurrentSandboxOnly`와 `earlierVirtualDayDoesNotBecomeTodayAtMidnight`에서 월과 날짜가 바뀐 뒤에도 직전 기준일의 취소·환불과 원래 비교 월의 최저일을 조회했다. 보유한 0원과 이력 밖의 미확인 금액을 구별했다. |
+| 도구 범위 | `annualSummaryKeepsHighestLowestAndMonthlyTotalsCompact`에서 월별 합계와 일별 극값, 366일 조회, 모의 모델의 원화 답변과 그날 후속 질문을 확인했다. `AiSecurityIntegrationTest`에서 역순 날짜와 367일 요청을 차단했다. |
+
+### 빌드와 로컬 HTTP 검증
+
+- `backend/`에서 외부 키를 비우고 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify`를 실행했다. JUnit 147건 통과, 실패·오류·건너뜀 0건이다. AI 통합 49건, AI 보안 16건, 시뮬레이션 11건, 호텔 통합 57건을 포함한다. PostgreSQL 17에 Flyway V13 적용을 확인했다.
+- 데스크톱의 임시 입력 설정과 분리한 프런트엔드 소스 복사본에서 `npm ci --prefer-offline --no-audit --no-fund && npm run build`를 실행했다. TypeScript 검사와 Vite 프로덕션 빌드가 통과했다. 이번 검증에는 브라우저 조작이 포함되지 않았다.
+- 새 PostgreSQL 17과 빌드한 Spring Boot JAR에서 자동 진행을 끄고 시드 42, 가상 시각 2026-06-18 15시, 기본 시드 그룹 1개로 검증했다. 같은 세션에서 호텔명을 ‘호텔 짱’으로 수정하고 이름·위치·운영 연수·수영장·객실 수와 통계 5건을 차례로 질문했다. 이름과 25실을 확인했고 나머지 호텔 속성은 등록된 정보가 부족하다고 답했다. 키를 비운 이 실행에서 답변 10건의 입력·출력 토큰과 추정 비용은 모두 0이었다.
+- 지난달 최고 매출일은 5월 22일 4,380,000원이었다. ‘그날 취소는?’에 그날 접수된 예약 중 1건, ‘그럼 제일 낮았던 날은?’에 같은 달 20일 1,710,000원으로 답했다. 일별 통계 API로 최고·최저일과 취소 건수를 대조했다. 2023년 3월 17일은 자료가 없다고 답했다.
+- 2025-06-18~2026-06-17의 일별 합계와 월별 합계는 순매출 1,110,859,900원으로 일치했다. 공백을 제외한 UTF-8 JSON 기준으로 일별 통계 365행은 91,853바이트, 월별·극값을 담은 연간 근거는 1,975바이트였다. 모델의 토큰 수나 비용 절감률은 별도 측정이 필요하다.
+- 첫 `POST /api/sandboxes`가 1,512ms로 1.5초 목표를 넘었다. 상품별로 기간 요금을 한 번에 계산하고 일별 행을 일괄 저장한 뒤 새 서버에서 측정한 4회는 순서대로 1,006·426·341·904ms였다. 로컬 단일 클라이언트 기준이며 배포 환경의 지연 시간은 미확인이다.
+
 ## 예약·기간 대화와 Gemini 경로 검증
 
 2026-12-18 · F09·F10·N01·N04. 검증 환경은 로컬 Spring, PostgreSQL 17 Testcontainers, Chromium이다. 운영 서버 로그나 과거 공급자 응답을 재생하지 않았다.
