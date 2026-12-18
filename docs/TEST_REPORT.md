@@ -1,5 +1,16 @@
 # 검수 기록
 
+## 모델 연결과 짧은 후속 질문
+
+2026-12-18 · F09·F10. 데스크톱 체험의 이전 15건 중 10건은 모델 사용 불가, 4건은 인사, 1건은 서버 매출 조회였다. 이때 Gemini 호출은 0건이었다. 자동 검증용 프로세스에 빈 키와 전환 기준 0을 지정한 것이 원인이었다.
+
+- `backend/`에서 외부 모델 키를 비우고 `./mvnw -o -Dspring.test.context.cache.maxSize=1 clean verify` 실행 결과 151건 모두 통과했다. AI 통합 52건, AI 보안 16건, 시뮬레이션 11건, 호텔 통합 58건을 포함하며 실패·오류·건너뜀은 0건이다.
+- `desktopConversationKeepsMetricWhenOnlyTheDateChanges`에서 인사, 점유율의 뜻과 계산, 가상 시각, 오늘 매출 → 내일 → 어제 → 지난달을 확인했다. 첫 실행에서는 과거 이력이 없는 테스트 호텔에 0원을 기대해 실패했다. 과거 결제 200,000원과 환불 10,000원이 있는 테스트 자료를 사용해 전날 순매출 190,000원을 검증했다.
+- `dateFollowUpSurvivesEarlierOfflineRepliesButNotATopicChange`에서 이전 모델 장애 직후의 날짜 질문과 주제 이탈을 확인했다. `freeModelGetsPreviousMetricWithoutReplayingQuestionsOrRevivingOldSales`에서 무료 모델로 전달한 지표와 과거 원문 제외를 확인했다. `missingModelIsNotReportedAsMissingHotelData`에서 키 미설정 시 연결 안내를 검증했다.
+- 실제 로컬 HTTP 검증에서 가상 시각 2026-06-18 15시, 시드 42를 사용했다. 오늘 순매출 30,000원 → 내일 미확정 → 어제 1,712,000원 → 지난달 91,401,000원으로 이어졌다. 인사·점유율 설명·계산·가상 시각 포함 8건의 모델 입력 토큰은 모두 0이었다.
+- 프런트엔드 복사본에서 `npm ci --prefer-offline --no-audit --no-fund`와 `npm run build`가 통과했다. Chromium에서 `python3 tests/ai.py`로 키가 없는 서버의 기본 조회 표시와 연속 질문, 모의 유료·무료 전환, 전체 채팅과 모바일 레이아웃을 검증했다. 누적 매출 검사는 초기 가상 통계가 포함될 때의 문구도 허용하며 원화 금액을 검사한다.
+- 데스크톱에서 기존 대화와 모델 선택 복원을 확인했다. Google 모델 정보 조회에서 유료 Hydrogen과 무료 Flash Lite 모두 HTTP 200과 `generateContent` 지원을 확인했다. 이번 검증에서 사용자 대화를 외부 모델로 재전송하거나 유료 답변 품질·비용을 측정하지 않았다.
+
 ## 가상 호텔 정보와 기간 통계
 
 2026-12-18 · F01·F07·F09·N01·N03·N04. 새 테스트에 실제 PostgreSQL 17과 모의 Gemini HTTP 응답을 사용했다. 외부 모델의 실제 답변 품질과 청구 비용은 측정하지 않았다.
