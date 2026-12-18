@@ -199,6 +199,7 @@ export function Payments() {
   )
 }
 type Period = Daily & {
+  historicalDays: number
   period: string
   endDate: string
   cancellationRate: number
@@ -329,6 +330,8 @@ export function Stats() {
         </div>
         <p className="range">
           {from} ~ {day} · 선택한 기간에 포함된 날짜만 집계합니다.
+          {value?.some((row) => row.historicalDays > 0) &&
+            ' 초기 가상 통계가 포함됩니다. 해당 기간은 일별 집계만 제공하며 개별 예약과 결제 내역은 없습니다.'}
         </p>
         {!value ? (
           <Pending error={error} />
@@ -367,6 +370,7 @@ export function Stats() {
         <Modal title={detail.period + ' 운영 지표'} close={() => open(undefined)}>
           <p>
             {detail.date} ~ {detail.endDate}
+            {detail.historicalDays > 0 && ` · 초기 가상 통계 ${detail.historicalDays}일 포함`}
           </p>
           <Facts
             items={Object.fromEntries(

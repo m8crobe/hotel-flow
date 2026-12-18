@@ -84,6 +84,20 @@ WHERE v.sandbox_id=#{s} ORDER BY v.staff_id
 """)
     List<Staff> staff(String s);
 
+    record Coverage(LocalDate from, LocalDate detailFrom) {}
+
+    @Select("""
+        WITH bounds AS (
+            SELECT (SELECT min(day) FROM hotel.simulation_daily_history WHERE sandbox_id=#{s}) archive_from,
+                   least(initialized_on, virtual_now::date,
+                      (SELECT min(virtual_at)::date FROM hotel.domain_event_log WHERE sandbox_id=#{s}),
+                      (SELECT min(paid_at)::date FROM hotel.payment_transaction WHERE sandbox_id=#{s})) detail_from
+            FROM hotel.sandbox WHERE sandbox_id=#{s}
+        )
+        SELECT least(archive_from, detail_from) AS "from", detail_from FROM bounds
+        """)
+    Coverage coverage(String s);
+
     // Past occupancy is the state immediately before the next midnight. For the current
     // day all entries and exits up to the virtual clock are reflected in the stay rows.
     @Select(
@@ -114,20 +128,25 @@ WITH days AS (
       ON r.sandbox_id=e.sandbox_id AND r.reservation_no=e.reservation_no
     WHERE e.sandbox_id=#{s} AND e.result='SUCCESS' AND e.event_type IN ('RESERVED','WALK_IN','NO_SHOW')
       AND e.virtual_at>=#{from} AND e.virtual_at<#{to}::date+1 GROUP BY e.virtual_at::date
+), combined AS (
+    SELECT a.day,coalesce(h.occupied,a.occupied) AS occupied,
+           coalesce(h.payments,b.payments,0) AS payments,coalesce(h.refunds,b.refunds,0) AS refunds,
+           coalesce(h.reservations,c.total,0) AS reservations,
+           coalesce(h.cancelled,c.cancelled,0) AS cancelled,coalesce(h.no_shows,c.no_shows,0) AS no_shows,
+           h.day IS NOT NULL AS historical
+    FROM stays a LEFT JOIN sales b USING(day) LEFT JOIN activity c USING(day)
+    LEFT JOIN hotel.simulation_daily_history h ON h.sandbox_id=#{s} AND h.day=a.day
 ), periods AS (
     SELECT to_char(a.day,#{pattern}) AS period, min(a.day) AS date, max(a.day) AS end_date,
            avg(a.occupied)::float8 AS occupied,
            coalesce(avg(a.occupied::float8/nullif(i.rooms,0)),0) AS occupancy_rate,
-           coalesce(sum(b.payments),0)::bigint AS payments,
-           coalesce(sum(b.refunds),0)::bigint AS refunds,
-           coalesce(sum(c.total),0)::bigint AS reservations,
-           coalesce(sum(c.cancelled),0)::bigint AS cancelled,
-           coalesce(sum(c.no_shows),0)::bigint AS no_shows
-    FROM stays a CROSS JOIN inventory i LEFT JOIN sales b USING(day) LEFT JOIN activity c USING(day)
-    GROUP BY 1
+           sum(payments)::bigint AS payments, sum(refunds)::bigint AS refunds,
+           sum(reservations)::bigint AS reservations, sum(cancelled)::bigint AS cancelled,
+           sum(no_shows)::bigint AS no_shows, count(*) FILTER (WHERE historical)::int AS historical_days
+    FROM combined a CROSS JOIN inventory i GROUP BY 1
 )
 SELECT period,date,end_date,occupied,occupancy_rate,payments,refunds,payments-refunds AS revenue,
-       reservations,cancelled,coalesce(cancelled::float8/nullif(reservations,0),0) AS cancellation_rate,no_shows
+       reservations,cancelled,coalesce(cancelled::float8/nullif(reservations,0),0) AS cancellation_rate,no_shows,historical_days
 FROM periods ORDER BY date
 """)
     List<PeriodStats> statistics(String s, LocalDate from, LocalDate to, String pattern);

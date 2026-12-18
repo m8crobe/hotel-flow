@@ -86,7 +86,8 @@ final class Dashboard {
             long reservations,
             long cancelled,
             double cancellationRate,
-            long noShows) {}
+            long noShows,
+            int historicalDays) {}
 
     record Slot(
             String reservationNo,

@@ -53,6 +53,8 @@ class HotelIntegrationTests {
 
     @Autowired SandboxService sessions;
     @Autowired SandboxMapper boxes;
+    @Autowired DashboardMapper stats;
+    @Autowired AiMapper ai;
     @Autowired BookingService service;
     @Autowired BookingMapper bookings;
     @Autowired OperationsMapper ops;
@@ -502,7 +504,8 @@ class HotelIntegrationTests {
 
     @Test
     void sameSeedBuildsConsistentInitialHistory() {
-        SeedDataGenerator generator = new SeedDataGenerator(service, bookings, clock, boxes, 2);
+        SeedDataGenerator generator =
+                new SeedDataGenerator(service, bookings, clock, boxes, rooms, 2);
         SandboxService seeded =
                 new SandboxService(
                         boxes,
@@ -528,6 +531,56 @@ class HotelIntegrationTests {
             assertThat(bookings.balance(a, r.reservationNo()))
                     .isEqualTo(r.status() == Status.CANCELLED ? 0 : r.bill());
         }
+    }
+
+    @Test
+    void seededYearIsIsolatedDeterministicAndDoesNotDuplicateTheLedger() {
+        var tx =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        var seeded =
+                new SandboxService(
+                        boxes,
+                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, 1),
+                        new SandboxPolicy(Duration.ofDays(14), 100),
+                        2,
+                        "2026-06-18T15:00:00");
+        var a = tx.execute(t -> seeded.create(new CreateSandbox(null, 42L))).sandbox();
+        var b = tx.execute(t -> seeded.create(new CreateSandbox(null, 43L))).sandbox();
+        var from = today.minusYears(1);
+        var id = a.sandboxId();
+        var daily = stats.daily(id, from, today);
+        assertThat(stats.coverage(id))
+                .isEqualTo(new DashboardMapper.Coverage(from, today.minusDays(3)));
+        assertThat(daily).hasSize(366);
+        assertThat(daily.subList(0, 362))
+                .allMatch(
+                        d ->
+                                d.historicalDays() == 1
+                                        && d.revenue() == d.payments() - d.refunds()
+                                        && d.occupied() <= 25
+                                        && d.occupied() + d.cancelled() <= d.reservations());
+        assertThat(daily.subList(362, 366)).allMatch(d -> d.historicalDays() == 0);
+        assertThat(stats.daily(b.sandboxId(), from, today)).isNotEqualTo(daily);
+        assertThat(stats.daily(s, from, today))
+                .allMatch(d -> d.historicalDays() == 0 && d.revenue() == 0);
+        long total = daily.stream().mapToLong(Dashboard.PeriodStats::revenue).sum();
+        var monthly = stats.statistics(id, from, today, Dashboard.Granularity.MONTHLY.pattern);
+        assertThat(monthly).hasSize(13);
+        assertThat(monthly.stream().mapToLong(Dashboard.PeriodStats::revenue).sum())
+                .isEqualTo(total);
+        assertThat(bookings.metrics(id).revenue()).isEqualTo(total);
+        var revenue = ai.revenue(id, a.virtualNow());
+        assertThat(revenue.totalNetRevenueKrw()).isEqualTo(total);
+        assertThat(revenue.monthNetRevenueKrw()).isEqualTo(monthly.getLast().revenue());
+        var reset = tx.execute(t -> seeded.restart(id, true)).sandbox();
+        assertThat(stats.daily(reset.sandboxId(), from, today)).isEqualTo(daily);
+        assertThat(
+                        sql.queryForObject(
+                                "select count(*) from hotel.simulation_daily_history where"
+                                    + " sandbox_id=?",
+                                Integer.class,
+                                id))
+                .isZero();
     }
 
     @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
@@ -874,7 +927,7 @@ class HotelIntegrationTests {
         var seeded =
                 new SandboxService(
                         boxes,
-                        new SeedDataGenerator(service, bookings, clock, boxes, 1),
+                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, 1),
                         policy,
                         2,
                         "2026-06-18T15:00:00");
@@ -1254,7 +1307,7 @@ FROM hotel.sandbox WHERE sandbox_id=?
         var reduced =
                 new SandboxService(
                         boxes,
-                        new SeedDataGenerator(service, bookings, clock, boxes, 0),
+                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, 0),
                         new SandboxPolicy(Duration.ofDays(14), 1),
                         2,
                         "2026-06-18T15:00:00");

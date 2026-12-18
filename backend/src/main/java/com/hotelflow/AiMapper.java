@@ -20,6 +20,12 @@ WITH ledger AS (
          CASE WHEN kind='REFUND' THEN -amount ELSE amount END AS net
   FROM hotel.payment_transaction
   WHERE sandbox_id=#{s} AND paid_at <= #{now}
+  UNION ALL
+  SELECT h.day::timestamp, prior.kind, prior.amount, prior.net
+  FROM hotel.simulation_daily_history h
+  CROSS JOIN LATERAL (VALUES ('PAYMENT',h.payments,h.payments), ('REFUND',h.refunds,-h.refunds))
+    AS prior(kind,amount,net)
+  WHERE h.sandbox_id=#{s} AND h.day < #{now}::date
 )
 SELECT coalesce(sum(net) FILTER (WHERE paid_at >= #{now}::date), 0) AS today_net_revenue_krw,
        coalesce(sum(net) FILTER (WHERE paid_at >= date_trunc('month', #{now}::timestamp)), 0) AS month_net_revenue_krw,

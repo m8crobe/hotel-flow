@@ -12,10 +12,10 @@ interface SandboxMapper {
 
     @Insert(
             """
-            INSERT INTO hotel.sandbox(sandbox_id,token_hash,hotel_name,virtual_now,seed,last_active_at,expires_at)
-            VALUES(#{box.sandboxId},#{hash},#{box.hotelName},#{box.virtualNow},#{box.seed},
-                   statement_timestamp(),statement_timestamp()+#{ttl}*interval '1 second')
-            """)
+INSERT INTO hotel.sandbox(sandbox_id,token_hash,hotel_name,virtual_now,seed,initialized_on,last_active_at,expires_at)
+VALUES(#{box.sandboxId},#{hash},#{box.hotelName},#{box.virtualNow},#{box.seed},#{box.virtualNow}::date,
+       statement_timestamp(),statement_timestamp()+#{ttl}*interval '1 second')
+""")
     void create(Sandbox box, String hash, long ttl);
 
     @Insert(
@@ -25,10 +25,24 @@ interface SandboxMapper {
 
     @Insert(
             """
-            INSERT INTO hotel.virtual_staff(sandbox_id,staff_id,role)
-            SELECT #{s},n,CASE WHEN n=0 THEN 'FRONT' ELSE 'HOUSEKEEPING' END FROM generate_series(0,#{count}) n
-            """)
+INSERT INTO hotel.virtual_staff(sandbox_id,staff_id,role)
+SELECT #{s},n,CASE WHEN n=0 THEN 'FRONT' ELSE 'HOUSEKEEPING' END FROM generate_series(0,#{count}) n
+""")
     void staff(String s, int count);
+
+    @Insert(
+            """
+            <script>
+            INSERT INTO hotel.simulation_daily_history
+                (sandbox_id, day, occupied, payments, refunds, reservations, cancelled, no_shows)
+            VALUES
+            <foreach collection="days" item="d" separator=",">
+                (#{s}, #{d.day}, #{d.occupied}, #{d.payments}, #{d.refunds},
+                 #{d.reservations}, #{d.cancelled}, #{d.noShows})
+            </foreach>
+            </script>
+            """)
+    void archive(String s, java.util.List<HistoricalDay> days);
 
     @Select("SELECT next_event FROM hotel.sandbox WHERE sandbox_id=#{s}")
     long eventRevision(String s);
@@ -39,31 +53,31 @@ interface SandboxMapper {
     @Select(
             value =
                     """
-                    WITH locked AS (
-                        SELECT sandbox_id FROM hotel.sandbox WHERE token_hash=#{hash} FOR UPDATE
-                    ), activity AS MATERIALIZED (
-                        SELECT sandbox_id, clock_timestamp() AS at_time FROM locked
-                    )
-                    UPDATE hotel.sandbox s SET tick_at=CASE WHEN s.tick_at IS NULL OR
-                      s.last_active_at+interval '60 seconds'<=a.at_time THEN a.at_time ELSE s.tick_at END,
-                      last_active_at=a.at_time, expires_at=a.at_time+#{ttl}*interval '1 second'
-                    FROM activity a WHERE s.sandbox_id=a.sandbox_id AND s.expires_at>a.at_time
-                    RETURNING s.sandbox_id
-                    """,
+WITH locked AS (
+    SELECT sandbox_id FROM hotel.sandbox WHERE token_hash=#{hash} FOR UPDATE
+), activity AS MATERIALIZED (
+    SELECT sandbox_id, clock_timestamp() AS at_time FROM locked
+)
+UPDATE hotel.sandbox s SET tick_at=CASE WHEN s.tick_at IS NULL OR
+  s.last_active_at+interval '60 seconds'<=a.at_time THEN a.at_time ELSE s.tick_at END,
+  last_active_at=a.at_time, expires_at=a.at_time+#{ttl}*interval '1 second'
+FROM activity a WHERE s.sandbox_id=a.sandbox_id AND s.expires_at>a.at_time
+RETURNING s.sandbox_id
+""",
             affectData = true)
     String touch(String hash, long ttl);
 
     @Update(
             """
-            WITH active AS MATERIALIZED (
-              SELECT sandbox_id FROM hotel.sandbox WHERE sandbox_id=#{s} FOR UPDATE
-            ), beat AS MATERIALIZED (
-              SELECT sandbox_id,clock_timestamp() AS at_time FROM active
-            )
-            UPDATE hotel.sandbox s SET last_active_at=b.at_time,expires_at=b.at_time+#{ttl}*interval '1 second',
-              tick_at=coalesce(s.tick_at,b.at_time)
-            FROM beat b WHERE s.sandbox_id=b.sandbox_id AND s.expires_at>b.at_time
-            """)
+WITH active AS MATERIALIZED (
+  SELECT sandbox_id FROM hotel.sandbox WHERE sandbox_id=#{s} FOR UPDATE
+), beat AS MATERIALIZED (
+  SELECT sandbox_id,clock_timestamp() AS at_time FROM active
+)
+UPDATE hotel.sandbox s SET last_active_at=b.at_time,expires_at=b.at_time+#{ttl}*interval '1 second',
+  tick_at=coalesce(s.tick_at,b.at_time)
+FROM beat b WHERE s.sandbox_id=b.sandbox_id AND s.expires_at>b.at_time
+""")
     int keepAlive(String s, long ttl);
 
     @Select(
@@ -112,12 +126,12 @@ interface SandboxMapper {
     // so a concurrent refresh cannot cause a recently used session to be evicted.
     @Delete(
             """
-            WITH locked AS MATERIALIZED (
-                SELECT sandbox_id,last_active_at FROM hotel.sandbox ORDER BY sandbox_id FOR UPDATE
-            ), victims AS (
-                SELECT sandbox_id FROM locked ORDER BY last_active_at DESC,sandbox_id DESC OFFSET #{keep}
-            )
-            DELETE FROM hotel.sandbox s USING victims v WHERE s.sandbox_id=v.sandbox_id
-            """)
+WITH locked AS MATERIALIZED (
+    SELECT sandbox_id,last_active_at FROM hotel.sandbox ORDER BY sandbox_id FOR UPDATE
+), victims AS (
+    SELECT sandbox_id FROM locked ORDER BY last_active_at DESC,sandbox_id DESC OFFSET #{keep}
+)
+DELETE FROM hotel.sandbox s USING victims v WHERE s.sandbox_id=v.sandbox_id
+""")
     int trimTo(int keep);
 }
