@@ -16,6 +16,7 @@ class SeedDataGenerator {
     private final SandboxMapper boxes;
     private final int groups;
     private final InventoryMapper inventory;
+    private final History history;
 
     SeedDataGenerator(
             BookingService service,
@@ -23,6 +24,7 @@ class SeedDataGenerator {
             HotelClock clock,
             SandboxMapper boxes,
             InventoryMapper inventory,
+            History history,
             @Value("${hotel.seed-groups}") int groups) {
         if (groups < 0 || groups > 3)
             throw new IllegalArgumentException("hotel.seed-groups must be 0..3");
@@ -32,6 +34,7 @@ class SeedDataGenerator {
         this.boxes = boxes;
         this.groups = groups;
         this.inventory = inventory;
+        this.history = history;
     }
 
     void generate(Sandbox box) {
@@ -42,7 +45,7 @@ class SeedDataGenerator {
                 new ArrayList<>(List.of("STD-D", "STD-T", "DLX-D", "DLX-T", "DLX-F", "STE-K"));
         Collections.shuffle(products, new Random(box.seed()));
         var detailFrom = day.minusDays(3);
-        boxes.archive(s, HistoricalDay.generate(box, inventory, detailFrom));
+        boxes.archive(s, history.encode(HistoricalDay.generate(box, inventory, detailFrom)));
         boxes.clock(s, detailFrom.atTime(15, 0));
         List<Reservation> pastStays = new ArrayList<>();
         for (int i = 0; i < groups; i++) {

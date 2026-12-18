@@ -969,6 +969,9 @@ SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
                 .contains("2025-06-18", "확인할 수 없")
                 .doesNotContain("0원");
         assertThat(missing.at("/sources/0/data/revenue").isMissingNode()).isTrue();
+        var old = chat("relative-year", "2년 전 7월 3일 매출 알려줘", false);
+        assertThat(old.at("/sources/0/data/from").asText()).isEqualTo("2024-07-03");
+        assertThat(old.at("/metadata/reason").asText()).isEqualTo("NO_STATISTICS");
         String other = sessions.create(new Hotel.CreateSandbox(null, 22L)).sandbox().sandboxId();
         var may = java.time.LocalDate.parse("2026-05-01");
         assertThat(reads.statistics(new SandboxContext(other), may, may).totals()).isNull();

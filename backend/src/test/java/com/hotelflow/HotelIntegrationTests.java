@@ -505,7 +505,7 @@ class HotelIntegrationTests {
     @Test
     void sameSeedBuildsConsistentInitialHistory() {
         SeedDataGenerator generator =
-                new SeedDataGenerator(service, bookings, clock, boxes, rooms, 2);
+                new SeedDataGenerator(service, bookings, clock, boxes, rooms, history, 2);
         SandboxService seeded =
                 new SandboxService(
                         boxes,
@@ -540,7 +540,7 @@ class HotelIntegrationTests {
         var seeded =
                 new SandboxService(
                         boxes,
-                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, 1),
+                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, history, 1),
                         new SandboxPolicy(Duration.ofDays(14), 100),
                         2,
                         "2026-06-18T15:00:00");
@@ -577,7 +577,7 @@ class HotelIntegrationTests {
         assertThat(
                         sql.queryForObject(
                                 "select count(*) from hotel.simulation_daily_history where"
-                                    + " sandbox_id=?",
+                                        + " sandbox_id=?",
                                 Integer.class,
                                 id))
                 .isZero();
@@ -927,7 +927,7 @@ class HotelIntegrationTests {
         var seeded =
                 new SandboxService(
                         boxes,
-                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, 1),
+                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, history, 1),
                         policy,
                         2,
                         "2026-06-18T15:00:00");
@@ -1307,7 +1307,7 @@ FROM hotel.sandbox WHERE sandbox_id=?
         var reduced =
                 new SandboxService(
                         boxes,
-                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, 0),
+                        new SeedDataGenerator(service, bookings, clock, boxes, rooms, history, 0),
                         new SandboxPolicy(Duration.ofDays(14), 1),
                         2,
                         "2026-06-18T15:00:00");

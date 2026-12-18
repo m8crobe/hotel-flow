@@ -68,7 +68,7 @@ record AiConversation(Screen screen, String booking, Period sales, Fact fact) {
 
     private static final Pattern DAILY_SALES =
             Pattern.compile(
-                    "(?:(?:저희|우리)?호텔)?(?:(\\d{4})[년-])?(\\d{1,2})[월-](\\d{1,2})일?(?:의)?(?:순매출|매출|총결제|환불)(?:액|금액)?(?:이|은|을)?(?:얼마야|알려줘|보여줘)?");
+                    "(?:(?:저희|우리)?호텔)?(?:(\\d{4})[년-]|(\\d{1,3})년전)?(\\d{1,2})[월-](\\d{1,2})일?(?:의)?(?:순매출|매출|총결제|환불)(?:액|금액)?(?:이|은|을)?(?:얼마야|알려줘|보여줘)?");
     private static final Pattern MONEY_FOLLOW =
             Pattern.compile(
                     "(?=.*(?:결제|환불|매출|금액|얼마|그날|그기간|다시알려줘))(?:그럼|그날|그날의|그기간)?(?:총?결제(?:액|금액)?|환불액?|순매출|매출액?|금액)?(?:은|이|을)?(?:얼마야|얼마냐고|왜안나와|다시알려줘|알려줘)?");
@@ -120,14 +120,16 @@ record AiConversation(Screen screen, String booking, Period sales, Fact fact) {
         var day = DAILY_SALES.matcher(q);
         if (day.matches()) {
             try {
+                int year = today.getYear();
+                if (day.group(1) != null) year = Integer.parseInt(day.group(1));
+                if (day.group(2) != null) year -= Integer.parseInt(day.group(2));
                 var date =
                         LocalDate.of(
-                                day.group(1) == null
-                                        ? today.getYear()
-                                        : Integer.parseInt(day.group(1)),
-                                Integer.parseInt(day.group(2)),
-                                Integer.parseInt(day.group(3)));
-                if (day.group(1) == null && date.isAfter(today)) date = date.minusYears(1);
+                                year,
+                                Integer.parseInt(day.group(3)),
+                                Integer.parseInt(day.group(4)));
+                if (day.group(1) == null && day.group(2) == null && date.isAfter(today))
+                    date = LocalDate.of(year - 1, date.getMonth(), date.getDayOfMonth());
                 if (!date.isAfter(today) && date.getYear() > 0) return new Period(date, date);
             } catch (DateTimeException ignored) {
                 // Leave ambiguous dates to a clarification.

@@ -148,13 +148,12 @@ final class AiStatistics {
                     case HIGHEST, LOWEST -> {
                         boolean high = query.measure() == Measure.HIGHEST;
                         var value = high ? totals.highest() : totals.lowest();
-                        yield " 중 순매출이 가장 "
-                                + (high ? "높았던" : "낮았던")
-                                + " 날은 "
+                        yield " 중 "
                                 + value.date()
-                                + "로, "
+                                + "에 순매출이 "
                                 + won(value.revenue())
-                                + "입니다.";
+                                + "으로 가장 "
+                                + (high ? "높았습니다." : "낮았습니다.");
                     }
                     case CANCELLATIONS -> "에 접수된 예약 중 " + totals.cancelled() + "건이 취소됐습니다.";
                     case BOOKINGS -> " 예약 접수는 " + totals.reservations() + "건입니다.";
@@ -165,12 +164,13 @@ final class AiStatistics {
                                     " 평균 점유율은 %.1f%%입니다.",
                                     totals.averageOccupancy() * 100);
                     case MONTHLY -> {
-                        var months = new StringJoiner(", ");
+                        var months = new StringJoiner("\n");
                         for (var month : totals.monthly())
-                            months.add(month.month() + " " + won(month.revenue()));
-                        yield " 월별 순매출은 "
-                                + (months.length() == 0 ? won(totals.revenue()) : months.toString())
-                                + "입니다.";
+                            months.add("- " + month.month() + " · " + won(month.revenue()));
+                        yield " 순매출은 "
+                                + won(totals.revenue())
+                                + "입니다."
+                                + (months.length() == 0 ? "" : "\n\n" + months);
                     }
                     case SALES ->
                             " 순매출은 "

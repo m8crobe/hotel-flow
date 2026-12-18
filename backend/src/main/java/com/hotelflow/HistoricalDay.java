@@ -21,12 +21,18 @@ record HistoricalDay(
                         box.sandboxId(), "", box.virtualNow(), box.virtualNow().plusSeconds(1), "");
         var capacity = new HashMap<String, Integer>();
         rooms.forEach(room -> capacity.merge(room.product(), 1, Integer::sum));
+        LocalDate first = box.virtualNow().toLocalDate().minusYears(1);
+        var rates = new HashMap<String, List<Hotel.Night>>();
+        for (var product : products) {
+            rates.put(
+                    product.code(),
+                    Pricing.quote(product, rule, first, detailFrom, product.standardOccupancy())
+                            .nights());
+        }
         var random = new SplittableRandom(box.seed());
         var days = new ArrayList<HistoricalDay>();
         int dueToday = 0;
-        for (var day = box.virtualNow().toLocalDate().minusYears(1);
-                day.isBefore(detailFrom);
-                day = day.plusDays(1)) {
+        for (var day = first; day.isBefore(detailFrom); day = day.plusDays(1)) {
             double demand =
                     switch (day.getMonthValue()) {
                         case 7, 8 -> .78;
@@ -43,14 +49,7 @@ record HistoricalDay(
             int occupied = 0, cancelled = 0, noShows = 0;
             long payments = 0, refunds = 0;
             for (var product : products) {
-                long rate =
-                        Pricing.quote(
-                                        product,
-                                        rule,
-                                        day,
-                                        day.plusDays(1),
-                                        product.standardOccupancy())
-                                .total();
+                long rate = rates.get(product.code()).get(days.size()).total();
                 for (int room = 0; room < capacity.getOrDefault(product.code(), 0); room++) {
                     if (random.nextDouble() >= demand) continue;
                     long amount = rate;
