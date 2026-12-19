@@ -68,8 +68,8 @@ class SimulationStreams {
     @Operation(
             summary = "시계와 커밋된 업무 이벤트 구독",
             description =
-                    "clock은 현재 상태, domain은 Trace JSON입니다. 재접속 시 마지막 domain의 id를 Last-Event-ID로"
-                            + " 전달하세요. 기본 after=0부터 순서대로 전송합니다.")
+                    "clock은 현재 상태, domain은 Trace JSON입니다. 기본 after=0부터 순서대로 전송합니다. 첫 접속에"
+                            + " recent=true를 지정하면 최근 60건부터 시작합니다. 재접속 시 Last-Event-ID가 우선합니다.")
     @ApiResponse(
             responseCode = "200",
             description = "SSE clock, domain 및 하트비트 주석",
@@ -79,10 +79,14 @@ class SimulationStreams {
             HttpServletRequest request,
             HttpServletResponse response,
             @RequestHeader(value = "Last-Event-ID", required = false) String last,
-            @RequestParam(defaultValue = "0") long after) {
+            @RequestParam(defaultValue = "0") long after,
+            @RequestParam(defaultValue = "false") boolean recent) {
         String s = principal.getName();
         String prefix = History.hash(s).substring(0, 16) + "-";
-        long cursor = cursor(last, prefix, after);
+        long cursor =
+                last == null && after == 0 && recent
+                        ? Math.max(0, boxes.eventRevision(s) - 60)
+                        : cursor(last, prefix, after);
         SseEmitter emitter = new SseEmitter(settings.lifetime().toMillis());
         String ip = request.getRemoteAddr();
         synchronized (clients) {
@@ -169,7 +173,8 @@ class SimulationStreams {
                 if (now - lastChange >= settings.idle().toNanos()) break;
                 if (now - lastBeat >= settings.heartbeat().toNanos()) {
                     out.send(SseEmitter.event().comment("heartbeat"));
-                    if (boxes.keepAlive(s, policy.ttlSeconds()) == 0) break;
+                    // A jump can hold the row. The next poll checks expiry/deletion via get().
+                    boxes.keepAlive(s, policy.ttlSeconds());
                     lastBeat = now;
                 }
                 Thread.sleep(settings.poll());

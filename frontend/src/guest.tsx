@@ -194,7 +194,7 @@ function Review({ r, close, submit }: { r: Booking; close: () => void; submit: S
     try {
       show(await api<Effect>(token, path + '/preview', 'POST', body))
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) expire()
+      if (e instanceof ApiError && e.expired) expire()
       else fail(e instanceof ApiError ? e.message : '미리보기 실패')
     } finally {
       set(false)
@@ -337,7 +337,7 @@ export function Guest({ resume, close }: { resume: boolean; close: () => void })
       tell(box.hotelName + ' · ' + r.reservationNo + ' · ' + msg + ' 완료')
       return true
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) expire()
+      if (e instanceof ApiError && e.expired) expire()
       else tell(e instanceof ApiError ? e.message : '응답을 확인하지 못했습니다. 내 예약을 확인하세요.')
       return false
     } finally {

@@ -10,11 +10,11 @@ def verify(page):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_default_timeout(10000)
-    # Interrupt a real streaming fetch once. No API response is mocked.
+    # Interrupt a real streaming fetch once, then resume from its cursor.
     page.add_init_script("""(() => {
         const original = window.fetch;
         window.fetch = (url, init) => {
-            if (String(url).endsWith('/events/stream')) {
+            if (new URL(url, location.href).pathname.endsWith('/events/stream')) {
                 const cut = new AbortController();
                 window.disconnectStream = () => cut.abort();
                 window.resumeCursor = init.headers['Last-Event-ID'];
@@ -155,6 +155,21 @@ def verify(page):
     tab("events")
     expect(page.locator("tbody")).to_contain_text("퇴실 지연과 청소 병목")
     print("Reset, all three crisis presets, real reservation impacts, alerts and cleaning KPIs OK")
+
+    # An unavailable session lookup (or a generic proxy 401) must never replace the hotel.
+    saved = token()
+    for status in (503, 401):
+        page.route("**/api/sandboxes/current", lambda route: route.fulfill(
+            status=status, json={"message": "일시적인 연결 오류"}), times=1)
+        page.reload()
+        reconnect = page.get_by_role("button", name="다시 연결")
+        expect(reconnect).to_be_visible()
+        assert token() == saved
+        reconnect.click()
+        page.locator(".live").wait_for()
+        assert token() == saved
+        expect(clock).to_contain_text("06.20 15:00")
+    print("Transient 503 and unrelated 401 preserve the paused hotel and token OK")
 
     page.evaluate("localStorage.setItem('sandbox_token','expired-test')")
     page.reload()

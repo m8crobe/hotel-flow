@@ -65,7 +65,7 @@ class HotelClock {
             Scheduled due = ops.take(s, target);
             if (due == null) break;
             if (due.dueAt().isAfter(cursor)) cursor = due.dueAt();
-            boxes.clock(s, cursor);
+            // Each handler uses the event context. Persist the clock once per atomic batch.
             Context event =
                     new Context(
                             s,
@@ -79,7 +79,7 @@ class HotelClock {
             LocalDateTime next = ops.next(s);
             if (next != null && !next.isAfter(target)) {
                 if (!partial) throw new Problem(409, "EVENT_LIMIT");
-                return boxes.get(s);
+                target = cursor;
             }
         }
         boxes.clock(s, target);

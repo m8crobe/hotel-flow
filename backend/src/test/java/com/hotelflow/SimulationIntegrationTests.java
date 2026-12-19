@@ -71,6 +71,7 @@ class SimulationIntegrationTests {
     @Autowired SimulationMapper timers;
     @Autowired OperationsMapper ops;
     @Autowired BookingMapper bookings;
+    @Autowired BookingService service;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate sql;
     @Autowired ObjectMapper json;
@@ -343,6 +344,143 @@ EXISTS(SELECT 1 FROM hotel.reservation r WHERE r.sandbox_id=st.sandbox_id
         return request(session, "sandboxes/current/events/stream")
                 .GET()
                 .header("Accept", "text/event-stream");
+    }
+
+    @Test
+    void septemberJumpRechecksBlockedRoomsWithoutRepeatingDeskWork() throws Exception {
+        var hotel = fixture(96, 1);
+        var s = id(hotel);
+        var from = LocalDate.of(2026, 9, 3);
+        tx.executeWithoutResult(
+                status -> {
+                    boxes.lock(s);
+                    boxes.clock(s, from.atTime(13, 8));
+                    timers.start(s); // Only the two explicit arrival plans in this fixture.
+                    for (int room : List.of(101, 102)) {
+                        var c =
+                                new Context(
+                                        s, from.atTime(13, 8), Actor.VIRTUAL_GUEST, "stay-" + room);
+                        var request =
+                                new Request(
+                                        "STD-D", from, from.plusDays(3), 2, room, null, null, null);
+                        var r = service.book(c, request, false, null);
+                        ops.plan(
+                                s,
+                                from.atTime(15, 0),
+                                30,
+                                "ARRIVE/" + r.reservationNo(),
+                                "ARRIVE",
+                                r.reservationNo(),
+                                null);
+                    }
+                });
+        for (int room : List.of(101, 102)) {
+            post(hotel, "operations/rooms/" + room + "/facility?broken=true", null);
+        }
+        post(hotel, "simulation/advance", Map.of("target", "2026-09-04T18:00:00"));
+        for (String no : List.of("R000001", "R000002")) {
+            assertThat(bookings.get(s, no).status()).isEqualTo(Status.CONFIRMED);
+            assertThat(ops.trace(s, no))
+                    .extracting(Trace::eventType)
+                    .containsOnlyOnce("FRONT_STARTED", "FRONT_DONE", "CHECK_IN")
+                    .doesNotContain("NO_SHOW");
+        }
+        post(hotel, "operations/rooms/101/facility?broken=false", null);
+        post(hotel, "simulation/advance", Map.of("target", "2026-09-10T09:00:00"));
+        assertThat(boxes.get(s).virtualNow()).isEqualTo(from.plusDays(7).atTime(9, 0));
+        assertThat(bookings.get(s, "R000001").status()).isEqualTo(Status.COMPLETED);
+        assertThat(ops.trace(s, "R000001"))
+                .extracting(Trace::eventType)
+                .containsSubsequence(
+                        "ROOM_READY", "FRONT_STARTED", "CHECK_IN", "CHECK_OUT", "CLEANING_DONE");
+        assertThat(bookings.get(s, "R000002").status()).isEqualTo(Status.CANCELLED);
+        assertThat(bookings.balance(s, "R000002")).isZero();
+        assertThat(ops.trace(s, "R000002"))
+                .extracting(Trace::eventType)
+                .containsOnlyOnce("FRONT_STARTED", "CANCELLED", "REFUND")
+                .doesNotContain("NO_SHOW");
+        assertThat(ops.next(s)).isNull();
+    }
+
+    @Test
+    @Timeout(20)
+    void jumpLockDoesNotBlockReadsHeartbeatsOrAnotherHotel() throws Exception {
+        var a = fixture(97, 1);
+        var b = fixture(98, 1);
+        var expired = fixture(99, 1);
+        sql.update("UPDATE hotel.sandbox SET expires_at=now() WHERE sandbox_id=?", id(expired));
+        // Hold the same row as an advance until every HTTP read has returned. Clients must
+        // see the last committed clock, never this uncommitted target or a false 401.
+        try (var connection = sql.getDataSource().getConnection();
+                var change =
+                        connection.prepareStatement(
+                                "UPDATE hotel.sandbox SET virtual_now=virtual_now+interval '7 days'"
+                                        + " WHERE sandbox_id=?")) {
+            connection.setAutoCommit(false);
+            change.setString(1, id(a));
+            assertThat(change.executeUpdate()).isEqualTo(1);
+            try (var feed = open(stream(a))) {
+                assertThat(nextFrame(feed).name()).isEqualTo("clock");
+                var calls = new ArrayList<CompletableFuture<HttpResponse<String>>>();
+                for (int i = 0; i < 8; i++) {
+                    calls.add(
+                            client.sendAsync(
+                                    request(i == 7 ? b : a, "sandboxes/current").GET().build(),
+                                    HttpResponse.BodyHandlers.ofString()));
+                }
+                CompletableFuture.allOf(calls.toArray(CompletableFuture[]::new))
+                        .get(5, TimeUnit.SECONDS);
+                for (int i = 0; i < calls.size(); i++) {
+                    var response = calls.get(i).join();
+                    assertThat(response.statusCode()).isEqualTo(200);
+                    var state = json.readTree(response.body());
+                    assertThat(state.path("sandboxId").asText()).isEqualTo(id(i == 7 ? b : a));
+                    assertThat(LocalDateTime.parse(state.path("virtualNow").asText()))
+                            .isEqualTo(a.sandbox().virtualNow());
+                }
+                assertThat(
+                                client.send(
+                                                request(expired, "sandboxes/current").GET().build(),
+                                                HttpResponse.BodyHandlers.discarding())
+                                        .statusCode())
+                        .isEqualTo(401);
+                // A skipped keepAlive must not close the stream on the first heartbeat.
+                assertThat(feed.lines().filter(line -> line.contains("heartbeat")).limit(2).count())
+                        .isEqualTo(2);
+                connection.rollback();
+                post(a, "simulation/advance", Map.of("minutes", 60));
+                Frame updated;
+                do {
+                    updated = nextFrame(feed);
+                } while (!updated.name().equals("clock"));
+                assertThat(LocalDateTime.parse(updated.data().get("virtualNow").asText()))
+                        .isEqualTo(a.sandbox().virtualNow().plusHours(1));
+            } finally {
+                connection.rollback();
+            }
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void recentStreamStartsWithLastSixtyAndRespectsResumeCursor() throws Exception {
+        var a = fixture(100, 1);
+        post(a, "simulation/advance", Map.of("minutes", 1440));
+        long end = boxes.eventRevision(id(a));
+        assertThat(end).isGreaterThan(60);
+        String path = "sandboxes/current/events/stream?recent=true";
+        String cursor;
+        try (var feed = open(request(a, path).GET())) {
+            assertThat(nextFrame(feed).name()).isEqualTo("clock");
+            var first = nextFrame(feed);
+            assertThat(first.data().get("seq").asLong()).isEqualTo(end - 59);
+            cursor = first.id();
+        }
+        post(a, "simulation/advance", Map.of("minutes", 1440));
+        try (var feed = open(request(a, path).header("Last-Event-ID", cursor).GET())) {
+            assertThat(nextFrame(feed).name()).isEqualTo("clock");
+            assertThat(nextFrame(feed).data().get("seq").asLong()).isEqualTo(end - 58);
+        }
     }
 
     BufferedReader open(HttpRequest.Builder stream) throws Exception {

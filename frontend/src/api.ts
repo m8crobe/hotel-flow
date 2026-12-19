@@ -110,9 +110,17 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message)
   }
+  get expired() {
+    return this.status === 401 && this.code === 'SANDBOX_INVALID_OR_EXPIRED'
+  }
+}
+async function apiError(res: Response) {
+  const body = await res.json().catch(() => null)
+  return new ApiError(body?.message ?? '서버에 연결할 수 없습니다.', res.status, body?.code)
 }
 export async function api<T>(
   token: string,
@@ -131,11 +139,7 @@ export async function api<T>(
     signal: signal ?? AbortSignal.timeout(60000),
     body: JSON.stringify(body),
   })
-  if (!res.ok)
-    throw new ApiError(
-      (await res.json().catch(() => null))?.message ?? '서버에 연결할 수 없습니다.',
-      res.status,
-    )
+  if (!res.ok) throw await apiError(res)
   return res.json()
 }
 function save(session: Session) {
@@ -149,7 +153,7 @@ async function start(): Promise<Session> {
       const sandbox = await api<Box>(token, 'sandboxes/current')
       return { token, sandbox }
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) throw e
+      if (!(e instanceof ApiError && e.expired)) throw e
     }
   }
   return save(await api<Session>('', 'sandboxes', 'POST', {}))
@@ -166,8 +170,8 @@ export function useSession() {
     set(undefined)
     try {
       set(await (navigator.locks ? navigator.locks.request('hotel-session', start) : start()))
-    } catch {
-      fail('호텔에 연결할 수 없습니다. 네트워크와 브라우저 저장소를 확인하세요.')
+    } catch (e) {
+      fail(e instanceof ApiError ? e.message : '호텔에 연결할 수 없습니다. 네트워크와 브라우저 저장소를 확인하세요.')
     } finally {
       pending.current = false
     }
@@ -194,7 +198,7 @@ function useStream(token: string, receive: (data: Clock | Trace) => void, expire
       last = ''
     const connect = async () => {
       try {
-        const response = await fetch(apiRoot + 'sandboxes/current/events/stream', {
+        const response = await fetch(apiRoot + 'sandboxes/current/events/stream?recent=true', {
           headers: {
             'X-Sandbox-Token': token,
             Accept: 'text/event-stream',
@@ -203,7 +207,7 @@ function useStream(token: string, receive: (data: Clock | Trace) => void, expire
           signal: controller.signal,
         })
         if (controller.signal.aborted) return
-        if (response.status === 401) return expire()
+        if (response.status === 401 && (await apiError(response)).expired) return expire()
         if (!response.ok || !response.body) throw Error()
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
         set('실시간 연결')
@@ -306,7 +310,7 @@ export function useHotel({ token, sandbox }: Session, expire: () => void, reset:
       refresh()
       return true
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) expire()
+      if (e instanceof ApiError && e.expired) expire()
       else tell(e instanceof ApiError ? e.message : '연결을 확인한 뒤 현재 상태를 다시 조회하세요.')
       return false
     } finally {
@@ -346,7 +350,7 @@ export function useData<T>(path: string) {
       })
       .catch((e) => {
         if (c.signal.aborted) return
-        if (e instanceof ApiError && e.status === 401) expire()
+        if (e instanceof ApiError && e.expired) expire()
         else put({ path, error: e instanceof ApiError ? e.message : '데이터 조회에 실패했습니다.' })
       })
     return () => c.abort()

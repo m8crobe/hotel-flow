@@ -117,7 +117,7 @@ erDiagram
 2. 공유 마스터, 세션 해시 해석과 만료 정리를 제외하고 업무 SQL의 검색·변경·조인에 샌드박스 범위를 명시한다. REST에서는 USER만 본인 예약을 변경할 수 있다. 내부 시드와 시뮬레이터가 가상 주체를 지정한다.
 3. PostgreSQL의 `btree_gist`가 필수다. 활성 배정에 `EXCLUDE USING gist (sandbox_id WITH =, room_no WITH =, tsrange(starts_at,ends_at,'[)') WITH &&)`를 적용한다. 종료와 다음 시작이 맞닿는 경우는 허용한다. CHECKED_IN 상태에 샌드박스·호실 부분 유일 인덱스를 둔다.
 4. 샌드박스 행 잠금 후 호실 번호순으로 잠근다. 예약당 활성 배정과 최초 결제는 각각 최대 한 건이다. `Idempotency-Key`는 샌드박스 안에서 고유하다. 동일한 성공 요청은 원 응답을 재사용하고 다른 내용으로 같은 키를 사용하면 409다.
-5. 인증 시 행 잠금 후 PostgreSQL의 실제 시각을 한 번 읽는다. `expires_at`에 도달하면 거부하고 유효하면 `last_active_at`과 그로부터 14일(336시간) 뒤의 만료 시각을 함께 갱신한다. V4는 적용 당시 유효한 세션에만 14일을 적용한다. 가상 시간과 무관하다.
+5. 인증 시 토큰 해시와 실제 DB 시각 기준 만료를 확인한다. `FOR UPDATE SKIP LOCKED`로 행을 얻으면 `last_active_at`과 그로부터 14일(336시간) 뒤의 만료 시각을 함께 갱신한다. 시간 이동 등으로 잠긴 경우 마지막 커밋에서 해시와 만료를 다시 검증하고, 활동 시각은 잠금 해제 후 다음 요청이나 SSE 하트비트에서 갱신한다. 예약·시계 변경은 기존 배타 잠금과 재검증을 거친다. 인증 DB 조회 실패는 503 `SANDBOX_UNAVAILABLE`로 응답한다. 브라우저는 기존 토큰 복원 중 401 `SANDBOX_INVALID_OR_EXPIRED`를 받았을 때만 새 세션을 발급한다.
 6. 생성·초기화·주기 정리는 DB 트랜잭션 자문 잠금으로 직렬화한다. 만료 행을 먼저 지우고 필요할 때만 세션 행을 잠근 뒤 마지막 활동이 오래된 순으로 연관 행까지 삭제한다. 동률은 sandbox_id 오름차순이다. 발급 직전 한 자리를 비워 기본 상한 100개를 지킨다. 10분 주기 정리는 상한을 낮춘 경우에도 적용된다. 상한에 도달하면 14일 전에도 정리될 수 있다.
 7. `/sandboxes/current/reset`은 인증된 기존 세션 삭제와 새 UUID·토큰·기본 호텔명·시드 생성을 한 트랜잭션에 묶는다. `/simulation/reset`은 호텔명을 보존하고 기본적으로 동일 시드를 사용한다. 실패하면 기존 세션과 데이터를 복원한다. 토큰은 발급·초기화 응답의 `token` 필드로만 반환한다.
 
@@ -158,7 +158,7 @@ erDiagram
 | POST /simulation/presets/{scenario} | CLEANING, FACILITY, RUSH 중 하나. 처리 직후 `sandbox`와 `affected` 목록(호실, 예약번호, 업무)을 반환한다. CLEANING은 이틀 뒤 15시까지 사건을 처리한다 |
 | POST /simulation/presets/cleaning-bottleneck | 이틀 연속 예약을 생성해 지연 퇴실과 청소 대기를 유발 |
 | POST /simulation/reset | 새 토큰 발급. 호텔명은 유지하고 `sameSeed=false`로 새 시드 선택 |
-| GET /sandboxes/current/events/stream | `text/event-stream`. 인증 필요. 재접속은 `Last-Event-ID` 또는 `after`, 연결 초과 시 429 |
+| GET /sandboxes/current/events/stream | `text/event-stream`. 인증 필요. 화면 최초 구독은 `recent=true`로 최근 60건부터, 기본은 전체 이력. 재접속은 `Last-Event-ID` 또는 `after`, 연결 초과 시 429 |
 | PATCH /sandboxes/current/ai-preference | 체험별 mode 및 허용 모델 ID 선택 |
 | GET /ai/status | 현재 후보 경로·제한 사유와 본인 사용량, 무료 전송 고지 |
 | POST /ai/chat | question과 선택 comparison으로 읽기 전용 분석 요청 |

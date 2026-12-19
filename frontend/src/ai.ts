@@ -236,7 +236,7 @@ export function useAi(page: string) {
   const mounted = useRef(true)
   function handle(e: unknown, report: (s: string) => void) {
     if (!mounted.current) return
-    if (e instanceof ApiError && e.status === 401) expire()
+    if (e instanceof ApiError && e.expired) expire()
     else report(e instanceof ApiError ? e.message : '연결이 불안정합니다. 대화 이력을 새로고침해 주세요.')
   }
   async function reload() {

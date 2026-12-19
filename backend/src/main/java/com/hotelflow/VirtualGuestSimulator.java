@@ -102,10 +102,15 @@ class VirtualGuestSimulator {
                                 });
                 if (arrival.error() == null) plan(c, r, "FRONT", c.now());
             }
-            case "ENTER" -> {
+            case "ENTER", "RECHECK" -> {
                 if (r.status() != Status.CONFIRMED) return;
                 if (!c.now().isBefore(r.dueAt())) {
                     service.hotelDelayCancellation(system, r);
+                    return;
+                }
+                if (event.kind().equals("RECHECK")) {
+                    if (service.entryRoom(c, r, false).isPresent()) plan(c, r, "FRONT", c.now());
+                    else waitForRoom(c, r);
                     return;
                 }
                 boolean early = c.now().isBefore(r.arrivalDate().atTime(15, 0));
@@ -114,7 +119,7 @@ class VirtualGuestSimulator {
                 if (admission.error() == null) {
                     if (!queue.hasPlan(c.s(), "EXIT/" + no)) stay(c, admission.value(), seed);
                 } else if (admission.error().getMessage().equals("ROOM_NOT_READY")) {
-                    plan(c, r, "FRONT", c.now().plusMinutes(5));
+                    waitForRoom(c, r);
                 }
             }
             case "CANCEL" -> {
@@ -198,11 +203,16 @@ class VirtualGuestSimulator {
         else beforeArrival(c, r, seed);
     }
 
+    private void waitForRoom(Context c, Reservation r) {
+        var next = c.now().plusMinutes(5);
+        plan(c, r, "RECHECK", next.isBefore(r.dueAt()) ? next : r.dueAt());
+    }
+
     private void plan(Context c, Reservation r, String kind, LocalDateTime at) {
         int priority =
                 switch (kind) {
                     case "EXIT" -> 10;
-                    case "FRONT" -> 40;
+                    case "FRONT", "RECHECK" -> 40;
                     default -> 30;
                 };
         queue.plan(

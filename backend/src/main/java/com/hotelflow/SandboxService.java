@@ -83,7 +83,9 @@ class SandboxService {
     }
 
     String authenticate(String token) {
-        return boxes.touch(History.hash(token), policy.ttlSeconds());
+        String hash = History.hash(token);
+        String refreshed = boxes.touch(hash, policy.ttlSeconds());
+        return refreshed != null ? refreshed : boxes.activeSession(hash);
     }
 
     @Transactional

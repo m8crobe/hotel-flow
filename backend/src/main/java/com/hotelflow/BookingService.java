@@ -271,6 +271,19 @@ class BookingService {
                 "RESERVATIONS");
     }
 
+    // A wait-list check never assigns a room. Actual admission rechecks under the room locks.
+    Optional<Room> entryRoom(Context c, Reservation r, boolean lock) {
+        var end = r.dueAt().plusMinutes(r.cleaningMinutes());
+        var candidates =
+                lock
+                        ? inventory.lockRooms(c.s(), r.product(), c.now(), end, r.reservationNo())
+                        : inventory.rooms(c.s(), r.product(), c.now(), end, r.reservationNo());
+        return candidates.stream()
+                .filter(it -> r.roomProvisional() || it.roomNo() == r.roomNo())
+                .filter(it -> it.ready() && it.available())
+                .min(Comparator.comparing(it -> it.roomNo() != r.roomNo()));
+    }
+
     Reservation enter(Context c, Reservation r, boolean early, boolean walkIn) {
         check(r.status() == Status.CONFIRMED, "NOT_CONFIRMED");
         LocalDateTime now = c.now();
@@ -288,19 +301,7 @@ class BookingService {
                     "INVALID_CHECK_IN_TIME");
         }
         check(bookings.balance(c.s(), no) == r.bill(), "UNPAID");
-        Room room =
-                inventory
-                        .lockRooms(
-                                c.s(),
-                                r.product(),
-                                now,
-                                r.dueAt().plusMinutes(r.cleaningMinutes()),
-                                no)
-                        .stream()
-                        .filter(it -> r.roomProvisional() || it.roomNo() == r.roomNo())
-                        .filter(it -> it.ready() && it.available())
-                        .min(Comparator.comparing(it -> it.roomNo() != r.roomNo()))
-                        .orElseThrow(() -> new Problem(409, "ROOM_NOT_READY"));
+        Room room = entryRoom(c, r, true).orElseThrow(() -> new Problem(409, "ROOM_NOT_READY"));
         int fee = 0;
         if (early) {
             Rule rule = inventory.rule();

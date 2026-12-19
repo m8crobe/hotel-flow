@@ -13,6 +13,7 @@ import jakarta.servlet.http.*;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -109,7 +110,23 @@ class ApiSecurity {
                                 if (token != null
                                         && req.getRequestURI().startsWith("/api/")
                                         && !req.getRequestURI().equals("/api/sandboxes")) {
-                                    String s = sessions.authenticate(token);
+                                    String s;
+                                    try {
+                                        s = sessions.authenticate(token);
+                                    } catch (DataAccessException e) {
+                                        // Do not let a failed DB lookup become a 401 on /error
+                                        // dispatch.
+                                        org.slf4j.LoggerFactory.getLogger(ApiSecurity.class)
+                                                .warn(
+                                                        "Sandbox lookup unavailable ({})",
+                                                        e.getClass().getSimpleName());
+                                        res.setStatus(503);
+                                        res.setContentType("application/json;charset=UTF-8");
+                                        json.writeValue(
+                                                res.getOutputStream(),
+                                                ApiErrors.body("SANDBOX_UNAVAILABLE"));
+                                        return;
+                                    }
                                     if (s != null) {
                                         SecurityContextHolder.getContext()
                                                 .setAuthentication(

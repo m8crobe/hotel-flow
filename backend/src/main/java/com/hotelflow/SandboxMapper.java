@@ -52,7 +52,7 @@ interface SandboxMapper {
             value =
                     """
                     WITH locked AS (
-                        SELECT sandbox_id FROM hotel.sandbox WHERE token_hash=#{hash} FOR UPDATE
+                        SELECT sandbox_id FROM hotel.sandbox WHERE token_hash=#{hash} FOR UPDATE SKIP LOCKED
                     ), activity AS MATERIALIZED (
                         SELECT sandbox_id, clock_timestamp() AS at_time FROM locked
                     )
@@ -65,10 +65,16 @@ interface SandboxMapper {
             affectData = true)
     String touch(String hash, long ttl);
 
+    // During a jump, authenticate against committed state without queueing behind the clock.
+    @Select(
+            "SELECT sandbox_id FROM hotel.sandbox WHERE token_hash=#{hash} AND"
+                    + " expires_at>clock_timestamp()")
+    String activeSession(String hash);
+
     @Update(
             """
             WITH active AS MATERIALIZED (
-              SELECT sandbox_id FROM hotel.sandbox WHERE sandbox_id=#{s} FOR UPDATE
+              SELECT sandbox_id FROM hotel.sandbox WHERE sandbox_id=#{s} FOR UPDATE SKIP LOCKED
             ), beat AS MATERIALIZED (
               SELECT sandbox_id,clock_timestamp() AS at_time FROM active
             )
