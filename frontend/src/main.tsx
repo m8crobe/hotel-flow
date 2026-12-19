@@ -112,7 +112,7 @@ function Sidebar({ active, close, guest }: { active: string; close: () => void; 
               {collapsed.includes(group) ? <ChevronRight /> : <ChevronDown />}
             </button>
             {!collapsed.includes(group) &&
-              items.map(([id, title, Icon]) => (
+              items.filter(([id]) => id !== 'ax').map(([id, title, Icon]) => (
                 <a
                   key={id}
                   href={'#' + id}

@@ -10,6 +10,9 @@ with sync_playwright() as pw:
     p.goto(url + "/#ax")
     expect(p.get_by_label("AI 모델")).to_be_visible()
     expect(p.locator(".connection")).to_contain_text("실시간 연결")
+    expect(p.locator('nav a[href="#ax"], .tabs a[href="#ax"]')).to_have_count(0)
+    expect(p.locator('nav a[href="#chat"]')).to_be_visible()
+    expect(p.locator('nav a[href="#usage"]')).to_be_visible()
     button = lambda name: p.get_by_role("button", name=name, exact=True)
     first = None
     for i in range(4):
