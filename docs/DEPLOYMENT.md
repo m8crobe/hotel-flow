@@ -162,3 +162,19 @@ printf 'X-Ops-Admin-Key: %s\n' "${OPS_ADMIN_KEY:?missing admin key}" |
 ```
 
 POST 요청은 같은 헤더에 `Content-Type: application/json`과 표의 본문을 사용한다. [보안 기준](SECURITY.md)과 [관리자 검증 결과](TEST_REPORT.md#step-3-b-보안-검증)를 참고한다.
+
+## EC2에서 요청한 버전만 배포하기
+
+기존 Ubuntu EC2의 사용자 소유 `~/hotel-flow` 체크아웃과 `deploy/.env`, 실행 중인 PostgreSQL, 비대화형 sudo 및 cron을 전제로 한다. 서버에서 GitHub를 읽을 수 있어야 한다. 비공개 저장소는 서버에서 `ssh-keygen -t ed25519 -f ~/.ssh/hotelflow_read -N ''`로 전용 키를 새로 만들고 공개키(.pub)만 해당 저장소의 읽기 전용 Deploy key로 등록한다. 서버에서 GitHub 공식 SSH 호스트 지문을 대조한 뒤 연결한다. 기존 키는 보존한다. 전용 키가 없으면 origin을 사용한다.
+
+1. 배포 요청 시 검증한 커밋을 main에 반영하고 같은 SHA로 production 브랜치를 fast-forward한다. production 변경 권한은 배포 담당자로 제한한다. 이 브랜치로 서버에서 실행되는 코드와 컨테이너를 바꿀 수 있다.
+2. 최초 설치는 EC2에서 main을 fast-forward한 뒤 `cd ~/hotel-flow && bash deploy/release.sh`로 한 번 검증한다. `deploy/release.sh`는 production이 main 이력에 있고 현 체크아웃에서 전진할 수 있는지 확인한다. 기존 브랜치와 추적 파일의 로컬 변경도 검사한다.
+3. 첫 배포 성공 후 EC2 사용자 crontab에 다음 줄을 한 번 추가한다. 해당 줄을 제거하면 자동 확인이 멈춘다.
+
+```cron
+*/5 * * * * cd "$HOME/hotel-flow" && bash deploy/release.sh 2>&1 | logger -t hotelflow-release
+```
+
+서버가 순서대로 API와 웹을 빌드하고 `~/hotel-backups`에 DB 스냅샷을 만든 뒤 두 서비스를 교체한다. 백업 보관량과 디스크 여유를 점검한다. 서버에서 `journalctl -t hotelflow-release`로 확인한다. 외부에서는 `/release.txt`의 커밋 SHA와 `/api/health`의 UP을 함께 확인한다. 웹 버전 파일에는 공개 가능한 커밋 해시만 기록한다.
+
+실패 시 동일 버전의 자동 재실행을 차단한다. 컨테이너 상태와 Flyway 결과, 백업을 확인하고 원인을 해결한 후에만 `~/.local/state/hotelflow/attempt`를 다른 이름으로 옮기고 재실행한다. DB는 자동으로 되돌리지 않는다.
