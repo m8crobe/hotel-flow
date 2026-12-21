@@ -124,7 +124,7 @@ class AiBudgetGuardService {
                         now.freeUntil(),
                         now.now());
         if (!ai.active(s, t.request())
-                || (saved != null && !pref.equals(settings.resolve(saved)))
+                || (saved != null && !pref.equals(policy.resolve(saved)))
                 || !t.period().equals(now.period())
                 || policy.exclusion(other, pref, t.route()) != null
                 || (t.route() == PAID && now.spent() + now.reserved() > settings.limit())) {

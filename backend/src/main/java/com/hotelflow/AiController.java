@@ -37,6 +37,8 @@ class AiController {
             BigDecimal spentUsd,
             BigDecimal remainingCreditUsd,
             BigDecimal thresholdUsd,
+            BigDecimal reservedUsd,
+            BigDecimal remainingBudgetUsd,
             boolean stopped,
             boolean currentMonth) {}
 
@@ -44,6 +46,7 @@ class AiController {
             Budget budget,
             Preference preference,
             List<AiSettings.Model> allowedModels,
+            List<String> pendingPaidModels,
             String effectiveModel,
             ServerMode routingMode,
             Route effectiveRoute,
@@ -94,7 +97,7 @@ class AiController {
     }
 
     private Preference preference(String s) {
-        return settings.resolve(ai.preference(s));
+        return routing.resolve(ai.preference(s));
     }
 
     @Operation(summary = "내 AI 모드와 모델 ID 수정")
@@ -108,7 +111,7 @@ class AiController {
         Route target = mode == Mode.FREE_ONLY ? FREE : PAID;
         String model =
                 input.model() == null
-                        ? settings.resolve(
+                        ? routing.resolve(
                                         new Preference(
                                                 mode,
                                                 target == PAID
@@ -116,7 +119,7 @@ class AiController {
                                                         : previous.model()))
                                 .model()
                         : input.model();
-        if (!settings.allowed(model, target)) {
+        if (input.model() != null && !routing.selectable(model, target)) {
             ai.audit(null, "AI_MODEL_DENIED");
             throw new Problem(400, "AI_MODEL_DENIED");
         }
@@ -155,10 +158,14 @@ class AiController {
                         spent,
                         monthlyCredit.subtract(spent).max(BigDecimal.ZERO),
                         AiBudgetGuardService.usd(settings.limit()),
+                        AiBudgetGuardService.usd(state.reserved()),
+                        AiBudgetGuardService.usd(state.locked(settings.limit()) ? 0 :
+                                Math.max(0, settings.limit() - state.spent() - state.reserved())),
                         state.stopped(),
                         state.month().equals(state.period())),
                 p,
-                settings.modelAllowlist(),
+                routing.activeModels(),
+                routing.pendingModels(),
                 settings.price(p.model(), route).model(),
                 settings.routingMode(),
                 route,

@@ -32,7 +32,7 @@ EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이�
 | GEMINI_FREE_API_KEY, GEMINI_FREE_MODEL | 비어 있음 | 무료 프로젝트 전용 키와 초기 선택 모델 ID |
 | AI_ROUTING_MODE | PAID_FIRST | FREE_FIRST, PAID_ONLY도 허용 |
 | AI_PAID_SWITCH_THRESHOLD_USD | 8.00 | 서버 전체 전환 기준. 값이 유효하지 않으면 유료 차단 |
-| AI_MONTHLY_CREDIT_USD | 10.00 | 현황 화면에서 잔여액을 추정할 때 사용하는 월 크레딧 가정값. 실제 지급액을 확인해 조정한다. 유료 전환 한도는 별도다 |
+| AI_MONTHLY_CREDIT_USD | 10.00 | 기존 API 필드 remainingCreditUsd 계산용 월 크레딧 가정값. 실제 지급액을 확인해 조정한다. 유료 전환 한도는 별도다 |
 | AI_KRW_PER_USD | 1500 | 원화 표시용 추정 환율, 실시간 환율이 아님 |
 | AI_SESSION_LIMIT | 100 | 샌드박스별 UTC 일일 AI 질문 상한 |
 | AI_IP_DAILY_LIMIT, AI_DAILY_LIMIT | 100, 1000 | UTC 일별 IP·전체 상한. 질문과 외부 호출 수에 각각 적용 |
@@ -137,7 +137,7 @@ docker compose up -d --build api web
 | 별도 키 | `HF_PAID_API_KEY` | `HF_FREE_API_KEY` |
 | 초기 모델 ID | `HF_PAID_MODEL` | `HF_FREE_MODEL` |
 
-- `HF_PAID_SWITCH_THRESHOLD_USD`는 이 서버 전체의 유료 전환 기준이다. 생략하거나 비워 두면 0으로 잠긴다. `HF_MONTHLY_CREDIT_USD`는 직접 확인한 Gemini 크레딧의 표시용 값이며 기본값은 0이다. AWS 크레딧은 별도로 관리한다.
+- `HF_PAID_SWITCH_THRESHOLD_USD`는 이 서버 전체의 유료 전환 기준이다. 생략하거나 비워 두면 0으로 잠긴다. `HF_MONTHLY_CREDIT_USD`는 기존 API의 크레딧 추정용 값이며 기본값은 0이다. AWS 크레딧은 별도로 관리한다.
 - `deploy/`에서 `docker compose config --quiet`로 검사한다. 백엔드 코드도 변경한 경우 `docker compose up -d --build --no-deps api`를 쓴다. 환경변수만 바꾼 경우 `docker compose up -d --no-deps api`로 적용한다. 유료 중단 시 전환 기준을 다시 0으로 지정해 적용한다.
 - AI 운영 분석에서 자동(유료 우선)과 무료 API 체험을 각각 선택해 가상 데이터만 질문한다. 무료 전송 고지를 확인하고 응답별 실제 경로, 근거, 토큰과 추정 비용을 대조한다. 같은 키를 두 경로에 쓰면 무료 경로가 닫힌다.
 

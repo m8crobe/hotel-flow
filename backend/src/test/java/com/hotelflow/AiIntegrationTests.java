@@ -66,6 +66,7 @@ import java.util.concurrent.*;
 @AutoConfigureMockMvc(
         print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @Testcontainers
+@org.springframework.test.annotation.DirtiesContext
 class AiIntegrationTests {
     @Container
     static final PostgreSQLContainer<?> db =

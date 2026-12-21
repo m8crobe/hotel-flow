@@ -74,7 +74,7 @@ class AiRoutingPolicyTests {
     @Test
     void personalModeCannotEscalateOperatorPolicy() {
         for (var mode : ServerMode.values()) {
-            var policy = new AiRoutingPolicy(config(mode, "1", "0", "8"), null);
+            var policy = new AiRoutingPolicy(config(mode, "1", "0", "8"), null, null);
             assertThat(policy.candidates(FALLBACK_SIMULATION)).isEmpty();
             if (mode == ServerMode.PAID_ONLY) {
                 assertThat(policy.candidates(FREE_ONLY)).isEmpty();

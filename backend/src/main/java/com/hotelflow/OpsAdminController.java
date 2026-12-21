@@ -47,9 +47,9 @@ class OpsAdminController {
     AdminStatus status() {
         var state = ledger.state();
         var p =
-                new AiRoutingPolicy.Preference(
+                routing.resolve(new AiRoutingPolicy.Preference(
                         AiRoutingPolicy.Mode.AUTO_PAID_FIRST,
-                        settings.defaultModel(AiRoutingPolicy.Route.PAID));
+                        null));
         return new AdminStatus(
                 state.period(),
                 state.month(),

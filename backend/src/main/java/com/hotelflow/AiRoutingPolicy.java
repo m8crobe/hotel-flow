@@ -55,9 +55,34 @@ class AiRoutingPolicy {
     private final AiSettings settings;
     private final GeminiGateway gemini;
 
-    AiRoutingPolicy(AiSettings settings, GeminiGateway gemini) {
+    private final GeminiCatalog catalog;
+
+    AiRoutingPolicy(AiSettings settings, GeminiGateway gemini, GeminiCatalog catalog) {
+        this.catalog = catalog;
         this.settings = settings;
         this.gemini = gemini;
+    }
+
+    List<AiSettings.Model> activeModels() {
+        return catalog.active();
+    }
+
+    List<String> pendingModels() {
+        return catalog.pending();
+    }
+
+    boolean selectable(String id, Route route) {
+        return settings.allowed(id, route) && catalog.supports(route, id);
+    }
+
+    Preference resolve(Preference saved) {
+        var p = settings.resolve(saved);
+        // Keep an explicit choice even after retirement. Never silently upgrade a paid model.
+        if (saved != null && p.model().equals(saved.model())) return p;
+        Route route = p.mode() == Mode.FREE_ONLY ? FREE : PAID;
+        if (selectable(p.model(), route)) return p;
+        return activeModels().stream().filter(m -> m.route() == route)
+                .map(m -> new Preference(p.mode(), m.model())).findFirst().orElse(p);
     }
 
     List<Route> candidates(Mode mode) {
@@ -77,7 +102,8 @@ class AiRoutingPolicy {
         if (route == PAID && state.locked(settings.limit())) return "BUDGET_LOCK";
         Instant until = route == PAID ? state.paidUntil() : state.freeUntil();
         if (until != null && until.isAfter(state.now())) return "COOLDOWN";
-        if (!gemini.enabled(route) || settings.price(pref.model(), route) == null)
+        var price = settings.price(pref.model(), route);
+        if (!gemini.enabled(route) || price == null || !catalog.supports(route, price.model()))
             return "UNAVAILABLE";
         return null;
     }

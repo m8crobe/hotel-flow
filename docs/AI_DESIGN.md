@@ -80,6 +80,12 @@ Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용�
 
 ## 모델 허용 목록과 단가
 
+운영 프로필의 `hotel-flow.ai.sync-models`는 별도 작업 스레드에서 기동 직후와 조회 완료 24시간 후에 유료·무료 프로젝트별 Google Models API를 조회한다. 페이지 전체를 읽고 유효한 목록이 있을 때만 해당 프로젝트의 메모리 목록을 교체한다. 오류나 빈 응답에는 직전 목록을 유지한다. 재기동 후 첫 성공 전에는 설정 목록을 사용한다.
+
+- `allowedModels`는 설정과 공급자 목록의 교집합이다. 명시한 모델이 사라지면 새 요청과 비용 선점을 막는다. 다른 유료 모델을 임의로 선택하지 않고 기존 무료·규칙 경로를 따른다.
+- `pendingPaidModels`는 버전이 있고 generateContent를 지원하는 신규 유료 후보로, 음성·이미지 등 전용 모델은 제외한다. 목록 API에는 단가나 무료 이용 자격 정보가 없다. 가격과 도구 호환성을 검토하고 아래 설정에 반영하기 전에는 호출할 수 없다.
+- `remainingBudgetUsd`는 전환 기준에서 사용 추정액과 진행 중 선점액을 뺀 값이며 예산이 잠기면 0이다. `reservedUsd`는 동시 요청이 임시 확보한 금액이다. Google 계정 잔액과 별개다.
+
 [application.yml](../backend/src/main/resources/application.yml)의 `hotel-flow.ai.model-allowlist`를 서버 검증, 비용 예약·정산, 두 채팅 입력창의 공통 기준으로 사용한다. 항목마다 `model`, `route`, `cost-level`, `input-usd-per-million-tokens`, `output-usd-per-million-tokens`를 명시한다. 다음 값은 앱의 추정용 설정이다. 실제 공급자 모델 접근 권한과 요금은 프로젝트별로 확인한다.
 
 | 모델 ID | 경로 | 비용 수준 | 입력 USD/1M | 출력 USD/1M |

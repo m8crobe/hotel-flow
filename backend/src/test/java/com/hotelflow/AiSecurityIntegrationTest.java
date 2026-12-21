@@ -805,6 +805,7 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
         expectedSpent = LIMIT;
         var result = get(a, "/ai/status", 200);
         assertThat(result.at("/budget/spentUsd").decimalValue()).isEqualByComparingTo("8");
+        assertThat(result.at("/budget/remainingBudgetUsd").decimalValue()).isZero();
         assertThat(result.at("/budget/remainingCreditUsd").decimalValue())
                 .isEqualByComparingTo("2");
         assertThat(result.at("/budget/thresholdUsd").decimalValue()).isEqualByComparingTo("8");

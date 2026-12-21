@@ -58,6 +58,19 @@ class GeminiGateway {
         projects.put(route, new Project(sdk, ChatClient.create(model)));
     }
 
+    Set<String> chatModels(Route route) {
+        var config = com.google.genai.types.ListModelsConfig.builder().pageSize(100).build();
+        var names = new HashSet<String>();
+        for (var model : projects.get(route).sdk().models.list(config)) {
+            var name = model.name().orElseThrow().replaceFirst("^models/", "");
+            if (model.supportedActions().orElse(List.of()).contains("generateContent")
+                    && name.matches("gemini-[0-9]+(?:[.][0-9]+)?-[a-z0-9-]{1,80}")
+                    && !name.matches(".*-(tts|image|transcribe|robotics|computer-use|audio|live|latest|customtools)(-.*)?"))
+                names.add(name);
+        }
+        return names;
+    }
+
     boolean enabled(Route route) {
         return client(route) != null;
     }

@@ -43,3 +43,6 @@ management:
 hotel:
   sandbox:
     starts-per-minute: ${SANDBOX_STARTS_PER_MINUTE:10}
+hotel-flow:
+  ai:
+    sync-models: true

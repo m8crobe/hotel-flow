@@ -65,12 +65,14 @@ export function AiUsage({ ai }: { ai: Ai }) {
             <div style={{ width: percent + '%' }} />
           </div>
           <dl>
-            <dt>남은 크레딧 추정치</dt>
-            <dd>{usd(b.remainingCreditUsd)}</dd>
+            <dt>전환까지 남은 앱 예산</dt>
+            <dd>{usd(b.remainingBudgetUsd)}</dd>
+            <dt>진행 중인 요청에 확보한 금액</dt>
+            <dd>{usd(b.reservedUsd)}</dd>
           </dl>
           <p>
-            {!b.currentMonth && '이전 주기 · 운영자 확인 대기 중입니다. '}앱 내부 추정치이며 실제 GCP 청구액과
-            차이가 있을 수 있습니다.
+            {!b.currentMonth && '이전 주기 · 운영자 확인 대기 중입니다. '}Google 실제 잔액은 이 화면에서 조회하지 않습니다.
+            요청의 최대 예상 비용이 남은 앱 예산보다 크면 무료로 전환될 수 있습니다.
           </p>
         </section>
         <section>

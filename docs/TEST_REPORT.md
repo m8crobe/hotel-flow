@@ -554,3 +554,9 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 - 사전 조건 / 명령과 요청 / 기대 HTTP·화면·DB 상태 / 실제 결과
 - 실행 건수 / 통과 / 실패 / 예상 실패 / 건너뜀 / 미실행과 이유
 - 증거 경로(비밀 제거) / 재현 절차 / 결함 원인과 조치 / 재검증 / 다음 단계 진입 여부
+
+## Gemini 모델 동기화와 앱 예산 · 2026-12-21
+
+- 로컬 PostgreSQL과 Testcontainers에서 `./mvnw -o clean verify` 159건 통과. `npm ci --prefer-offline --no-audit`와 `npm run build` 통과.
+- GeminiCatalogTests에서 실제 SDK와 모의 HTTP 서버로 두 페이지 병합, 단가 미승인 모델 거부, 기존 선택의 지원 중단과 복구, 빈 목록 시 이전 결과 유지, 무료 경로 분리를 확인했다. AiSecurityIntegrationTest는 전환 한도 도달 시 사용 가능한 앱 예산이 0인지 확인한다.
+- 첫 실행에서 테스트 DB 종료 후 남은 예약 작업의 연결 오류가 있어 AiIntegrationTests 종료 시 Spring 컨텍스트도 정리했다. 실제 유료 답변 생성과 EC2 배포는 수행하지 않았다.

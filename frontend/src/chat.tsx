@@ -392,6 +392,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
   const rules = mode === 'FALLBACK_SIMULATION'
   const paid = mode === 'AUTO_PAID_FIRST'
   const models = s?.allowedModels.filter((m) => m.route === (paid ? 'PAID' : 'FREE')) ?? []
+  const missingModel = s && !rules && !models.some((m) => m.model === s.preference.model)
   const disabledReason = paid ? blocked : s?.budget.stopped ? '운영자 일시 중단' : ''
   const compose = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -499,9 +500,14 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
             aria-label="AI 모델"
             title={disabledReason || s?.preference.model}
             disabled={ai.busy || !s || rules || !!disabledReason}
-            value={rules ? '' : (s?.preference.model ?? '')}
+            value={rules || missingModel ? '' : (s?.preference.model ?? '')}
             onChange={(e) => ai.change({ model: e.target.value })}
           >
+            {missingModel && (
+              <option value="" disabled>
+                {models.length ? '기존 모델 지원 중단 · 다시 선택' : '사용 가능한 모델 없음'}
+              </option>
+            )}
             {!s || rules ? (
               <option value="">{rules ? '모델 미사용' : '모델 조회 중'}</option>
             ) : (
@@ -510,6 +516,13 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
                   {m.model} · {routes[m.route]} · {m.costLevel}
                 </option>
               ))
+            )}
+            {paid && s && s.pendingPaidModels?.length > 0 && (
+              <optgroup label="신규 유료 모델 · 단가 확인 대기">
+                {s.pendingPaidModels.map((id) => (
+                  <option key={id} value={id} disabled>{id} · 단가 확인 대기</option>
+                ))}
+              </optgroup>
             )}
           </select>
           {!full && (

@@ -12,6 +12,7 @@ type Route = keyof typeof routes
 type Preference = { mode: Mode; model: string }
 export type Status = {
   preference: Preference
+  pendingPaidModels: string[]
   allowedModels: { model: string; route: 'PAID' | 'FREE'; costLevel: string }[]
   effectiveModel: string
   freeNotice: string
@@ -24,6 +25,8 @@ export type Status = {
     spentUsd: number
     remainingCreditUsd: number
     thresholdUsd: number
+    reservedUsd: number
+    remainingBudgetUsd: number
     stopped: boolean
     currentMonth: boolean
   }
@@ -88,7 +91,7 @@ const reasons: Record<string, string> = {
   MODE: '모드 설정',
   UNAVAILABLE: '사용 가능한 모델 없음',
   COOLDOWN: '호출 재개 대기',
-  BUDGET_INSUFFICIENT: '유료 예산 부족',
+  BUDGET_INSUFFICIENT: '이번 요청의 최대 예상 비용이 남은 앱 예산을 초과함',
   FREE_NOTICE_REQUIRED: '무료 전송 안내 확인 필요',
   FREE_DATA_DENIED: '보호 정보 전송 제한',
   BOOKING_NOT_FOUND: '현재 호텔에 없는 예약',
