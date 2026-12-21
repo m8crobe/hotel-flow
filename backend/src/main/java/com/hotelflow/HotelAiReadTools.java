@@ -129,7 +129,7 @@ final class HotelAiReadTools {
         return source.data().toString();
     }
 
-    @Tool(description = "현재 점유율, 1인 1박 즉시 입실 가능 수, 입퇴실, 오늘·이번 달 순매출, 누적 결제·환불·순매출(원)과 청소 현황")
+    @Tool(description = "현재 점유율, 1인 1박 즉시 입실 가능 수, 입퇴실, 오늘·이번 달 객실 매출, 누적 결제·환불·객실 매출(원)과 청소 현황")
     public String getOperationsSummary() {
         return add(
                 "getOperationsSummary",
@@ -154,7 +154,7 @@ final class HotelAiReadTools {
                     "호텔 전체 업무 조회. view는 STAYS(오늘·미래 확정 예약 및 투숙, 미배정 호실은 null), STAFF(직원),"
                         + " CLEANING(청소 대기열), ALERTS(경보), PAYMENTS(일별 주체·유형별 결제와 환불), EVENTS(최근 사건"
                         + " 20건). day는 TODAY 또는 YYYY-MM-DD. 직원·청소·경보는 TODAY만. room은 전체 0 또는 호실 번호,"
-                        + " EVENTS는 0만.")
+                        + " EVENTS와 FORECAST(오늘·미래 숙박일의 미마감 예약액)는 0만.")
     public String getHotelOperations(String view, String day, int room) {
         var target = day.equals("TODAY") ? at.toLocalDate() : date(day);
         var rows = reads.operations(context, view, target, room);
@@ -164,6 +164,7 @@ final class HotelAiReadTools {
                     case "STAFF" -> "가상 직원";
                     case "CLEANING" -> "청소 작업";
                     case "ALERTS" -> "운영 경보";
+                    case "FORECAST" -> "미마감 예약액";
                     case "PAYMENTS" -> "결제 및 환불";
                     default -> "최근 사건";
                 };
@@ -235,7 +236,7 @@ final class HotelAiReadTools {
 
     @Tool(
             description =
-                    "기간 통계 from,to(YYYY-MM-DD) 양 끝 포함 최대 366일, 가상 오늘까지. 매출·예약·취소·노쇼·점유율, 일 순매출"
+                    "기간 통계 from,to(YYYY-MM-DD) 양 끝 포함 최대 366일, 가상 오늘까지. 숙박일 객실 매출·거래일 수납·위약금과 부가요금·예약·취소·노쇼·점유율, 일 객실 매출"
                         + " 최고/최저일(동률은 첫날), 일평균·월별 비중. 연속 이틀은 한 번, 그 외 두 기간은 각각 조회하면 증감액·증감률·합계 제공")
     public String getPeriodStatistics(String from, String to) {
         var report = reads.statistics(context, date(from), date(to));

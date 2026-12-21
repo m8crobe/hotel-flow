@@ -10,6 +10,7 @@ record RevenueComparison(
         Window earlier,
         Window later,
         Change netChange,
+        Change receiptChange,
         Change grossChange,
         Change refundChange,
         long combinedNetKrw,
@@ -19,10 +20,16 @@ record RevenueComparison(
 
     record Window(
             LocalDate from, LocalDate to, long revenue, long periodGrossRevenueKrw,
-            long periodRefundKrw, long reservations, double averageOccupancy) {
+            long periodRefundKrw, long reservations, double averageOccupancy,
+            long soldNights, Long adrKrw) {
+        @com.fasterxml.jackson.annotation.JsonProperty
+        long periodNetReceiptsKrw() {
+            return periodGrossRevenueKrw - periodRefundKrw;
+        }
+
         static Window day(Dashboard.PeriodStats day) {
             return new Window(day.date(), day.date(), day.revenue(), day.payments(),
-                    day.refunds(), day.reservations(), day.occupancyRate());
+                    day.refunds(), day.reservations(), day.occupancyRate(), day.soldNights(), day.adrKrw());
         }
 
         static Window complete(AiReadService.Period period) {
@@ -30,7 +37,7 @@ record RevenueComparison(
             if (totals == null || period.from().isBefore(period.coverage().from())) return null;
             return new Window(period.from(), period.to(), totals.revenue(),
                     totals.periodGrossRevenueKrw(), totals.periodRefundKrw(),
-                    totals.reservations(), totals.averageOccupancy());
+                    totals.reservations(), totals.averageOccupancy(), totals.soldNights(), totals.adrKrw());
         }
 
         long days() {
@@ -54,6 +61,7 @@ record RevenueComparison(
         return new RevenueComparison(
                 earlier, later,
                 Change.between(earlier.revenue(), later.revenue()),
+                Change.between(earlier.periodNetReceiptsKrw(), later.periodNetReceiptsKrw()),
                 Change.between(earlier.periodGrossRevenueKrw(), later.periodGrossRevenueKrw()),
                 Change.between(earlier.periodRefundKrw(), later.periodRefundKrw()),
                 total, average(total, earlier.days() + later.days()),

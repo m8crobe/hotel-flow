@@ -170,11 +170,8 @@ interface BookingMapper {
             """
             SELECT count(*) AS rooms,count(*) FILTER(WHERE occupancy_status='OCCUPIED') AS occupied,
               avg((occupancy_status='OCCUPIED')::int)::float8 AS occupancy_rate,
-              (SELECT coalesce(sum(CASE WHEN kind='REFUND' THEN -amount ELSE amount END),0)
-                 FROM hotel.payment_transaction WHERE sandbox_id=#{s}
-                   AND paid_at <= (SELECT virtual_now FROM hotel.sandbox WHERE sandbox_id=#{s}))
-              + (SELECT coalesce(sum(payments-refunds),0) FROM hotel.simulation_daily_history
-                 WHERE sandbox_id=#{s} AND day < (SELECT virtual_now::date FROM hotel.sandbox WHERE sandbox_id=#{s})) AS revenue,
+              (SELECT coalesce(sum(revenue),0) FROM hotel.stay_income WHERE sandbox_id=#{s}
+                 AND day <= (SELECT virtual_now::date FROM hotel.sandbox WHERE sandbox_id=#{s})) AS revenue,
               (SELECT count(*) FROM hotel.reservation WHERE sandbox_id=#{s}) AS reservations,
               (SELECT count(*) FROM hotel.reservation WHERE sandbox_id=#{s} AND status='CANCELLED') AS cancelled,
               (SELECT coalesce(avg((status='CANCELLED')::int),0)::float8 FROM hotel.reservation WHERE sandbox_id=#{s}) AS cancellation_rate

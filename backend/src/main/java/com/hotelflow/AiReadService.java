@@ -55,7 +55,10 @@ class AiReadService {
             long monthNetRevenueKrw,
             long totalGrossRevenueKrw,
             long totalRefundKrw,
-            long totalNetRevenueKrw) {}
+            long totalNetRevenueKrw,
+            long totalNetReceiptsKrw,
+            long totalFeesKrw,
+            long todayBookedKrw) {}
 
     record Staff(
             int staffId, String role, String status, Integer room, LocalDateTime availableAt) {}
@@ -164,6 +167,10 @@ class AiReadService {
                             .filter(v -> room == 0 || v.roomNo() == room)
                             .map(v -> new Alert(v.roomNo(), v.code()))
                             .toList();
+            case "FORECAST" -> {
+                require(room == 0 && !day.isBefore(today), "AI_TOOL_ARGUMENT");
+                yield dashboard.forecast(s, day, day);
+            }
             case "PAYMENTS" -> {
                 require(!day.isAfter(today), "AI_TOOL_ARGUMENT");
                 yield ai.paymentTotals(s, day, room);
@@ -422,6 +429,10 @@ class AiReadService {
             long revenue,
             long periodGrossRevenueKrw,
             long periodRefundKrw,
+            long periodNetReceiptsKrw,
+            long periodFeesKrw,
+            long soldNights,
+            Long adrKrw,
             @JsonUnwrapped Revenue sales,
             long reservations,
             long cancelled,
@@ -459,12 +470,15 @@ class AiReadService {
             cancelled += day.cancelled();
             noShows += day.noShows();
             occupancy += day.occupancyRate();
+            // An unfinished business day should not become the lowest day by default.
+            if (day.date().equals(now.toLocalDate())) continue;
             if (high == null || day.revenue() > high.revenue())
                 high = new Extreme(day.date(), day.revenue());
             if (low == null || day.revenue() < low.revenue())
                 low = new Extreme(day.date(), day.revenue());
         }
-        long net = gross - refunds;
+        long net = days.stream().mapToLong(Dashboard.PeriodStats::revenue).sum();
+        long sold = days.stream().mapToLong(Dashboard.PeriodStats::soldNights).sum();
         // At most 366 daily rows in-process. Send monthly rows only across month boundaries.
         var monthly =
                 YearMonth.from(first).equals(YearMonth.from(to))
@@ -492,6 +506,10 @@ class AiReadService {
                         net,
                         gross,
                         refunds,
+                        gross - refunds,
+                        days.stream().mapToLong(Dashboard.PeriodStats::feeRevenue).sum(),
+                        sold,
+                        sold == 0 ? null : RevenueComparison.average(net, sold),
                         ai.revenue(id, now),
                         reservations,
                         cancelled,

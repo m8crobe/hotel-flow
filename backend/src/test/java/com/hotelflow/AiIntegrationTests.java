@@ -446,12 +446,12 @@ class AiIntegrationTests {
                 .doesNotContain("판매 가능한");
         assertThat(chat("time", "몇시야", false).path("answer").asText())
                 .contains("가상 시각", "2026-06-18 15:00");
-        assertThat(chat("today", "오늘매출얼마야", false).path("answer").asText()).contains("오늘 순매출");
+        assertThat(chat("today", "오늘매출얼마야", false).path("answer").asText()).contains("오늘 객실 매출");
         assertThat(chat("future", "내일은", false).path("answer").asText())
                 .contains("2026-06-19", "아직 확정")
                 .doesNotContain("0원", "누적");
         var yesterday = chat("past", "어제는", false);
-        assertThat(yesterday.path("answer").asText()).contains("2026-06-17", "순매출은 190,000원");
+        assertThat(yesterday.path("answer").asText()).contains("2026-06-17", "객실 매출은 190,000원");
         assertThat(yesterday.at("/sources/0/tool").asText()).isEqualTo("getPeriodStatistics");
         assertThat(chat("month", "그럼 지난달은?", false).path("answer").asText())
                 .contains("2026-05-01", "2026-05-31");
@@ -831,8 +831,7 @@ class AiIntegrationTests {
         var first = chat("total", "현재 매출얼마야", true);
         assertThat(first.path("answer").asText())
                 .isEqualTo(
-                        "2026-06-18 15:00 기준 누적 순매출은 18,450,000원(결제 19,200,000원 / 환불"
-                                + " 750,000원)입니다.");
+                        "2026-06-18 15:00 기준 누적 객실 매출은 0원입니다.");
         assertThat(first.at("/metadata/reason").asText()).isEqualTo("REVENUE");
         var sales = first.at("/sources/0/data");
         for (String name :
@@ -843,36 +842,41 @@ class AiIntegrationTests {
                         "totalRefundKrw",
                         "totalNetRevenueKrw"))
             assertThat(sales.required(name).isIntegralNumber()).isTrue();
-        assertThat(sales.path("todayNetRevenueKrw").asLong()).isEqualTo(-750000);
-        assertThat(sales.path("monthNetRevenueKrw").asLong()).isEqualTo(450000);
-        assertThat(sales.path("totalNetRevenueKrw").asLong()).isEqualTo(18450000);
-        assertThat(sales.at("/metrics/revenue").asLong()).isEqualTo(18450000);
-        assertThat(reads.statistics(new SandboxContext(s), day, day).revenue()).isEqualTo(-750000);
+        assertThat(sales.path("todayNetRevenueKrw").asLong()).isZero();
+        assertThat(sales.path("monthNetRevenueKrw").asLong()).isZero();
+        assertThat(sales.path("totalNetRevenueKrw").asLong()).isZero();
+        assertThat(sales.at("/metrics/revenue").asLong()).isZero();
+        assertThat(sales.required("totalNetReceiptsKrw").asLong()).isEqualTo(18450000);
+        assertThat(sales.required("totalGrossRevenueKrw").asLong()).isEqualTo(19200000);
+        assertThat(sales.required("totalRefundKrw").asLong()).isEqualTo(750000);
+        assertThat(reads.statistics(new SandboxContext(s), day, day).totals().periodNetReceiptsKrw())
+                .isEqualTo(-750000);
         sql.update("UPDATE hotel.sandbox SET virtual_now='2026-06-18 15:10' WHERE sandbox_id=?", s);
         var next = chat("repeat", "얼마냐고", true);
-        assertThat(next.path("answer").asText()).contains("15:10", "18,500,000원");
+        assertThat(next.path("answer").asText()).contains("15:10", "객실 매출은 0원");
+        assertThat(next.at("/sources/0/data/totalNetReceiptsKrw").asLong()).isEqualTo(18500000);
         assertThat(next.path("summary").asText()).isEmpty();
         assertThat(next.path("recommendations").size()).isZero();
-        responses.add(response(Map.of("text", "누적 결제에서 환불액을 뺀 금액이 18,500,000원이에요.")));
+        responses.add(response(Map.of("text", "순수납액은 18,500,000원이지만 아직 마감된 숙박이 없어요.")));
         var why = chat("reason", "왜?", false);
-        assertThat(why.path("answer").asText()).contains("18,500,000원", "환불액을 뺀");
+        assertThat(why.path("answer").asText()).contains("18,500,000원", "마감된 숙박");
         assertThat(why.at("/metadata/apiType").asText()).isEqualTo("PAID");
         assertThat(why.path("summary").asText()).isEmpty();
         assertThat(sent).hasSize(1);
         assertThat(sent.getFirst()).contains("REVENUE_TOTAL", "왜?").doesNotContain("얼마냐고");
-        responses.add(response(Map.of("text", "이번 달 순매출은 500,000원이에요.")));
+        responses.add(response(Map.of("text", "이번 달 객실 매출은 0원이에요.")));
         assertThat(chat("monthly", "이번 달은?", true).path("answer").asText())
-                .contains("이번 달 순매출은 500,000원");
+                .contains("이번 달 객실 매출은 0원");
         ai.prefer(s, new Preference(Mode.FALLBACK_SIMULATION, "test-paid"));
         assertThat(chat("offline", "현재매출얼마냐고 물었어", false).path("answer").asText())
-                .contains("18,500,000원");
+                .contains("객실 매출은 0원");
         assertThat(chat("today", "오늘은?", false).path("answer").asText())
-                .contains("오늘 순매출은 -700,000원");
+                .contains("오늘 객실 매출은 0원", "미마감 예약액은 100,000원");
         assertThat(chat("yesterday", "어제는?", false).path("answer").asText())
-                .contains("2026-06-17", "순매출은 0원");
+                .contains("2026-06-17", "객실 매출은 0원");
         var stats = json.valueToTree(reads.statistics(new SandboxContext(s), day, day));
-        assertThat(stats.path("revenue").asLong()).isEqualTo(-700000);
-        assertThat(stats.path("totalNetRevenueKrw").asLong()).isEqualTo(18500000);
+        assertThat(stats.required("periodNetReceiptsKrw").asLong()).isEqualTo(-700000);
+        assertThat(stats.required("totalNetReceiptsKrw").asLong()).isEqualTo(18500000);
         sql.update(insert, s, no, "large", "ADDITIONAL", 100000000, "2026-06-18 15:10");
         ai.prefer(s, new Preference(Mode.AUTO_PAID_FIRST, "test-paid"));
         responses.add(response(Map.of("text", "누적 결제 금액은 119250000원입니다.")));
@@ -889,7 +893,7 @@ class AiIntegrationTests {
         chat("first", "표식정보 현재 매출 얼마야", true);
         var result = chat("second", "매출 원인 분석해줘", true);
         assertThat(result.at("/metadata/model").asText()).isEqualTo("test-free");
-        assertThat(result.path("answer").asText()).contains("누적 순매출은 0원");
+        assertThat(result.path("answer").asText()).contains("누적 객실 매출은 0원");
         String body = sent.getLast();
         String input =
                 json.readTree(body.substring(body.indexOf('{')))
@@ -1109,6 +1113,27 @@ class AiIntegrationTests {
     }
 
     @Test
+    void nightCloseReplacesPendingAmountWithoutMovingPaymentOrChargingForLookups() throws Exception {
+        makeStay(Hotel.Actor.USER, 101, true);
+        var context = new SandboxContext(s);
+        var day = session.sandbox().virtualNow().toLocalDate();
+        assertThat(reads.operations(context, "FORECAST", day, 0).getFirst())
+                .isEqualTo(new Dashboard.Forecast(day, 1, 100000));
+        assertThatThrownBy(() -> reads.operations(context, "FORECAST", day, 101))
+                .hasMessage("AI_TOOL_ARGUMENT");
+        assertThat(chat("pending", "오늘 객실 매출", false).path("answer").asText())
+                .contains("객실 매출은 0원", "100,000원");
+        sql.update("UPDATE hotel.sandbox SET virtual_now='2026-06-19 00:00' WHERE sandbox_id=?", s);
+        assertThat(chat("closed", "현재 매출", false).path("answer").asText())
+                .contains("누적 객실 매출은 100,000원");
+        assertThat(chat("again", "얼마냐고", false).path("answer").asText()).contains("100,000원");
+        assertThat(reads.statistics(context, day, day.plusDays(1)).totals().lowest().date()).isEqualTo(day);
+        assertThat(chat("date", "6월 18일 객실 매출", false).path("answer").asText())
+                .contains("2026-06-18", "객실 매출은 100,000원");
+        assertThat(sent).isEmpty();
+    }
+
+    @Test
     void periodRevenueAndFollowUpUseOnlyTheRequestedDay() throws Exception {
         var booking = makeStay(Hotel.Actor.USER, 101, false);
         sql.update(
@@ -1122,7 +1147,9 @@ class AiIntegrationTests {
                 s,
                 booking.reservationNo());
         futureSuite();
-        for (var q : List.of("6월 17일 매출", "총결제액이 왜 안나와?", "환불액은?")) {
+        assertThat(chat("stay-day", "6월 17일 매출", false).path("answer").asText())
+                .contains("객실 매출은 0원").doesNotContain("5,013,000원");
+        for (var q : List.of("총결제액이 왜 안나와?", "환불액은?", "6월 17일 순수납액")) {
             var result = chat(UUID.randomUUID().toString(), q, false);
             assertThat(result.path("answer").asText())
                     .contains("2026-06-17", "5,013,000원", "5,127,000원", "114,000원");
@@ -1140,9 +1167,9 @@ class AiIntegrationTests {
         sql.update("UPDATE hotel.sandbox SET virtual_now='2026-12-31 15:12' WHERE sandbox_id=?", s);
         sql.update("""
                 INSERT INTO hotel.simulation_daily_history
-                (sandbox_id,day,occupied,payments,refunds,reservations,cancelled,no_shows)
-                VALUES (?, '2026-12-23',19,7071800,2328800,25,0,0),
-                       (?, '2026-12-24',22,3035600,554000,24,0,0)
+                (sandbox_id,day,occupied,payments,refunds,reservations,cancelled,no_shows,room_revenue,fee_revenue)
+                VALUES (?, '2026-12-23',19,7071800,2328800,25,0,0,4743000,0),
+                       (?, '2026-12-24',22,3035600,554000,24,0,0,2481600,0)
                 """, s, s);
     }
 
@@ -1163,11 +1190,25 @@ class AiIntegrationTests {
         assertThat(data.get("earlierSharePct").asDouble()).isEqualTo(65.7);
         assertThat(data.get("laterSharePct").asDouble()).isEqualTo(34.3);
         assertThat(result.at("/sources/0/data/selectedDate").asText()).isEqualTo("2026-12-24");
-        sql.update("UPDATE hotel.simulation_daily_history SET payments=4000000 WHERE sandbox_id=? AND day='2026-12-24'", s);
+        sql.update("UPDATE hotel.simulation_daily_history SET room_revenue=3446000,payments=4500000 WHERE sandbox_id=? AND day='2026-12-24'", s);
         assertThat(chat("follow", "그날 매출은?", false).path("answer").asText())
                 .contains("2026-12-24", "3,446,000원");
         assertThat(sent).isEmpty();
         assertThat(ai.sessionCount(s)).isZero();
+    }
+
+    @Test
+    void comparisonKeepsCashAndStayBasisSeparate() throws Exception {
+        christmasSales();
+        sql.update("UPDATE hotel.simulation_daily_history SET room_revenue=2600000 WHERE sandbox_id=? AND day='2026-12-24'", s);
+        assertThat(chat("receipts", "12월 24일 순수납액", false).path("answer").asText())
+                .contains("2,481,600원").doesNotContain("2,600,000원");
+        var cash = chat("cash-compare", "전날과 비교", false);
+        assertThat(cash.path("answer").asText()).contains("순수납액", "2,261,400원");
+        assertThat(cash.at("/sources/0/data/dailyComparison/later/adrKrw").asLong()).isEqualTo(118182);
+        assertThat(chat("stay-compare", "전날과 매출 비교", false).path("answer").asText())
+                .contains("객실 매출", "2,600,000원", "2,143,000원");
+        assertThat(sent).isEmpty();
     }
 
     @Test
@@ -1176,7 +1217,7 @@ class AiIntegrationTests {
         chat("xmas", "12월 24일 매출", false);
         chat("prev", "전날과 비교해줘", false);
         responses.add(function("getPeriodStatistics", Map.of("from","2026-12-23","to","2026-12-24")));
-        responses.add(response(Map.of("text", "순매출이 2261400원 감소했어요. 두 날의 일평균은 3612300원이고 합계는 7224600원입니다. 확인되지 않은 금액 999999원.")));
+        responses.add(response(Map.of("text", "객실 매출이 2261400원 감소했어요. 두 날의 일평균은 3612300원이고 합계는 7224600원입니다. 확인되지 않은 금액 999999원.")));
         var result = chat("why", "왜그렇지? 크리스마스이브잖아", false);
         assertThat(result.at("/metadata/apiType").asText()).isEqualTo("PAID");
         assertThat(sent.getFirst()).contains("2026-12-23", "2026-12-24");
@@ -1217,10 +1258,11 @@ class AiIntegrationTests {
         sql.update(
                 """
 INSERT INTO hotel.simulation_daily_history
-(sandbox_id,day,occupied,payments,refunds,reservations,cancelled,no_shows)
+(sandbox_id,day,occupied,payments,refunds,reservations,cancelled,no_shows,room_revenue,fee_revenue)
 SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
     WHEN d::date='2026-05-12' THEN 110000 ELSE 200000 END,
-    10000,5,2,0 FROM generate_series(timestamp '2025-06-18',timestamp '2026-06-17',interval '1 day') d
+    10000,5,2,0, CASE WHEN d::date='2026-05-01' THEN 940000
+    WHEN d::date='2026-05-12' THEN 100000 ELSE 190000 END, 0 FROM generate_series(timestamp '2025-06-18',timestamp '2026-06-17',interval '1 day') d
 """,
                 s);
     }
@@ -1239,7 +1281,7 @@ SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
         var pay = chat("refund", "그날 환불액은?", false);
         assertThat(pay.path("answer").asText()).contains("2026-05-12", "10,000원");
         var zero = chat("zero", "2026년 6월 19일 매출", false);
-        assertThat(zero.path("answer").asText()).contains("순매출은 0원");
+        assertThat(zero.path("answer").asText()).contains("객실 매출은 0원");
         var missing = chat("missing", "2024년 7월 3일 매출", false);
         assertThat(missing.path("answer").asText())
                 .contains("2025-06-18", "확인할 수 없")
@@ -1276,7 +1318,7 @@ SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
         assertThat(sent).isEmpty();
         responses.add(
                 function("getPeriodStatistics", Map.of("from", "2025-06-18", "to", "2026-06-18")));
-        responses.add(response(Map.of("text", "최고 순매출은 2026-05-01의 940000원입니다.")));
+        responses.add(response(Map.of("text", "최고 객실 매출은 2026-05-01의 940000원입니다.")));
         var model = chat("compare", "이번 일 년 동안 매출이 유독 튀는 시기를 찾아볼래?", false);
         assertThat(model.at("/metadata/apiType").asText()).isEqualTo("PAID");
         assertThat(model.path("answer").asText()).contains("940,000원");
@@ -1431,11 +1473,11 @@ SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
 
     @Test
     void revenueNeverEchoesUntrustedModelAmounts() throws Exception {
-        responses.add(response(Map.of("text", "순매출은 999원입니다. 환불 내역을 확인하세요.")));
+        responses.add(response(Map.of("text", "객실 매출은 999원입니다. 환불 내역을 확인하세요.")));
         var result = chat("invalid", "저희 호텔 매출 분석해 줘", true);
         assertThat(result.at("/metadata/apiType").asText()).isEqualTo("PAID");
         assertThat(result.path("answer").asText())
-                .contains("누적 순매출은 0원", "환불 내역")
+                .contains("누적 객실 매출은 0원", "환불 내역")
                 .doesNotContain("999");
         assertThat(sent).hasSize(1);
     }

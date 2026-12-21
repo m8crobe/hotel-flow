@@ -145,7 +145,7 @@ export function Payments() {
           </div>
         ))}
         <div>
-          순매출<strong>{money(sum('PAYMENT') + sum('ADDITIONAL') - sum('REFUND'))}</strong>
+          순수납액<strong>{money(sum('PAYMENT') + sum('ADDITIONAL') - sum('REFUND'))}</strong>
         </div>
       </section>
       <section>
@@ -157,7 +157,7 @@ export function Payments() {
           </div>
         </div>
         <p className="foot">
-          예약번호 검색 기준 합계입니다. 위약금은 정산에 포함된 금액으로 순매출에 다시 더하지 않습니다.
+          예약번호 검색 기준 합계입니다. 순수납액은 결제에서 환불을 뺀 금액입니다. 위약금은 정산에 이미 포함되며, 객실 매출은 운영 통계에서 확인할 수 있습니다.
         </p>
         <Grid
           rows={all.filter((p) => !kind || p.kind === kind)}
@@ -199,6 +199,11 @@ export function Payments() {
   )
 }
 type Period = Daily & {
+  feeRevenue: number
+  netReceipts: number
+  soldNights: number
+  adrKrw: number | null
+  revParKrw: number
   historicalDays: number
   period: string
   endDate: string
@@ -218,9 +223,11 @@ const units = [
 ] as const
 const indicators = [
   ['occupancyRate', '평균 점유율', pct],
+  ['revenue', '객실 매출', money],
+  ['feeRevenue', '위약금·부가요금', money],
   ['payments', '총 결제액', money],
   ['refunds', '환불액', money],
-  ['revenue', '순매출', money],
+  ['netReceipts', '순수납액', money],
   ['reservations', '예약', count],
   ['cancelled', '취소', count],
   ['cancellationRate', '취소율', pct],
@@ -259,7 +266,10 @@ function PeriodChart({
         </select>
         <small>{latest.period}</small>
       </div>
-      <strong>{format(latest[key])}</strong>
+      <strong>
+        {format(latest[key])}
+        {key === 'revenue' && <small className="openDay">오늘 마감 전</small>}
+      </strong>
       <div className="bars">
         <span className="baseline" style={{ bottom: zero }} />
         {rows.map((d) => (
@@ -286,12 +296,35 @@ function PeriodChart({
   )
 }
 
+type Forecast = { day: string; bookedRooms: number; bookedKrw: number }
+
+function BookingOutlook() {
+  const { value, error } = useData<Forecast[]>('operations/forecast')
+  return (
+    <section className="stats">
+      <div className="sectionHead"><h2>오늘부터 7일간 미마감 예약액</h2></div>
+      <p className="range">숙박일별 예약과 투숙 중인 객실의 미마감 요금입니다. 취소·변경에 따라 달라질 수 있습니다.</p>
+      {!value ? <Pending error={error} /> : (
+        <ol className="outlook">
+          {value.map((row, index) => (
+            <li key={row.day}>
+              <time dateTime={row.day}>{index === 0 ? '오늘' : row.day.slice(5).replace('-', '/')}</time>
+              <span>{row.bookedRooms}실</span>
+              <strong>{money(row.bookedKrw)}</strong>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
 export function Stats() {
   const { day, selectForAi } = useWorkspace()
   const [unit, setUnit] = useState<(typeof units)[number][0]>('DAILY')
   const [dailyDays, setDaily] = useState(7)
   const [longDays, setLong] = useState(30)
-  const [detail, open] = useState<Period>()
+  const [selected, open] = useState<string>()
   const daily = unit === 'DAILY'
   const days = daily ? dailyDays : longDays
   const from = shift(day, 1 - days)
@@ -300,11 +333,12 @@ export function Stats() {
   }, [from, day, unit, selectForAi])
   function inspect(row: Period) {
     selectForAi({ from: row.date, to: row.endDate })
-    open(row)
+    open(row.period)
   }
   const { value, error } = useData<Period[]>(
     'operations/statistics?granularity=' + unit + '&from=' + from + '&to=' + day,
   )
+  const detail = value?.find((row) => row.period === selected)
   return (
     <>
       <section className="stats">
@@ -329,7 +363,7 @@ export function Stats() {
           </div>
         </div>
         <p className="range">
-          {from} ~ {day} · 선택한 기간에 포함된 날짜만 집계합니다.
+          {from} ~ {day} · 객실 매출은 숙박일 기준입니다. 입실한 객실은 매일 자정에 전날 요금을 마감하며, 당일 퇴실은 즉시 반영합니다.
           {value?.some((row) => row.historicalDays > 0) &&
             ' 초기 가상 통계가 포함됩니다. 해당 기간은 일별 집계만 제공하며 개별 예약과 결제 내역은 없습니다.'}
         </p>
@@ -339,17 +373,18 @@ export function Stats() {
           <Empty />
         ) : (
           <div className="graphs">
-            {[0, 3, 6].map((i) => (
+            {[0, 1, 8].map((i) => (
               <PeriodChart key={i} rows={value} initial={i} open={inspect} />
             ))}
           </div>
         )}
       </section>
+      <BookingOutlook />
       {value && value.length > 0 && (
         <section className="statsTable">
           <div className="sectionHead">
             <h2>{units.find(([key]) => key === unit)?.[1]} 운영 지표</h2>
-            <span>결제·환불은 거래일, 예약·취소는 예약 생성일, 노쇼는 확정일 기준</span>
+            <span>행을 선택하면 평균 객실 단가와 객실당 매출을 볼 수 있습니다.</span>
           </div>
           <Grid<Period>
             rows={value}
@@ -370,13 +405,21 @@ export function Stats() {
         <Modal title={detail.period + ' 운영 지표'} close={() => open(undefined)}>
           <p>
             {detail.date} ~ {detail.endDate}
+            {detail.endDate === day && ' · 오늘 마감 전'}
             {detail.historicalDays > 0 && ` · 초기 가상 통계 ${detail.historicalDays}일 포함`}
           </p>
           <Facts
-            items={Object.fromEntries(
-              indicators.map(([key, title, format]) => [title, format(detail[key])]),
-            )}
+            items={{
+              ...Object.fromEntries(indicators.map(([key, title, format]) => [title, format(detail[key])])),
+              '판매 객실 박수': detail.soldNights.toLocaleString('ko-KR') + '박',
+              '평균 객실 단가 (ADR)': detail.adrKrw == null ? '—' : money(detail.adrKrw),
+              '전체 객실당 매출 (RevPAR)': money(detail.revParKrw),
+            }}
           />
+          <p className="foot">
+            객실 매출은 마감된 숙박료입니다. 위약금·부가요금과 선결제는 제외합니다.
+            순수납액은 거래일 기준 결제에서 환불을 뺀 금액입니다. 예약·취소는 접수일, 노쇼는 확정일 기준입니다.
+          </p>
         </Modal>
       )}
     </>

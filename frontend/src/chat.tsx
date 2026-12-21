@@ -119,17 +119,26 @@ const fieldNames: Record<string, string> = {
   rooms: '전체 객실',
   occupied: '점유 객실',
   occupancyRate: '점유율',
-  revenue: '순매출',
-  todayNetRevenueKrw: '오늘 순매출',
-  monthNetRevenueKrw: '이번 달 순매출',
+  revenue: '객실 매출',
+  periodNetReceiptsKrw: '기간 순수납액',
+  totalNetReceiptsKrw: '누적 순수납액',
+  totalFeesKrw: '누적 위약금·부가요금',
+  periodFeesKrw: '기간 위약금·부가요금',
+  todayBookedKrw: '오늘 미마감 예약액',
+  bookedKrw: '미마감 예약액',
+  bookedRooms: '미마감 객실 수',
+  soldNights: '판매 객실 박수',
+  adrKrw: '평균 객실 단가',
+  todayNetRevenueKrw: '오늘 객실 매출',
+  monthNetRevenueKrw: '이번 달 객실 매출',
   totalGrossRevenueKrw: '누적 결제',
   totalRefundKrw: '누적 환불',
-  totalNetRevenueKrw: '누적 순매출',
+  totalNetRevenueKrw: '누적 객실 매출',
   metric: '조회 지표',
   coverage: '운영 기록 범위',
   detailFrom: '개별 내역 시작일',
-  highest: '일 순매출 최고',
-  lowest: '일 순매출 최저',
+  highest: '일 객실 매출 최고',
+  lowest: '일 객실 매출 최저',
   date: '일자',
   selectedDate: '기준일',
   month: '월',
@@ -138,16 +147,18 @@ const fieldNames: Record<string, string> = {
   periodComparison: '기간 비교',
   earlier: '이전 기간',
   later: '이후 기간',
-  netChange: '순매출 증감',
+  netChange: '객실 매출 증감',
+  receiptChange: '순수납액 증감',
+  day: '숙박일',
   grossChange: '총결제 증감',
   refundChange: '환불 증감',
   deltaKrw: '증감액',
   changePct: '증감률',
-  combinedNetKrw: '두 기간 순매출 합계',
-  averageDailyNetKrw: '일평균 순매출',
-  earlierSharePct: '이전 기간 순매출 비중',
-  laterSharePct: '이후 기간 순매출 비중',
-  revenueSharePct: '기간 내 순매출 비중',
+  combinedNetKrw: '두 기간 객실 매출 합계',
+  averageDailyNetKrw: '일평균 객실 매출',
+  earlierSharePct: '이전 기간 객실 매출 비중',
+  laterSharePct: '이후 기간 객실 매출 비중',
+  revenueSharePct: '기간 내 객실 매출 비중',
   periodGrossRevenueKrw: '기간 결제',
   periodRefundKrw: '기간 환불',
   reservations: '예약',
@@ -186,13 +197,13 @@ const fieldNames: Record<string, string> = {
   to: '종료',
   averageOccupancy: '평균 점유율',
 }
-export function evidence(data: unknown, key = ''): React.ReactNode {
+export function evidence(data: unknown, key = '', legacy = false): React.ReactNode {
   if (key === 'readyRooms' && Array.isArray(data)) return data.length ? data.join(', ') + '호' : '없음'
   if (Array.isArray(data))
     return data.length
       ? data.map((v, i) => (
           <div className="ai-record" key={i}>
-            {evidence(v)}
+            {evidence(v, '', legacy)}
           </div>
         ))
       : '해당 내역이 없습니다.'
@@ -201,7 +212,9 @@ export function evidence(data: unknown, key = ''): React.ReactNode {
       <div className="ai-fields">
         {Object.entries(data).map(([k, v]) => (
           <div key={k}>
-            <b>{Object.hasOwn(fieldNames, k) ? fieldNames[k] : k}</b> {evidence(v, k)}
+            <b>{Object.hasOwn(fieldNames, k)
+              ? legacy ? fieldNames[k].replace('객실 매출', '순수납액') : fieldNames[k]
+              : k}</b> {evidence(v, k, legacy)}
           </div>
         ))}
       </div>
@@ -238,6 +251,9 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
   const basic = badge === '기본 안내' && !attempted
   const [source, pick] = useState('')
   const ref = v.sources.find((s) => s.id === source)
+  // Retained conversations from before V14 used the same keys for payment-date totals.
+  const legacy = !!ref && ['getOperationsSummary', 'getPeriodStatistics'].includes(ref.tool)
+    && !!ref.data && typeof ref.data === 'object' && !('totalNetReceiptsKrw' in ref.data)
   return (
     <div className="ai-reply">
       <div className="ai-by">
@@ -299,7 +315,7 @@ export const Response = memo(function Response({ value: v }: { value: Answer }) 
               <strong>
                 {ref.tool} · {ref.virtualAt.replace('T', ' ')}
               </strong>
-              {evidence(ref.data)}
+              {evidence(ref.data, '', legacy)}
             </div>
           )}
         </details>

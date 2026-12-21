@@ -451,7 +451,8 @@ class AiModelRunner {
                             default -> null;
                         };
                 if (point != null) evidence.put("selectedDate", point.date().toString());
-                if (span.measure() == AiStatistics.Measure.PREVIOUS_DAY)
+                if (span.measure() == AiStatistics.Measure.PREVIOUS_DAY
+                        || span.measure() == AiStatistics.Measure.PREVIOUS_RECEIPTS)
                     evidence.put("selectedDate", span.to().toString());
             }
             sources.add(new Source("S1", "getPeriodStatistics", label, at.virtualNow(), evidence));

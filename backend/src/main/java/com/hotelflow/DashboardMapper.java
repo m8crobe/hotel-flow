@@ -119,6 +119,10 @@ WITH days AS (
     FROM hotel.payment_transaction WHERE sandbox_id=#{s}
       AND paid_at <= (SELECT virtual_now FROM hotel.sandbox WHERE sandbox_id=#{s})
       AND paid_at>=#{from} AND paid_at<#{to}::date+1 GROUP BY paid_at::date
+), earned AS (
+    SELECT day, sum(revenue) AS revenue, sum(fees) AS fees, sum(sold) AS sold
+    FROM hotel.stay_income WHERE sandbox_id=#{s} AND day BETWEEN #{from} AND #{to}
+    GROUP BY day
 ), activity AS (
     SELECT e.virtual_at::date AS day,
            count(*) FILTER (WHERE e.event_type IN ('RESERVED','WALK_IN')) AS total,
@@ -133,23 +137,38 @@ WITH days AS (
            coalesce(h.payments,b.payments,0) AS payments,coalesce(h.refunds,b.refunds,0) AS refunds,
            coalesce(h.reservations,c.total,0) AS reservations,
            coalesce(h.cancelled,c.cancelled,0) AS cancelled,coalesce(h.no_shows,c.no_shows,0) AS no_shows,
+           coalesce(e.revenue,0) AS revenue, coalesce(e.fees,0) AS fees, coalesce(e.sold,0) AS sold,
            h.day IS NOT NULL AS historical
     FROM stays a LEFT JOIN sales b USING(day) LEFT JOIN activity c USING(day)
+    LEFT JOIN earned e USING(day)
     LEFT JOIN hotel.simulation_daily_history h ON h.sandbox_id=#{s} AND h.day=a.day
 ), periods AS (
     SELECT to_char(a.day,#{pattern}) AS period, min(a.day) AS date, max(a.day) AS end_date,
            avg(a.occupied)::float8 AS occupied,
            coalesce(avg(a.occupied::float8/nullif(i.rooms,0)),0) AS occupancy_rate,
+           sum(revenue)::bigint AS revenue, sum(fees)::bigint AS fees, sum(sold)::bigint AS sold,
+           sum(i.rooms) AS capacity,
            sum(payments)::bigint AS payments, sum(refunds)::bigint AS refunds,
            sum(reservations)::bigint AS reservations, sum(cancelled)::bigint AS cancelled,
            sum(no_shows)::bigint AS no_shows, count(*) FILTER (WHERE historical)::int AS historical_days
     FROM combined a CROSS JOIN inventory i GROUP BY 1
 )
-SELECT period,date,end_date,occupied,occupancy_rate,payments,refunds,payments-refunds AS revenue,
-       reservations,cancelled,coalesce(cancelled::float8/nullif(reservations,0),0) AS cancellation_rate,no_shows,historical_days
+SELECT period,date,end_date,occupied,occupancy_rate,payments,refunds,revenue,
+       reservations,cancelled,coalesce(cancelled::float8/nullif(reservations,0),0) AS cancellation_rate,no_shows,historical_days,
+       fees AS fee_revenue, payments-refunds AS net_receipts, sold AS sold_nights,
+       round(revenue::numeric/nullif(sold,0))::bigint AS adr_krw,
+       coalesce(round(revenue::numeric/nullif(capacity,0)),0)::bigint AS rev_par_krw
 FROM periods ORDER BY date
 """)
     List<PeriodStats> statistics(String s, LocalDate from, LocalDate to, String pattern);
+
+    @Select("""
+            SELECT d::date AS day, count(n.total) AS booked_rooms, coalesce(sum(n.total),0)::bigint AS booked_krw
+            FROM generate_series(#{from}::timestamp,#{to}::timestamp,interval '1 day') d
+            LEFT JOIN hotel.room_night n ON n.sandbox_id=#{s} AND n.stay_day=d::date AND n.recognition='BOOKED'
+            GROUP BY d ORDER BY d
+            """)
+    List<Forecast> forecast(String s, LocalDate from, LocalDate to);
 
     default List<PeriodStats> daily(String s, LocalDate from, LocalDate to) {
         return statistics(s, from, to, Granularity.DAILY.pattern);

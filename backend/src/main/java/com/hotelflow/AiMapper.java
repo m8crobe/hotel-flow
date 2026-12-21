@@ -15,24 +15,24 @@ import java.util.List;
 interface AiMapper {
     @Select(
             """
-WITH ledger AS (
-  SELECT paid_at, kind, amount,
-         CASE WHEN kind='REFUND' THEN -amount ELSE amount END AS net
-  FROM hotel.payment_transaction
-  WHERE sandbox_id=#{s} AND paid_at <= #{now}
-  UNION ALL
-  SELECT h.day::timestamp, prior.kind, prior.amount, prior.net
-  FROM hotel.simulation_daily_history h
-  CROSS JOIN LATERAL (VALUES ('PAYMENT',h.payments,h.payments), ('REFUND',h.refunds,-h.refunds))
-    AS prior(kind,amount,net)
-  WHERE h.sandbox_id=#{s} AND h.day < #{now}::date
+WITH cash AS (
+    SELECT CASE WHEN kind='REFUND' THEN 0 ELSE amount END AS paid,
+           CASE WHEN kind='REFUND' THEN amount ELSE 0 END AS refunded
+    FROM hotel.payment_transaction WHERE sandbox_id=#{s} AND paid_at <= #{now}
+    UNION ALL
+    SELECT payments, refunds FROM hotel.simulation_daily_history WHERE sandbox_id=#{s} AND day < #{now}::date
+), income AS (
+    SELECT coalesce(sum(revenue) FILTER (WHERE day=#{now}::date),0) AS today,
+           coalesce(sum(revenue) FILTER (WHERE day>=date_trunc('month',#{now}::timestamp)),0) AS month_total,
+           coalesce(sum(revenue),0) AS total, coalesce(sum(fees),0) AS fees
+    FROM hotel.stay_income WHERE sandbox_id=#{s} AND day <= #{now}::date
 )
-SELECT coalesce(sum(net) FILTER (WHERE paid_at >= #{now}::date), 0) AS today_net_revenue_krw,
-       coalesce(sum(net) FILTER (WHERE paid_at >= date_trunc('month', #{now}::timestamp)), 0) AS month_net_revenue_krw,
-       coalesce(sum(amount) FILTER (WHERE kind IN ('PAYMENT','ADDITIONAL')), 0) AS total_gross_revenue_krw,
-       coalesce(sum(amount) FILTER (WHERE kind='REFUND'), 0) AS total_refund_krw,
-       coalesce(sum(net), 0) AS total_net_revenue_krw
-FROM ledger
+SELECT today AS today_net_revenue_krw, month_total AS month_net_revenue_krw,
+       paid AS total_gross_revenue_krw, refunded AS total_refund_krw, total AS total_net_revenue_krw,
+       paid-refunded AS total_net_receipts_krw, fees AS total_fees_krw,
+       (SELECT coalesce(sum(total),0) FROM hotel.room_night
+         WHERE sandbox_id=#{s} AND stay_day=#{now}::date AND recognition='BOOKED') AS today_booked_krw
+FROM income CROSS JOIN (SELECT coalesce(sum(paid),0) AS paid, coalesce(sum(refunded),0) AS refunded FROM cash) c
 """)
     AiReadService.Revenue revenue(String s, LocalDateTime now);
 

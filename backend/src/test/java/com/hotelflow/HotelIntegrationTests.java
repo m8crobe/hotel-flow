@@ -13,6 +13,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -38,6 +39,7 @@ import java.util.function.*;
         })
 @AutoConfigureMockMvc
 @Testcontainers
+@DirtiesContext
 class HotelIntegrationTests {
     @Container
     static final PostgreSQLContainer<?> db =
@@ -275,7 +277,8 @@ class HotelIntegrationTests {
         assertThat(bookings.ledger(s))
                 .extracting(Payment::amount)
                 .containsExactly(704000L, 544000L);
-        assertThat(bookings.metrics(s).revenue()).isEqualTo(160000);
+        assertThat(bookings.metrics(s).revenue()).isZero();
+        assertThat(stats.daily(s, today, today).getFirst().feeRevenue()).isEqualTo(160000);
         assertThat(bookings.metrics(s).cancellationRate()).isEqualTo(1.0);
         assertThat(book("again", input).roomNo()).isEqualTo(701);
     }
@@ -365,12 +368,17 @@ class HotelIntegrationTests {
         Reservation arrived = book("before", request("STD-D", 101, 0, 2, 1));
         Reservation absent = book("miss", request("STD-T", 201, 0, 2, 1));
         advance(1199);
+        assertThat(bookings.metrics(s).revenue()).isZero();
         assertThat(enter(arrived).status()).isEqualTo(Status.CHECKED_IN);
         assertThat(bookings.get(s, absent.reservationNo()).status()).isEqualTo(Status.CONFIRMED);
         advance(1);
         assertThat(bookings.get(s, absent.reservationNo()).status()).isEqualTo(Status.NO_SHOW);
         assertThatThrownBy(() -> enter(absent)).hasMessage("NOT_CONFIRMED");
         assertThat(bookings.balance(s, absent.reservationNo())).isEqualTo(110000);
+        var closed = stats.daily(s, today, today.plusDays(1));
+        assertThat(closed.getFirst().revenue()).isEqualTo(100000);
+        assertThat(closed.getLast().revenue()).isZero();
+        assertThat(closed.getLast().feeRevenue()).isEqualTo(110000);
         assertThat(bookings.ledger(s))
                 .filteredOn(p -> p.kind().equals("REFUND"))
                 .extracting(Payment::amount)
@@ -460,6 +468,10 @@ class HotelIntegrationTests {
         assertThat(late.dueAt()).isEqualTo(today.plusDays(3).atTime(14, 0));
         assertThat(bookings.balance(s, r.reservationNo())).isEqualTo(300000);
         assertThat(rooms.calendar(s).getFirst().endsAt()).isEqualTo(late.dueAt().plusMinutes(25));
+        advance(2 * 1440);
+        var days = stats.daily(s, today, today.plusDays(3));
+        assertThat(days).extracting(Dashboard.PeriodStats::revenue).containsExactly(0L,120000L,120000L,0L);
+        assertThat(days.get(1).feeRevenue()).isEqualTo(60000);
     }
 
     @Test
@@ -556,9 +568,16 @@ class HotelIntegrationTests {
                 .allMatch(
                         d ->
                                 d.historicalDays() == 1
-                                        && d.revenue() == d.payments() - d.refunds()
+                                        && d.netReceipts() == d.payments() - d.refunds()
+                                        && d.soldNights() == d.occupied()
                                         && d.occupied() <= 25
                                         && d.occupied() + d.cancelled() <= d.reservations());
+        var archive = daily.subList(0, 362);
+        assertThat(archive.stream().mapToLong(d -> d.revenue() + d.feeRevenue()).sum())
+                .isEqualTo(archive.stream().mapToLong(Dashboard.PeriodStats::netReceipts).sum());
+        sql.update("UPDATE hotel.simulation_daily_history SET room_revenue=NULL,fee_revenue=NULL WHERE sandbox_id=?", id);
+        new ArchiveReplay(sql, rooms, history).run(null);
+        assertThat(stats.daily(id, from, today)).isEqualTo(daily);
         assertThat(daily.subList(362, 366)).allMatch(d -> d.historicalDays() == 0);
         assertThat(stats.daily(b.sandboxId(), from, today)).isNotEqualTo(daily);
         assertThat(stats.daily(s, from, today))
@@ -1208,6 +1227,43 @@ class HotelIntegrationTests {
     }
 
     @Test
+    void advanceDepositIsNotRoomRevenueAndNightAuditUsesEachSnapshotPrice() throws Exception {
+        var r = book("advance", request("STD-D", 101, 1, 3, 3));
+        var paid = stats.daily(s, today, today).getFirst();
+        assertThat(paid.netReceipts()).isEqualTo(430000);
+        assertThat(paid.revenue()).isZero();
+        assertThat(paid.adrKrw()).isNull();
+        observe("forecast").andExpect(jsonPath("$[1].bookedKrw").value(150000))
+                .andExpect(jsonPath("$[3].bookedKrw").value(130000));
+        var other = sessions.create(new CreateSandbox(null, 3L)).sandbox().sandboxId();
+        assertThat(stats.forecast(other, today, today.plusDays(6))).allMatch(d -> d.bookedKrw() == 0);
+        advance(1440);
+        enter(r);
+        advance(539);
+        assertThat(bookings.metrics(s).revenue()).isZero();
+        advance(1);
+        assertThat(bookings.metrics(s).revenue()).isEqualTo(150000);
+        advance(2880);
+        assertThat(stats.daily(s, today, today.plusDays(4)))
+                .extracting(Dashboard.PeriodStats::revenue)
+                .containsExactly(0L,150000L,150000L,130000L,0L);
+        assertThat(ai.revenue(s, boxes.get(s).virtualNow()).totalNetRevenueKrw()).isEqualTo(430000);
+        assertThat(bookings.metrics(other).revenue()).isZero();
+    }
+
+    @Test
+    void unusedNightsAtEarlyDepartureDoNotBecomeFutureRoomSales() {
+        var stay = reserve(USER, "early", request("STD-D", 101, 0, 3, 2), true);
+        advance(18 * 60);
+        apply(stay, "leave", service::checkout);
+        advance(2 * 1440);
+        var days = stats.daily(s, today, today.plusDays(3));
+        assertThat(days).extracting(Dashboard.PeriodStats::revenue).containsExactly(100000L,0L,0L,0L);
+        assertThat(days.get(1).feeRevenue()).isEqualTo(240000);
+        assertThat(stats.forecast(s, today, today.plusDays(3))).allMatch(d -> d.bookedKrw() == 0);
+    }
+
+    @Test
     void dailyUsesActualOccupancyTransactionDatesAndBookingCohorts() throws Exception {
         var stay = reserve(USER, "walk", request("STD-D", 101, 0, 1, 1), true);
         var future = book("future", request("STD-D", 101, 4, 1, 1));
@@ -1222,8 +1278,10 @@ class HotelIntegrationTests {
                 .andExpect(jsonPath("$[1].occupancyRate").value(0.04))
                 .andExpect(jsonPath("$[1].reservations").value(2))
                 .andExpect(jsonPath("$[1].cancellationRate").value(0.5))
-                .andExpect(jsonPath("$[1].revenue").value(200000))
-                .andExpect(jsonPath("$[2].revenue").value(-100000))
+                .andExpect(jsonPath("$[1].netReceipts").value(200000))
+                .andExpect(jsonPath("$[1].revenue").value(100000))
+                .andExpect(jsonPath("$[2].netReceipts").value(-100000))
+                .andExpect(jsonPath("$[2].revenue").value(0))
                 .andExpect(jsonPath("$[2].occupancyRate").value(0.0))
                 .andExpect(jsonPath("$[2].cancellationRate").value(0.0));
     }
@@ -1705,7 +1763,10 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
                 .containsExactly("2026-06-18", "2026-06-19");
         assertThat(daily[0].noShows()).isZero();
         assertThat(daily[1].noShows()).isOne();
-        assertThat(daily[1].revenue()).isNegative();
+        assertThat(daily[1].netReceipts()).isNegative();
+        assertThat(daily[1].revenue()).isEqualTo(120000);
+        assertThat(daily[1].feeRevenue()).isEqualTo(100000);
+        assertThat(daily[0].feeRevenue()).isEqualTo(20000);
         assertThat(daily[0].occupancyRate()).isEqualTo(1d / 25);
         assertThat(daily[1].occupancyRate()).isZero();
         for (String unit : List.of("MONTHLY", "QUARTERLY", "YEARLY")) {
@@ -1717,7 +1778,11 @@ SELECT ?,timestamp '2026-06-18 15:01',40,'load/'||n,'DISPATCH' FROM generate_ser
             assertThat(row.occupancyRate()).isEqualTo(1d / 50);
             assertThat(row.payments()).isEqualTo(charged);
             assertThat(row.refunds()).isEqualTo(returned);
-            assertThat(row.revenue()).isEqualTo(charged - returned);
+            assertThat(row.netReceipts()).isEqualTo(charged - returned);
+            assertThat(row.revenue()).isEqualTo(220000);
+            assertThat(row.revenue() + row.feeRevenue()).isEqualTo(row.netReceipts());
+            assertThat(row.adrKrw()).isEqualTo(110000);
+            assertThat(row.revParKrw()).isEqualTo(4400);
             assertThat(row.reservations()).isEqualTo(3);
             assertThat(row.cancelled()).isOne();
             assertThat(row.cancellationRate()).isEqualTo(1d / 3);

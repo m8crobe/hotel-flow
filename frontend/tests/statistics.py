@@ -21,6 +21,11 @@ with sync_playwright() as driver:
     p.goto(url + "#stats")
     rows = p.locator(".statsTable tbody tr")
     expect(rows).to_have_count(7)
+    expect(p.locator(".openDay")).to_have_text("오늘 마감 전")
+    expect(p.locator(".outlook li")).to_have_count(7)
+    outlook = p.request.get(api + "/operations/forecast", headers=headers).json()
+    for i, day in enumerate(outlook):
+        expect(p.locator(".outlook li strong").nth(i)).to_have_text(f"{day['bookedKrw']:,}원")
     for name, key, periods in [
         ("월별", "MONTHLY", ["2026-05", "2026-06"]),
         ("분기별", "QUARTERLY", ["2026-Q2"]),
@@ -36,14 +41,16 @@ with sync_playwright() as driver:
         for i, item in enumerate(data):
             fields = rows.nth(i).locator("td")
             expect(fields.first).to_have_text(item["period"])
-            for j, field in enumerate(["payments", "refunds", "revenue"], 2):
+            for j, field in enumerate(["revenue", "feeRevenue", "payments", "refunds", "netReceipts"], 2):
                 expect(fields.nth(j)).to_have_text(f"{item[field]:,}원")
-            for j, field in [(5, "reservations"), (6, "cancelled"), (8, "noShows")]:
+            for j, field in [(7, "reservations"), (8, "cancelled"), (10, "noShows")]:
                 expect(fields.nth(j)).to_have_text(f"{item[field]:,}건")
         if len(periods) == 1:
             expect(p.locator(".ends.single")).to_have_count(3)
             p.locator(".bars button").first.click()
             expect(p.locator("dialog")).to_contain_text(periods[0])
+            for field in ("adrKrw", "revParKrw"):
+                expect(p.locator("dialog")).to_contain_text(f"{data[0][field]:,}원")
             p.keyboard.press("Escape")
     p.locator(".chartHead select").last.select_option(label="노쇼")
     expect(p.locator(".bars button").last).to_have_attribute("title", "2026 · 노쇼 " + str(data[0]["noShows"]) + "건")

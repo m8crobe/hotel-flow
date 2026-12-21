@@ -34,11 +34,11 @@ interface SandboxMapper {
     @Insert(
             """
             INSERT INTO hotel.simulation_daily_history
-                (sandbox_id, day, occupied, payments, refunds, reservations, cancelled, no_shows)
-            SELECT #{s}, day, occupied, payments, refunds, reservations, cancelled, "noShows"
+                (sandbox_id, day, occupied, payments, refunds, reservations, cancelled, no_shows, room_revenue, fee_revenue)
+            SELECT #{s}, day, occupied, payments, refunds, reservations, cancelled, "noShows", "roomRevenue", "feeRevenue"
             FROM jsonb_to_recordset(#{days}::jsonb) AS d(
                 day date, occupied int, payments bigint, refunds bigint,
-                reservations int, cancelled int, "noShows" int)
+                reservations int, cancelled int, "noShows" int, "roomRevenue" bigint, "feeRevenue" bigint)
             """)
     void archive(String s, String days);
 

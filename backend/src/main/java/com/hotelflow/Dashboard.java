@@ -87,7 +87,14 @@ final class Dashboard {
             long cancelled,
             double cancellationRate,
             long noShows,
-            int historicalDays) {}
+            int historicalDays,
+            long feeRevenue,
+            long netReceipts,
+            long soldNights,
+            Long adrKrw,
+            long revParKrw) {}
+
+    record Forecast(LocalDate day, long bookedRooms, long bookedKrw) {}
 
     record Slot(
             String reservationNo,

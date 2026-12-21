@@ -93,7 +93,7 @@ erDiagram
 ```
 
 - 공유 `pricing_rule`은 요금 버전과 가산액을, `hotel_policy_doc`은 정책 문서를 제공한다. 각 예약의 `price_snapshot` 배열에 변경 전후 박별 단가·할증·배율·베드 요금을 보존한다. 취소 정책은 코드·마감 시각·위약률·환불 가능 여부로 복사한다.
-- `reservation`의 입퇴실 시각과 상태가 투숙 이력이다. `room_assignment`는 변경 전 배정을 비활성화해 이력을 보존한다. `payment_transaction`은 양수 금액과 PAYMENT·ADDITIONAL·REFUND를 사용한다. 매출은 결제 합계에서 환불 합계를 뺀다.
+- `reservation`의 입퇴실 시각과 상태가 투숙 이력이다. `room_assignment`는 변경 전 배정을 비활성화해 이력을 보존한다. `payment_transaction`은 양수 금액과 PAYMENT·ADDITIONAL·REFUND를 사용한다. 순수납액은 결제 합계에서 환불 합계를 뺀다.
 - `simulation_event`는 `(sandbox_id, due_at, priority, seq)` 순서로 처리한다. `(sandbox_id, event_key)`가 유일하며 예약번호 없는 수요 사건도 포함한다. `HotelClock`이 한 건씩 소비하면서 후속 사건을 다시 조회한다. `cleaning_task`는 작업 상태를 보관하고 직원·객실별 부분 유일 인덱스로 중복 작업을 차단한다.
 
 선택 입력 `guestName`은 40자 이내의 가명으로 `guest`와 `reservation.guest_name`에 함께 저장한다. 생략한 경우 생성 시 자동 부여하며 변경 시에는 기존 이름을 유지한다. 실제 이름 입력을 요구하지 않는다. `reservation.special_request`는 최대 200자 선택 입력 예약 메모로, 생략하거나 공백만 입력하면 NULL을 저장한다. 두 필드는 업무 명령으로 해석하지 않는다. AI 조회용 뷰와 `getReservationProcessTrace` 응답에서 두 원문을 제외한다. 저장된 텍스트가 모델에 유입되지 않는지 [예약 데이터 검증](SECURITY.md#예약-데이터의-간접-프롬프트-인젝션-검증)에서 확인한다.
@@ -147,7 +147,8 @@ erDiagram
 | GET /operations/reservations | 예약·투숙 목록. actorType(USER·VIRTUAL_GUEST), status, view, date, limit(기본 100, 최대 200), offset |
 | GET /operations/cleaning, GET /operations/staff | 청소 대기·진행, 가상 직원의 상태·담당 호실·작업·예상 가용 시각 |
 | GET /operations/penalties | 성공 이벤트에서 변경·취소·노쇼 위약금을 추출한다. 납입·환불과 별도 정산 항목이다 |
-| GET /operations/ledger, GET /operations/metrics | 결제·환불 원장과 현재 점유율·누적 순매출·취소율 |
+| GET /operations/ledger, GET /operations/metrics | 결제·환불 원장과 현재 점유율·누적 객실 매출·취소율 |
+| GET /operations/forecast | 오늘부터 7일간 숙박일별 미마감 객실 수와 예약액 |
 | GET /operations/statistics, GET /operations/daily | `granularity`는 DAILY(기본), MONTHLY, QUARTERLY, YEARLY. 미지원 값은 400 INVALID_INPUT. from과 to 생략 시 가상 오늘 |
 | GET /operations/events | after 순번 이후 최대 200건. actorType으로 네 실행 주체 중 하나를 선택 |
 | POST /operations/rooms/{roomNo}/facility | broken=true로 고장 주입, false로 복구 |
@@ -172,16 +173,18 @@ erDiagram
 
 Flyway V13은 `hotel.sandbox.initialized_on`과 `hotel.simulation_daily_history(sandbox_id, day)`를 추가한다. 이전 세션에는 이관 시의 가상 날짜를 저장하고 조회 시 더 오래된 거래·이벤트를 함께 확인한다. 새 세션에서는 대량 INSERT 한 번으로 마감된 가상 통계를 넣고 샌드박스 삭제 시 함께 정리한다. 같은 날짜에 초기 집계와 상세 원장이 중복 생성되지 않도록 [시드 경계](SIMULATION.md#초기-과거-통계)를 나눈다.
 
-운영 통계의 `historicalDays`는 각 구간에 포함된 초기 집계 일수다. 차트와 AI 분석은 일별 합계를 활용하고 월별 값은 해당 기간에 맞춰 계산한다. 누적·월 매출은 초기 가상 매출과 실제 시뮬레이션 거래를 합한다. 예약 목록·주체별 예약 통계·결제 원장·이벤트와 개별 예약 추적은 상세 기록만 조회한다. AI 통계에서 `coverage.from`은 최초 통계일, `detailFrom`은 상세 기록 시작일이다. 보유 기간 밖이면 금액 필드를 생략한다.
+운영 통계의 `historicalDays`는 각 구간에 포함된 초기 집계 일수다. 차트와 AI 분석은 일별 합계를 활용하고 월별 값은 해당 기간에 맞춰 계산한다. 누적·월 매출은 초기 가상 객실 매출과 시뮬레이션의 마감된 숙박료를 합한다. 예약 목록·주체별 예약 통계·결제 원장·이벤트와 개별 예약 추적은 상세 기록만 조회한다. AI 통계에서 `coverage.from`은 최초 통계일, `detailFrom`은 상세 기록 시작일이다. 보유 기간 밖이면 금액 필드를 생략한다.
+
+V14의 `room_night`는 최신 가격 스냅샷에서 박별 금액과 상태를 계산한다. `stay_income`은 마감한 박, 퇴실 시 남은 미사용 박 정산, 성공한 수수료 사건과 초기 일별 집계를 결합한다. 운영 지표와 AI 통계는 이 뷰를 샌드박스별로 읽는다. [숙박일 매출과 거래일 수납](BUSINESS_RULES.md#숙박일-매출과-거래일-수납)의 기준을 적용한다.
 
 ### 운영 조회 기준
 
 - 요약은 읽기 전용 REPEATABLE READ 트랜잭션으로 조회한다. `workload`에서 오늘 입퇴실 예정은 각각 미입실 확정 예약과 퇴실 예정 재실 건수다. 실제 입퇴실 건수는 별도다. 평균 청소 대기 시간은 작업을 시작한 건의 등록부터 시작까지 걸린 분이다.
 - `alerts`는 시설 고장, 대체 호실 검토, 무단 지연, 다음 입실 준비 지연, 청소 시작 지연을 현재 데이터로 판정한다. 해소된 경보는 목록에서 사라지고 원래 사건은 이력에 남는다.
 - 운영 예약 목록은 이름·메모를 제외한다. `view`는 ALL, ARRIVAL, DEPARTURE, IN_HOUSE, NO_SHOW, OVERDUE 중 하나다. `date`는 입퇴실 예정 조회에서만 받으며 기본값은 가상 오늘이다. OVERDUE는 실제 퇴실 전까지만 표시한다.
-- 날짜 구간은 서울 기준 양 끝 날짜를 포함하며 최대 366일이다. 모든 통계는 미래를 허용하지 않는다. 과거 점유율은 다음 날 00시 직전의 재실 수를 전체 객실 수로 나눈다. 오늘은 현재 가상 시각을 사용한다. 순매출은 거래 발생일에 결제·추가 결제를 더하고 환불을 뺀다. 취소율은 해당 날짜 생성 예약 중 현재 CANCELLED인 비율이다. 다음 날 취소하면 전날 취소율이 바뀌고 환불은 다음 날 매출에 반영된다.
+- 날짜 구간은 서울 기준 양 끝 날짜를 포함하며 최대 366일이다. 실적 조회는 미래를 허용하지 않는다. 과거 점유율은 다음 날 00시 직전의 재실 수를 전체 객실 수로 나눈다. 오늘은 현재 가상 시각을 사용한다. 순수납액은 거래 발생일에 결제·추가 결제를 더하고 환불을 뺀다. 취소율은 해당 날짜 생성 예약 중 현재 CANCELLED인 비율이다. 다음 날 취소하면 전날 취소율이 바뀌고 환불은 다음 날 수납에 반영된다.
 - `DashboardMapper.statistics`는 객실 점유, 거래, 예약 및 노쇼를 샌드박스별 일 단위로 집계한 뒤 기간별로 묶는다. 사건이 없는 날도 포함한다. `period` 라벨은 YYYY-MM-DD, YYYY-MM, YYYY-Q1~Q4, YYYY 중 하나이며 `date`와 `endDate`는 조회 범위에 포함된 실제 시작일·종료일이다.
-- `occupied`와 `occupancyRate`는 일평균 점유 객실 수와 일평균 점유율이다. `payments`는 결제 및 추가 결제 합계, `refunds`는 환불 합계, `revenue`는 두 값의 차다. `reservations`에 현장 방문도 포함한다. `cancellationRate`는 기간 전체의 `cancelled / reservations`이며 분모가 0이면 0이다. 두 비율은 0~1로 전송한다. `noShows`는 해당 기간에 성공한 NO_SHOW 확정 사건 수다. AI 통계도 1회에 최대 366일을 조회한다. 개별 예약 조회에는 이 기간 제한을 적용하지 않는다.
+- `occupied`와 `occupancyRate`는 일평균 점유 객실 수와 일평균 점유율이다. `payments`는 결제 및 추가 결제 합계, `refunds`는 환불 합계, `netReceipts`는 두 값의 차다. `revenue`는 숙박일 기준 객실 매출, `feeRevenue`는 위약금·부가요금이다. 판매 박수와 단가는 `soldNights`, `adrKrw`, `revParKrw`다. `reservations`에 현장 방문도 포함한다. `cancellationRate`는 기간 전체의 `cancelled / reservations`이며 분모가 0이면 0이다. 두 비율은 0~1로 전송한다. `noShows`는 해당 기간에 성공한 NO_SHOW 확정 사건 수다. AI 통계도 1회에 최대 366일을 조회한다. 개별 예약 조회에는 이 기간 제한을 적용하지 않는다.
 
 업무 상태를 바꾸는 예약·입퇴실·시설·시계 명령에는 `Idempotency-Key`가 필요하다. 점유율은 점유 객실 수 / 전체 물리 객실 수, 취소율은 CANCELLED 건수 / 전체 예약 건수다. 분모가 0이면 0이다. 세션을 교체하는 초기화에는 요청 키를 요구하지 않는다. AI와 관리자 API는 [AI 설계](AI_DESIGN.md)를 따른다.
 

@@ -719,7 +719,8 @@ AND blocked_until-updated_at BETWEEN interval '899 seconds' AND interval '901 se
                 count(
                         "SELECT sum(amount) FROM hotel.payment_transaction WHERE sandbox_id=?",
                         a.sandbox().sandboxId());
-        String value = String.format(java.util.Locale.KOREA, "%,d원", paid);
+        assertThat(paid).isPositive();
+        String value = "누적 객실 매출은 0원";
         assertThat(chat("현재 매출 얼마야", "FALLBACK", "REVENUE").path("answer").asText())
                 .contains(value);
         chat("고마워", "FALLBACK", "THANKS");

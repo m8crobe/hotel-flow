@@ -9,6 +9,8 @@ record HistoricalDay(
         int occupied,
         long payments,
         long refunds,
+        long roomRevenue,
+        long feeRevenue,
         int reservations,
         int cancelled,
         int noShows) {
@@ -32,6 +34,7 @@ record HistoricalDay(
         var random = new SplittableRandom(box.seed());
         var days = new ArrayList<HistoricalDay>();
         int dueToday = 0;
+        long dueFees = 0;
         for (var day = first; day.isBefore(detailFrom); day = day.plusDays(1)) {
             double demand =
                     switch (day.getMonthValue()) {
@@ -47,7 +50,7 @@ record HistoricalDay(
                         default -> 0;
                     };
             int occupied = 0, cancelled = 0, noShows = 0;
-            long payments = 0, refunds = 0;
+            long payments = 0, refunds = 0, roomsEarned = 0, nextFees = 0;
             for (var product : products) {
                 long rate = rates.get(product.code()).get(days.size()).total();
                 for (int room = 0; room < capacity.getOrDefault(product.code(), 0); room++) {
@@ -62,7 +65,11 @@ record HistoricalDay(
                         refunds += amount / 2; // Same-day cancellation of a one-night stay.
                     } else if (outcome < .11 && day.plusDays(1).isBefore(detailFrom)) {
                         noShows++; // The first night is retained.
-                    } else occupied++;
+                        nextFees += amount;
+                    } else {
+                        occupied++;
+                        roomsEarned += amount;
+                    }
                 }
             }
             days.add(
@@ -71,9 +78,12 @@ record HistoricalDay(
                             occupied,
                             payments,
                             refunds,
+                            roomsEarned,
+                            payments - refunds - roomsEarned - nextFees + dueFees,
                             occupied + cancelled + noShows,
                             cancelled,
                             dueToday));
+            dueFees = nextFees;
             dueToday = noShows; // No-shows are confirmed the next day at 11:00.
         }
         return days;

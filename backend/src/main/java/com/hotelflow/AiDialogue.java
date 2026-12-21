@@ -63,11 +63,11 @@ final class AiDialogue {
     static Lookup lookup(String question, boolean online) {
         String q = compact(question).replaceFirst("^(?:내|우리|현재|저희|이)?호텔(?:의)?", "");
         if (q.matches(
-                "(?:현재|지금|오늘|이번달|금월|누적|총)?(?:순)?(?:매출액?|매상|판매액|수익)(?:이|은|을)?(?:오늘|이번달|누적)?(?:얼마(?:야|지|냐고|인가요|예요|에요)?|알려줘|알려주세요|보여줘)?"))
+                "(?:현재|지금|오늘|이번달|금월|누적|총)?(?:순|객실)?(?:매출액?|매상|판매액|수익)(?:이|은|을)?(?:오늘|이번달|누적)?(?:얼마(?:야|지|냐고|인가요|예요|에요)?|알려줘|알려주세요|보여줘)?"))
             return Lookup.REVENUE;
         if (q.matches("(?:지금|현재|가상)?(?:몇시|시간|시각|날짜|며칠)(?:야|예요|인가요|지|이야|알려줘)?"))
             return Lookup.VIRTUAL_TIME;
-        if (q.matches("내일(?:의)?(?:순)?매출액?(?:이|은)?(?:얼마야|얼마지|알려줘)?")) return Lookup.FUTURE_REVENUE;
+        if (q.matches("내일(?:의)?(?:순|객실)?매출액?(?:이|은)?(?:얼마야|얼마지|알려줘)?")) return Lookup.FUTURE_REVENUE;
         if (q.matches("(?:현재|지금|오늘)?(?:빈방|빈객실|공실)(?:이|은)?(?:몇개|몇실|몇방|얼마나)(?:야|이야|있어|남았어|있나요)?"))
             return Lookup.VACANCY;
         if (q.matches(
@@ -152,11 +152,11 @@ final class AiDialogue {
             case "ROOM_QUOTE" -> "객실 상품별 요금";
             case "ROOM_NEXT" -> "첫 예약 가능일";
             case "ROOM_STATUS" -> "객실 상태";
-            case "REVENUE", "REVENUE_REASON", "FUTURE_REVENUE" -> "순매출";
+            case "REVENUE", "REVENUE_REASON", "FUTURE_REVENUE" -> "객실 매출";
             case "PERIOD_STATISTICS", "NO_STATISTICS" ->
                     turn.response()
                             .at("/sources/0/data/metric")
-                            .asText(SALES.matcher(compact(turn.question())).find() ? "순매출" : "");
+                            .asText(SALES.matcher(compact(turn.question())).find() ? "객실 매출" : "");
             case "OCCUPANCY", "OCCUPANCY_EXPLANATION", "OCCUPANCY_CALCULATION" -> "객실 점유율";
             case "ROOM_COUNT" -> "전체 객실 수";
             case "VACANCY" -> "공실";
@@ -168,7 +168,7 @@ final class AiDialogue {
                                             .asText()
                                             .equals("getOperationsSummary")
                                     && revenue(turn.question()) != Intent.GENERAL
-                            ? "순매출"
+                            ? "객실 매출"
                             : "";
         };
     }
@@ -239,7 +239,7 @@ final class AiDialogue {
         var last = history.getLast();
         String subject = subject(last);
         String q = compact(question);
-        if (subject.equals("순매출")) {
+        if (subject.equals("객실 매출") || subject.equals("순매출")) {
             var date = DATE_FOLLOW.matcher(q);
             if (date.matches()) return date.group(1) + " 매출";
             if (q.matches("얼마(?:야|냐고)?") || (!online && q.matches("왜요?"))) {
@@ -286,17 +286,17 @@ final class AiDialogue {
                                         .isAfter(base.virtualAt().toLocalDate().withDayOfMonth(1))))
             stamp += "초기 가상 통계를 포함한 ";
         return switch (intent) {
-            case REVENUE_TODAY -> stamp + "오늘 순매출은 " + won(sales.todayNetRevenueKrw()) + "입니다.";
-            case REVENUE_MONTH -> stamp + "이번 달 순매출은 " + won(sales.monthNetRevenueKrw()) + "입니다.";
+            case REVENUE_TODAY ->
+                    stamp + "오늘 객실 매출은 " + won(sales.todayNetRevenueKrw())
+                            + "입니다." + (sales.todayBookedKrw() == 0 ? ""
+                                    : " 오늘 밤 미마감 예약액은 " + won(sales.todayBookedKrw())
+                                            + "이며 입실 후 자정 또는 당일 퇴실 시 반영됩니다.");
+            case REVENUE_MONTH -> stamp + "이번 달 객실 매출은 " + won(sales.monthNetRevenueKrw()) + "입니다.";
             case REVENUE_TOTAL ->
                     stamp
-                            + "누적 순매출은 "
+                            + "누적 객실 매출은 "
                             + won(sales.totalNetRevenueKrw())
-                            + "(결제 "
-                            + won(sales.totalGrossRevenueKrw())
-                            + " / 환불 "
-                            + won(sales.totalRefundKrw())
-                            + ")입니다.";
+                            + "입니다.";
             case REVENUE_PERIOD ->
                     sources.stream()
                             .filter(s -> s.tool().equals("getPeriodStatistics"))
@@ -311,7 +311,7 @@ final class AiDialogue {
                                                             + s.data().path("from").asText()
                                                             + " ~ "
                                                             + s.data().path("to").asText()
-                                                            + " 순매출은 "
+                                                            + " 객실 매출은 "
                                                             + won(s.data().path("revenue").asLong())
                                                             + "입니다.")
                             .findFirst()
@@ -333,7 +333,7 @@ final class AiDialogue {
             case FUTURE_REVENUE ->
                     "내일("
                             + base.virtualAt().toLocalDate().plusDays(1)
-                            + ") 순매출은 아직 확정되지 않았어요. 매출은 실제 결제·환불이 발생한 가상 날짜에 집계합니다.";
+                            + ") 객실 매출은 아직 확정되지 않았어요. 입실한 객실의 요금을 숙박일별로 마감합니다.";
             case OCCUPANCY_CALCULATION ->
                     String.format(
                             Locale.KOREA,
@@ -351,7 +351,7 @@ final class AiDialogue {
                             metrics.occupancyRate() * 100);
             case REVENUE_REASON ->
                     direct(question, base, sources, "")
-                            + " 순매출은 해당 기간의 결제와 추가 결제를 합한 뒤 환불액을 뺀 금액입니다.";
+                            + " 입실한 객실의 박별 요금을 숙박일에 반영하며, 선결제와 위약금은 제외합니다.";
             default -> direct(question, base, sources, "");
         };
     }

@@ -10,7 +10,7 @@ class RevenueComparisonTests {
     private RevenueComparison.Window window(int start, int end, long net) {
         return new RevenueComparison.Window(
                 LocalDate.of(2026, 12, start), LocalDate.of(2026, 12, end),
-                net, Math.max(net, 0), Math.max(-net, 0), 0, 0);
+                net, Math.max(net, 0), Math.max(-net, 0), 0, 0, 0, null);
     }
 
     @Test

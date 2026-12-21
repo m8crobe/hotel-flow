@@ -1599,6 +1599,32 @@ dd {
   border-radius: 10px;
   background: #f6f9fc;
 }
+.outlook {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(126px, 1fr));
+  overflow-x: auto;
+  padding: 0 0 4px;
+  margin: 14px 18px;
+  font-variant-numeric: tabular-nums;
+}
+.outlook li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding: 6px 12px;
+  border-left: 1px solid #dce6ef;
+  color: var(--muted);
+  font-size: 13px;
+}
+.outlook li:first-child {
+  border-left: 3px solid #008478;
+  background: #f1fbf8;
+}
+.outlook strong {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  color: #173853;
+  font-size: 15px;
+}
 .stats .range,
 .statsTable .sectionHead span {
   color: var(--muted);
@@ -1647,6 +1673,16 @@ dd {
   margin-top: 6px;
   font-size: 22px;
   overflow-wrap: anywhere;
+}
+.graphs .openDay {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: #e2edf9;
+  color: #365e88;
+  font-size: 12px;
+  vertical-align: middle;
 }
 .graphs .ends {
   margin-top: 9px;

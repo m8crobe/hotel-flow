@@ -14,11 +14,13 @@ final class AiStatistics {
     private AiStatistics() {}
 
     enum Measure {
-        SALES("순매출"),
-        PREVIOUS_DAY("전날 순매출 비교"),
-        HIGHEST("최고 순매출일"),
-        LOWEST("최저 순매출일"),
-        MONTHLY("월별 순매출"),
+        SALES("객실 매출"),
+        RECEIPTS("거래일 순수납액"),
+        PREVIOUS_DAY("전날 객실 매출 비교"),
+        PREVIOUS_RECEIPTS("전날 순수납액 비교"),
+        HIGHEST("최고 객실 매출일"),
+        LOWEST("최저 객실 매출일"),
+        MONTHLY("월별 객실 매출"),
         CANCELLATIONS("취소 건수"),
         BOOKINGS("예약 건수"),
         NO_SHOWS("노쇼 건수"),
@@ -32,12 +34,12 @@ final class AiStatistics {
     }
 
     private static final Pattern PREVIOUS_DAY =
-            Pattern.compile("(?:그럼|그날)?(?:전날|전일|이전날짜|하루전)(?:과|와|이랑|랑|하고)?(?:순매출|매출)?비교(?:해줘|해주세요|해볼래)?");
+            Pattern.compile("(?:그럼|그날)?(?:전날|전일|이전날짜|하루전)(?:과|와|이랑|랑|하고)?(?:(?:순|객실)?매출|순?수납액?)?비교(?:해줘|해주세요|해볼래)?");
 
     private static final Pattern SIMPLE =
             Pattern.compile(
                     "(?:그럼|그러면)?(지난달|저번달|전월|이번달|올해|작년|지난1년|최근1년|최근365일|그기간|그날|어제)?(?:의)?"
-                            + "(월별)?(?:순)?(매출액?)?(?:이|가)?(?:가장|제일)?"
+                            + "(월별)?(?:순|객실)?(매출액?)?(?:이|가)?(?:가장|제일)?"
                             + "(높았던날|높은날|최고액?|많았던날|낮았던날|낮은날|최저액?|적었던날|취소건수|취소|예약건수|노쇼|점유율)?"
                             + "(?:은|는|이|가|을)?(?:언제야|언제였어|얼마야|몇건이야|알려줘|보여줘)?");
 
@@ -46,12 +48,14 @@ final class AiStatistics {
         if (!history.isEmpty() && PREVIOUS_DAY.matcher(q).matches()) {
             var last = history.getLast();
             var data = source(last);
-            if (!q.contains("매출") && data != null
+            boolean cash = q.contains("수납") || (!q.contains("매출") && data != null
+                    && data.path("metric").asText().contains("수납"));
+            if (!cash && !q.contains("매출") && data != null
                     && !data.path("metric").asText().contains("매출")
                     && AiDialogue.revenue(last.question()) == AiDialogue.Intent.GENERAL) return null;
             LocalDate day = referenceDate(last);
             if (day == null || day.isAfter(today) || day.minusDays(1).getYear() < 1) return null;
-            return new Period(day.minusDays(1), day, Measure.PREVIOUS_DAY);
+            return new Period(day.minusDays(1), day, cash ? Measure.PREVIOUS_RECEIPTS : Measure.PREVIOUS_DAY);
         }
         var m = SIMPLE.matcher(q);
         if (!m.matches()) return null;
@@ -158,15 +162,20 @@ final class AiStatistics {
 
     private static String previousDay(Period query, AiReadService.PeriodTotals totals) {
         var comparison = totals.dailyComparison();
+        boolean cash = query.measure() == Measure.PREVIOUS_RECEIPTS;
+        String label = cash ? " 순수납액은 " : " 객실 매출은 ";
         if (comparison == null)
-            return " 순매출은 " + won(totals.revenue()) + "입니다. 전날 기록이 없어 비교할 수 없습니다.";
-        var change = comparison.netChange();
-        String current = " 순매출은 " + won(comparison.later().revenue());
+            return label + won(cash ? totals.periodNetReceiptsKrw() : totals.revenue())
+                    + "입니다. 전날 기록이 없어 비교할 수 없습니다.";
+        var change = cash ? comparison.receiptChange() : comparison.netChange();
+        var earlier = comparison.earlier();
+        var later = comparison.later();
+        String current = label + won(cash ? later.periodNetReceiptsKrw() : later.revenue());
         if (change.deltaKrw() == 0) return current + "으로 전날과 같습니다.";
         String rate = change.changePct() == null
                 ? "" : "(" + change.changePct().abs().toPlainString() + "%)";
         return current + "으로 전날 " + query.from() + "의 "
-                + won(comparison.earlier().revenue()) + "보다 "
+                + won(cash ? earlier.periodNetReceiptsKrw() : earlier.revenue()) + "보다 "
                 + won(Math.abs(change.deltaKrw())) + rate
                 + (change.deltaKrw() > 0 ? " 증가했습니다." : " 감소했습니다.");
     }
@@ -183,9 +192,10 @@ final class AiStatistics {
                     case HIGHEST, LOWEST -> {
                         boolean high = query.measure() == Measure.HIGHEST;
                         var value = high ? totals.highest() : totals.lowest();
-                        yield " 중 "
+                        if (value == null) yield " 중 마감된 날짜가 없어 순위를 확인할 수 없습니다.";
+                        yield " 중 마감된 날짜 기준으로 "
                                 + value.date()
-                                + "에 순매출이 "
+                                + "에 객실 매출이 "
                                 + won(value.revenue())
                                 + "으로 가장 "
                                 + (high ? "높았습니다." : "낮았습니다.");
@@ -202,22 +212,19 @@ final class AiStatistics {
                         var months = new StringJoiner("\n");
                         for (var month : totals.monthly())
                             months.add("- " + month.month() + " · " + won(month.revenue()));
-                        yield " 순매출은 "
+                        yield " 객실 매출은 "
                                 + won(totals.revenue())
                                 + "입니다."
                                 + (months.length() == 0 ? "" : "\n\n" + months);
                     }
-                    case PREVIOUS_DAY -> previousDay(query, totals);
-                    case SALES ->
-                            " 순매출은 "
-                                    + won(totals.revenue())
-                                    + "입니다. 총결제액은 "
-                                    + won(totals.periodGrossRevenueKrw())
-                                    + ", 환불액은 "
-                                    + won(totals.periodRefundKrw())
-                                    + "입니다.";
+                    case PREVIOUS_DAY, PREVIOUS_RECEIPTS -> previousDay(query, totals);
+                    case SALES -> " 객실 매출은 " + won(totals.revenue()) + "입니다.";
+                    case RECEIPTS ->
+                            " 순수납액은 " + won(totals.periodNetReceiptsKrw())
+                                    + "입니다. 총결제액은 " + won(totals.periodGrossRevenueKrw())
+                                    + ", 환불액은 " + won(totals.periodRefundKrw()) + "입니다.";
                 };
-        if (query.measure() == Measure.PREVIOUS_DAY) return query.to() + result;
+        if (query.measure() == Measure.PREVIOUS_DAY || query.measure() == Measure.PREVIOUS_RECEIPTS) return query.to() + result;
         return (partial ? "기록이 있는 기간만 집계했습니다. " : "") + span + result;
     }
 }

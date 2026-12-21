@@ -139,9 +139,9 @@ class OperationsController {
 
     @GetMapping({"/operations/statistics", "/operations/daily"})
     @Operation(
-            summary = "일·월·분기·연도별 점유율, 결제·환불·순매출, 예약·취소·노쇼",
+            summary = "일·월·분기·연도별 점유율, 결제·환불·객실 매출, 예약·취소·노쇼",
             description =
-                    "서울 기준 양끝 포함 최대 366일, 기본 오늘. 과거 점유율은 자정 직전, 오늘은 현재 시점입니다. 매출은 거래일, 취소율은 예약 생성일"
+                    "서울 기준 양끝 포함 최대 366일, 기본 오늘. 과거 점유율은 자정 직전, 오늘은 현재 시점입니다. 객실 매출은 숙박일, 결제·환불은 거래일, 취소율은 예약 생성일"
                             + " 기준입니다. 노쇼는 확정일 기준입니다.")
     List<PeriodStats> statistics(
             Principal p,
@@ -154,6 +154,14 @@ class OperationsController {
         checkPeriod(from, to);
         require(!to.isAfter(today), "INVALID_RANGE");
         return dashboard.statistics(p.getName(), from, to, granularity.pattern);
+    }
+
+    @GetMapping("/operations/forecast")
+    @Operation(summary = "오늘부터 7일간 숙박일별 미마감 객실 수와 예약 잔액")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    List<Forecast> forecast(Principal p) {
+        var today = found(boxes.get(p.getName())).virtualNow().toLocalDate();
+        return dashboard.forecast(p.getName(), today, today.plusDays(6));
     }
 
     @GetMapping("/operations/cleaning")
@@ -169,7 +177,7 @@ class OperationsController {
     }
 
     @GetMapping("/operations/metrics")
-    @Operation(summary = "점유율·순매출·취소율 (비율 0~1)")
+    @Operation(summary = "점유율·객실 매출·취소율 (비율 0~1)")
     Metrics metrics(Principal p) {
         return bookings.metrics(p.getName());
     }
@@ -222,7 +230,7 @@ class OperationsController {
     }
 
     @GetMapping("/operations/penalties")
-    @Operation(summary = "변경·취소·노쇼 정산에 포함된 위약금 (순매출에 중복 합산하지 않음)")
+    @Operation(summary = "변경·취소·노쇼 정산에 포함된 위약금 (객실 매출에서 제외)")
     List<Payment> penalties(Principal p) {
         return dashboard.penalties(p.getName());
     }
