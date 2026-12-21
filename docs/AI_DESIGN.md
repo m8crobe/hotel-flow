@@ -49,6 +49,12 @@ Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용�
 
 매출은 샌드박스별 결제 원장의 가상 기준 시각까지 결제·추가 결제를 합치고 환불을 뺀다. `getOperationsSummary`와 `getPeriodStatistics`의 `todayNetRevenueKrw`, `monthNetRevenueKrw`, `totalGrossRevenueKrw`, `totalRefundKrw`, `totalNetRevenueKrw`는 정수다. 기간 조회의 결제·환불·순매출 필드는 `periodGrossRevenueKrw`, `periodRefundKrw`, `revenue`다. 날짜를 특정한 매출 질문에 연도가 없으면 가상 오늘까지 가장 최근에 지난 해당 월·일을 사용한다. 이어서 총결제액이나 환불액을 물으면 그 기간으로 재조회한다. 서버가 검증한 숫자를 가상 시각과 함께 천 단위 쉼표와 원 단위로 표시한다. “얼마냐고”와 “이번 달은?”은 직전 매출 주제만 이어받고 시각과 금액은 새로 조회한다.
 
+직전 매출 조회의 기준일이 분명하면 “이전날짜와 비교”는 해당 샌드박스에서 이틀을 다시 읽어 직접 계산한다. 비교 후 “그날”은 뒤 날짜를 가리킨다. 해석을 요청하면 모델이 기간 통계 도구로 두 날짜를 함께 조회하거나 두 기간을 따로 조회할 수 있다.
+
+- 연속 이틀의 통계에는 `dailyComparison`이 붙는다. 같은 요청과 API 경로에서 연달아 조회한 두 기간이 서로 겹치지 않고 모두 기록 범위 안이면 두 번째 결과에 `periodComparison`이 붙는다. 조회 순서와 무관하게 뒤 기간에서 앞 기간을 뺀다.
+- 순매출·총결제·환불 각각에 대해 증감액과 증감률을 계산한다. 기준 금액이 0 이하이면 증감률을 생략한다. 일평균은 실제 집계한 일수로 나눠 원 단위로 반올림한다. 구성비는 비교한 두 기간 합계 또는 조회 구간 전체 순매출에서 각 기간이나 월이 차지하는 비율이다. 비율은 소수점 한 자리까지 표시하며 합계가 양수이고 해당 비중이 0~100%인 경우에만 제공한다.
+- 이번 요청의 금액 검증에 서버가 계산한 합계와 일평균을 포함한다. 부호가 있는 증감액은 “2,261,400원 감소”처럼 절댓값으로도 쓸 수 있다. 원화 대조는 모델이 작성한 비율이나 증감 방향, 인과관계까지 검증하지 않는다.
+
 | 읽기 전용 Tool | 허용 인자와 결과 |
 |---|---|
 | getOperationsSummary | 현재 점유·입퇴실·청소·매출, 즉시 입실 가능 수, 시뮬레이션 상태·배속, 예약 주체별 집계 및 직원 업무 |
@@ -60,7 +66,7 @@ Step 3-A는 Spring AI 1.1.8의 `spring-ai-starter-model-google-genai`를 사용�
 | getOverdueCheckouts | 미퇴실 무단 지연 호실·예정 시각·준비 영향, 최대 20건 |
 | getCleaningBottleneckAnalysis | 대기·진행, 평균 대기 분, 가용 직원과 준비·청소 지연 호실 수 |
 | getTomorrowCapacityCheck | guestCount. 내일 1박의 상품별 확보분·가용 객실과 금액 |
-| getPeriodStatistics | from, to. 가상 오늘까지 양 끝 포함 366일 이내 일평균 점유율·결제·환불·순매출·예약·취소·노쇼, 일 순매출 최고·최저일과 여러 달에 걸친 경우 월별 요약 |
+| getPeriodStatistics | from, to. 가상 오늘까지 양 끝 포함 366일 이내 일평균 점유율·결제·환불·순매출·예약·취소·노쇼, 일 순매출 최고·최저일, 일평균 순매출, 월별 합계와 비중, 두 기간 비교 |
 | getReservationProcessTrace | 지정한 가상 예약의 시각·주체·단계·결과를 현재 호텔에서 조회한다. 유료는 지정한 예약번호만 호출 가능하다. 무료는 서버가 미리 조회하고 번호를 가린다. |
 | searchHotelPolicies | query 1~60자 키워드, version 1, k 1~3. 정책 섹션 식별자·제목·본문 |
 

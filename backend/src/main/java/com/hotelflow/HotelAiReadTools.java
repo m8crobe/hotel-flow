@@ -42,6 +42,7 @@ final class HotelAiReadTools {
     private java.time.LocalDateTime at;
     private final List<Source> evidence = new ArrayList<>();
     private String singleResult;
+    private RevenueComparison.Window lastPeriod;
 
     String singleResult() {
         return singleResult;
@@ -235,9 +236,15 @@ final class HotelAiReadTools {
     @Tool(
             description =
                     "기간 통계 from,to(YYYY-MM-DD) 양 끝 포함 최대 366일, 가상 오늘까지. 매출·예약·취소·노쇼·점유율, 일 순매출"
-                        + " 최고/최저일(highest/lowest), 여러 달이면 월별 집계. 동률은 첫날")
+                        + " 최고/최저일(동률은 첫날), 일평균·월별 비중. 연속 이틀은 한 번, 그 외 두 기간은 각각 조회하면 증감액·증감률·합계 제공")
     public String getPeriodStatistics(String from, String to) {
-        return add("getPeriodStatistics", "기간 통계", reads.statistics(context, date(from), date(to)));
+        var report = reads.statistics(context, date(from), date(to));
+        ObjectNode data = json.valueToTree(report);
+        var current = RevenueComparison.Window.complete(report);
+        var comparison = RevenueComparison.compare(lastPeriod, current);
+        if (comparison != null) data.set("periodComparison", json.valueToTree(comparison));
+        lastPeriod = current;
+        return add("getPeriodStatistics", "기간 통계", data);
     }
 
     @Tool(description = "질문에 명시된 reservationNo의 업무 단계, 가상 시각, 주체와 결과만 조회")

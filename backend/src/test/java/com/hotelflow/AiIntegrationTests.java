@@ -1136,6 +1136,83 @@ class AiIntegrationTests {
                 .doesNotContain("금액 확인 필요");
     }
 
+    private void christmasSales() {
+        sql.update("UPDATE hotel.sandbox SET virtual_now='2026-12-31 15:12' WHERE sandbox_id=?", s);
+        sql.update("""
+                INSERT INTO hotel.simulation_daily_history
+                (sandbox_id,day,occupied,payments,refunds,reservations,cancelled,no_shows)
+                VALUES (?, '2026-12-23',19,7071800,2328800,25,0,0),
+                       (?, '2026-12-24',22,3035600,554000,24,0,0)
+                """, s, s);
+    }
+
+    @Test
+    void previousDayUsesVerifiedDateAndFreshAmountsWithoutModelCalls() throws Exception {
+        christmasSales();
+        var first = chat("christmas", "12월 24일 매출", false);
+        assertThat(first.path("answer").asText()).contains("2,481,600원");
+        var result = chat("compare", "이전날짜와 비교", false);
+        assertThat(result.path("answer").asText()).contains(
+                "2026-12-24", "2,481,600원", "2026-12-23", "4,743,000원", "2,261,400원(47.7%) 감소");
+        var data = result.at("/sources/0/data/dailyComparison");
+        assertThat(data.at("/netChange/deltaKrw").asLong()).isEqualTo(-2261400);
+        assertThat(data.at("/grossChange/deltaKrw").asLong()).isEqualTo(-4036200);
+        assertThat(data.at("/refundChange/deltaKrw").asLong()).isEqualTo(-1774800);
+        assertThat(data.get("combinedNetKrw").asLong()).isEqualTo(7224600);
+        assertThat(data.get("averageDailyNetKrw").asLong()).isEqualTo(3612300);
+        assertThat(data.get("earlierSharePct").asDouble()).isEqualTo(65.7);
+        assertThat(data.get("laterSharePct").asDouble()).isEqualTo(34.3);
+        assertThat(result.at("/sources/0/data/selectedDate").asText()).isEqualTo("2026-12-24");
+        sql.update("UPDATE hotel.simulation_daily_history SET payments=4000000 WHERE sandbox_id=? AND day='2026-12-24'", s);
+        assertThat(chat("follow", "그날 매출은?", false).path("answer").asText())
+                .contains("2026-12-24", "3,446,000원");
+        assertThat(sent).isEmpty();
+        assertThat(ai.sessionCount(s)).isZero();
+    }
+
+    @Test
+    void modelCanCiteOnlyGroundedChangesAndAggregates() throws Exception {
+        christmasSales();
+        chat("xmas", "12월 24일 매출", false);
+        chat("prev", "전날과 비교해줘", false);
+        responses.add(function("getPeriodStatistics", Map.of("from","2026-12-23","to","2026-12-24")));
+        responses.add(response(Map.of("text", "순매출이 2261400원 감소했어요. 두 날의 일평균은 3612300원이고 합계는 7224600원입니다. 확인되지 않은 금액 999999원.")));
+        var result = chat("why", "왜그렇지? 크리스마스이브잖아", false);
+        assertThat(result.at("/metadata/apiType").asText()).isEqualTo("PAID");
+        assertThat(sent.getFirst()).contains("2026-12-23", "2026-12-24");
+        assertThat(sent.getLast()).contains("dailyComparison", "-2261400", "-47.7");
+        assertThat(result.path("answer").asText()).contains("2,261,400원 감소", "3,612,300원", "7,224,600원",
+                "(금액 확인 필요)").doesNotContain("999999", "999,999");
+    }
+
+    @Test
+    void separateReadsAreComparedChronologicallyAndScopedToOneRequest() throws Exception {
+        christmasSales();
+        for (var date : List.of("2026-12-24", "2026-12-23"))
+            responses.add(function("getPeriodStatistics", Map.of("from", date, "to", date)));
+        responses.add(response(Map.of("text", "전날보다 2,261,400원 감소했습니다.")));
+        var result = chat("both", "12월 24일과 23일의 매출을 비교해서 설명해줘", false);
+        assertThat(result.path("answer").asText()).contains("2,261,400원 감소");
+        assertThat(sent.getLast()).contains("periodComparison", "-2261400");
+        responses.add(function("getPeriodStatistics", Map.of("from","2026-12-24","to","2026-12-24")));
+        responses.add(response(Map.of("text", "추가 매출은 2261400원입니다.")));
+        var fresh = chat("again", "12월 24일 하루 매출 분석해줘", false);
+        assertThat(fresh.path("answer").asText()).contains("(금액 확인 필요)");
+    }
+
+    @Test
+    void noInventedGrowthForMissingOrZeroBase() throws Exception {
+        chat("first", "6월 18일 매출", false);
+        var missing = chat("before", "이전 날짜와 비교", false);
+        assertThat(missing.path("answer").asText()).contains("기록이 없어").doesNotContain("%");
+        assertThat(missing.at("/sources/0/data/dailyComparison").isMissingNode()).isTrue();
+        christmasSales();
+        chat("sales", "12월 23일 매출", false);
+        assertThat(chat("zero", "전날과 비교", false).path("answer").asText())
+                .contains("4,743,000원 증가").doesNotContain("%");
+        assertThat(sent).isEmpty();
+    }
+
     private void addClosedYear() {
         sql.update(
                 """
@@ -1184,6 +1261,8 @@ SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
         var reply = chat("year", "최근 1년 월별 매출 알려줘", false);
         var data = reply.at("/sources/0/data");
         assertThat(data.at("/monthly").size()).isEqualTo(13);
+        assertThat(data.at("/monthly/0/revenueSharePct").asDouble()).isEqualTo(3.5);
+        assertThat(data.get("averageDailyNetKrw").asLong()).isEqualTo(191808);
         assertThat(data.at("/highest/date").asText()).isEqualTo("2026-05-01");
         assertThat(data.at("/lowest/date").asText()).isEqualTo("2026-05-12");
         assertThat(

@@ -382,11 +382,13 @@ class AiReadService {
             long reservations,
             long cancelled,
             long noShows,
-            double occupancyRate) {
-        static Monthly aggregate(YearMonth month, List<Dashboard.PeriodStats> rows) {
+            double occupancyRate,
+            java.math.BigDecimal revenueSharePct) {
+        static Monthly aggregate(YearMonth month, List<Dashboard.PeriodStats> rows, long total) {
+            long revenue = rows.stream().mapToLong(Dashboard.PeriodStats::revenue).sum();
             return new Monthly(
                     month.toString(),
-                    rows.stream().mapToLong(Dashboard.PeriodStats::revenue).sum(),
+                    revenue,
                     rows.stream().mapToLong(Dashboard.PeriodStats::reservations).sum(),
                     rows.stream().mapToLong(Dashboard.PeriodStats::cancelled).sum(),
                     rows.stream().mapToLong(Dashboard.PeriodStats::noShows).sum(),
@@ -397,7 +399,8 @@ class AiReadService {
                                                     .average()
                                                     .orElseThrow()
                                             * 10000)
-                            / 10000.0);
+                            / 10000.0,
+                    RevenueComparison.share(revenue, total));
         }
     }
 
@@ -427,7 +430,11 @@ class AiReadService {
             double cancellationRate,
             Extreme highest,
             Extreme lowest,
-            List<Monthly> monthly) {}
+            List<Monthly> monthly,
+            long averageDailyNetKrw,
+            @com.fasterxml.jackson.annotation.JsonInclude(
+                    com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            RevenueComparison dailyComparison) {}
 
     Period statistics(SandboxContext context, LocalDate from, LocalDate to) {
         String id = context.id();
@@ -445,20 +452,6 @@ class AiReadService {
         long reservations = 0, cancelled = 0, noShows = 0, gross = 0, refunds = 0;
         double occupancy = 0;
         Extreme high = null, low = null;
-        // At most 366 daily rows in-process. Send monthly rows only across month boundaries.
-        var monthly =
-                YearMonth.from(first).equals(YearMonth.from(to))
-                        ? List.<Monthly>of()
-                        : days.stream()
-                                .collect(
-                                        Collectors.groupingBy(
-                                                d -> YearMonth.from(d.date()),
-                                                TreeMap::new,
-                                                Collectors.toList()))
-                                .entrySet()
-                                .stream()
-                                .map(e -> Monthly.aggregate(e.getKey(), e.getValue()))
-                                .toList();
         for (var day : days) {
             gross += day.payments();
             refunds += day.refunds();
@@ -471,12 +464,32 @@ class AiReadService {
             if (low == null || day.revenue() < low.revenue())
                 low = new Extreme(day.date(), day.revenue());
         }
+        long net = gross - refunds;
+        // At most 366 daily rows in-process. Send monthly rows only across month boundaries.
+        var monthly =
+                YearMonth.from(first).equals(YearMonth.from(to))
+                        ? List.<Monthly>of()
+                        : days.stream()
+                                .collect(
+                                        Collectors.groupingBy(
+                                                d -> YearMonth.from(d.date()),
+                                                TreeMap::new,
+                                                Collectors.toList()))
+                                .entrySet()
+                                .stream()
+                                .map(e -> Monthly.aggregate(e.getKey(), e.getValue(), net))
+                                .toList();
+        var comparison = days.size() == 2 && first.equals(from)
+                ? RevenueComparison.compare(
+                        RevenueComparison.Window.day(days.getFirst()),
+                        RevenueComparison.Window.day(days.getLast()))
+                : null;
         return new Period(
                 from,
                 to,
                 coverage,
                 new PeriodTotals(
-                        gross - refunds,
+                        net,
                         gross,
                         refunds,
                         ai.revenue(id, now),
@@ -487,7 +500,9 @@ class AiReadService {
                         reservations == 0 ? 0 : (double) cancelled / reservations,
                         high,
                         low,
-                        monthly));
+                        monthly,
+                        RevenueComparison.average(net, days.size()),
+                        comparison));
     }
 
     record BookingDetails(String text, String reference) {}

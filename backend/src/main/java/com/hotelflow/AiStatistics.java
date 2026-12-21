@@ -15,6 +15,7 @@ final class AiStatistics {
 
     enum Measure {
         SALES("순매출"),
+        PREVIOUS_DAY("전날 순매출 비교"),
         HIGHEST("최고 순매출일"),
         LOWEST("최저 순매출일"),
         MONTHLY("월별 순매출"),
@@ -30,6 +31,9 @@ final class AiStatistics {
         }
     }
 
+    private static final Pattern PREVIOUS_DAY =
+            Pattern.compile("(?:그럼|그날)?(?:전날|전일|이전날짜|하루전)(?:과|와|이랑|랑|하고)?(?:순매출|매출)?비교(?:해줘|해주세요|해볼래)?");
+
     private static final Pattern SIMPLE =
             Pattern.compile(
                     "(?:그럼|그러면)?(지난달|저번달|전월|이번달|올해|작년|지난1년|최근1년|최근365일|그기간|그날|어제)?(?:의)?"
@@ -39,6 +43,16 @@ final class AiStatistics {
 
     static Period resolve(
             String q, LocalDate today, List<AiMapper.Turn> history, AiConversation.Screen screen) {
+        if (!history.isEmpty() && PREVIOUS_DAY.matcher(q).matches()) {
+            var last = history.getLast();
+            var data = source(last);
+            if (!q.contains("매출") && data != null
+                    && !data.path("metric").asText().contains("매출")
+                    && AiDialogue.revenue(last.question()) == AiDialogue.Intent.GENERAL) return null;
+            LocalDate day = referenceDate(last);
+            if (day == null || day.isAfter(today) || day.minusDays(1).getYear() < 1) return null;
+            return new Period(day.minusDays(1), day, Measure.PREVIOUS_DAY);
+        }
         var m = SIMPLE.matcher(q);
         if (!m.matches()) return null;
         String range = Objects.toString(m.group(1), "");
@@ -142,6 +156,21 @@ final class AiStatistics {
         return days.size() == 1 ? LocalDate.parse(days.iterator().next()) : null;
     }
 
+    private static String previousDay(Period query, AiReadService.PeriodTotals totals) {
+        var comparison = totals.dailyComparison();
+        if (comparison == null)
+            return " 순매출은 " + won(totals.revenue()) + "입니다. 전날 기록이 없어 비교할 수 없습니다.";
+        var change = comparison.netChange();
+        String current = " 순매출은 " + won(comparison.later().revenue());
+        if (change.deltaKrw() == 0) return current + "으로 전날과 같습니다.";
+        String rate = change.changePct() == null
+                ? "" : "(" + change.changePct().abs().toPlainString() + "%)";
+        return current + "으로 전날 " + query.from() + "의 "
+                + won(comparison.earlier().revenue()) + "보다 "
+                + won(Math.abs(change.deltaKrw())) + rate
+                + (change.deltaKrw() > 0 ? " 증가했습니다." : " 감소했습니다.");
+    }
+
     static String answer(Period query, AiReadService.Period report) {
         var totals = report.totals();
         var first = report.coverage().from();
@@ -178,6 +207,7 @@ final class AiStatistics {
                                 + "입니다."
                                 + (months.length() == 0 ? "" : "\n\n" + months);
                     }
+                    case PREVIOUS_DAY -> previousDay(query, totals);
                     case SALES ->
                             " 순매출은 "
                                     + won(totals.revenue())
@@ -187,6 +217,7 @@ final class AiStatistics {
                                     + won(totals.periodRefundKrw())
                                     + "입니다.";
                 };
+        if (query.measure() == Measure.PREVIOUS_DAY) return query.to() + result;
         return (partial ? "기록이 있는 기간만 집계했습니다. " : "") + span + result;
     }
 }

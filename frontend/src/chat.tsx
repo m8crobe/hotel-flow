@@ -134,6 +134,20 @@ const fieldNames: Record<string, string> = {
   selectedDate: '기준일',
   month: '월',
   monthly: '월별 통계',
+  dailyComparison: '전날과 비교',
+  periodComparison: '기간 비교',
+  earlier: '이전 기간',
+  later: '이후 기간',
+  netChange: '순매출 증감',
+  grossChange: '총결제 증감',
+  refundChange: '환불 증감',
+  deltaKrw: '증감액',
+  changePct: '증감률',
+  combinedNetKrw: '두 기간 순매출 합계',
+  averageDailyNetKrw: '일평균 순매출',
+  earlierSharePct: '이전 기간 순매출 비중',
+  laterSharePct: '이후 기간 순매출 비중',
+  revenueSharePct: '기간 내 순매출 비중',
   periodGrossRevenueKrw: '기간 결제',
   periodRefundKrw: '기간 환불',
   reservations: '예약',
@@ -193,6 +207,7 @@ export function evidence(data: unknown, key = ''): React.ReactNode {
       </div>
     )
   if (typeof data === 'number') {
+    if (key === 'changePct' || key.endsWith('SharePct')) return data.toFixed(1) + '%'
     if (['averageOccupancy', 'occupancyRate', 'cancellationRate'].includes(key))
       return (data * 100).toFixed(1) + '%'
     return (
