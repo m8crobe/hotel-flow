@@ -498,7 +498,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
           </select>
           <select
             aria-label="AI 모델"
-            title={disabledReason || s?.preference.model}
+            title={disabledReason || (missingModel ? undefined : s?.preference.model)}
             disabled={ai.busy || !s || rules || !!disabledReason}
             value={rules || missingModel ? '' : (s?.preference.model ?? '')}
             onChange={(e) => ai.change({ model: e.target.value })}
@@ -507,9 +507,7 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
               <option value="" disabled>
                 {s.restrictions.PAID === 'MODEL_PRICE_LIMIT'
                   ? '단가 상한 초과 · 다시 선택'
-                  : s.pendingPaidModels?.includes(s.preference.model)
-                    ? '선택한 모델 단가 확인 대기'
-                    : models.length ? '기존 모델 지원 중단 · 다시 선택' : '사용 가능한 모델 없음'}
+                  : models.length ? '모델을 다시 선택해 주세요' : '사용 가능한 모델 없음'}
               </option>
             )}
             {!s || rules ? (
@@ -520,13 +518,6 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
                   {m.model} · {routes[m.route]} · {m.costLevel}
                 </option>
               ))
-            )}
-            {paid && s && s.pendingPaidModels?.length > 0 && (
-              <optgroup label="신규 유료 모델 · 단가 확인 대기">
-                {s.pendingPaidModels.map((id) => (
-                  <option key={id} value={id} disabled>{id} · 단가 확인 대기</option>
-                ))}
-              </optgroup>
             )}
           </select>
           {!full && (

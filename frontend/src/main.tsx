@@ -10,7 +10,6 @@ import {
   Activity,
   BarChart3,
   BedDouble,
-  Bell,
   Building2,
   CalendarDays,
   CalendarRange,
@@ -40,7 +39,7 @@ import {
 } from 'lucide-react'
 import { Hotel, useHotel, useSession, useWorkspace, useData, type Summary, type Session, shift } from './api'
 import { Modal } from './ui'
-import { Overview } from './overview'
+import { AlertBell, Overview } from './overview'
 import { Rooms, Calendar, Process } from './operations'
 import '@fontsource-variable/pretendard/dynamic-subset.css'
 import './style.css'
@@ -372,13 +371,12 @@ function Layout() {
     }
   }, [])
   const summary = useData<Summary>('operations/summary')
-  const alerts = summary.value?.alerts.length
   useEffect(() => {
     const move = (event: HashChangeEvent) => {
       if (route().id === 'chat') setPrevious(new URL(event.oldURL).hash || '#overview')
       selectForAi(undefined)
       navigate(route())
-      window.scrollTo(0, 0)
+      if (location.hash !== '#alerts') window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', move)
     return () => window.removeEventListener('hashchange', move)
@@ -416,17 +414,7 @@ function Layout() {
             <i />
             {stream}
           </span>
-          <button
-            className="icon bell"
-            title="운영 경보"
-            onClick={() => {
-              location.hash = 'overview'
-              setTimeout(() => document.getElementById('alerts')?.scrollIntoView({ behavior: 'smooth' }), 120)
-            }}
-          >
-            <Bell />
-            {!!alerts && <b>{alerts}</b>}
-          </button>
+          <AlertBell items={summary.value?.alerts} error={summary.error} />
           <button title="도움말" className="icon" onClick={() => show(true)}>
             <CircleHelp />
           </button>

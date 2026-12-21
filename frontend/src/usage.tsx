@@ -38,7 +38,8 @@ export function AiUsage({ ai }: { ai: Ai }) {
           <dl>
             <dt>체험 설정</dt>
             <dd>
-              {modes[s.preference.mode]} · {s.preference.model}
+              {modes[s.preference.mode]}
+              {!s.pendingPaidModels?.includes(s.preference.model) && <> · {s.preference.model}</>}
             </dd>
             {selected && (
               <>

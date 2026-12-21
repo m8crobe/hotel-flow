@@ -77,7 +77,7 @@ def real_session(p):
     expect(p.locator(".ai-answer")).to_have_count(2)
     expect(p.get_by_label("AI 모드")).to_have_value("FALLBACK_SIMULATION")
     p.locator('nav a[href="#usage"]').click()
-    expect(p.locator(".ai-usage")).to_contain_text("실제 GCP 청구액")
+    expect(p.locator(".ai-usage")).to_contain_text("Google 실제 잔액은 이 화면에서 조회하지 않습니다.")
     expect(p.locator(".ai-table tbody tr").first).to_be_visible()
     p.locator(".ai-star").click()
     p.get_by_text("이전 대화 펼치기", exact=True).click()
@@ -169,7 +169,8 @@ def simulated_routes(p):
     headers = {"X-Sandbox-Token":token}
     status = p.request.get(URL+"/api/ai/status",headers=headers).json()
     response = p.request.post(URL+"/api/ai/chat",headers=headers,data={"question":"운영 현황"}).json()
-    status.update(effectiveRoute="PAID",restrictions={},budgetStatus="NORMAL")
+    status.update(effectiveRoute="PAID",restrictions={},budgetStatus="NORMAL",
+                  pendingPaidModels=["gemini-unverified"])
     paid_model=status["preference"]["model"]
     turns=[]
     held=[]
@@ -206,7 +207,13 @@ def simulated_routes(p):
     p.on("request",lambda r: leaks.append(True) if "example.invalid" in r.url else None)
     p.route("**/api/ai/**",handle)
     p.route("**/api/sandboxes/current/ai-preference",handle)
+    status["preference"]["model"]="gemini-unverified"
     p.reload()
+    model=p.get_by_label("AI 모델")
+    expect(model).to_contain_text("모델을 다시 선택해 주세요")
+    expect(model).not_to_contain_text("gemini-unverified")
+    expect(model).not_to_contain_text("단가 확인 대기")
+    expect(model).not_to_have_attribute("title", "gemini-unverified")
     p.get_by_label("AI 모델").select_option("gemini-4-neon")
     expect(p.get_by_label("AI 모델")).to_have_value("gemini-4-neon")
     paid_notice="개인정보나 기밀은 입력하지 마세요."
@@ -227,6 +234,7 @@ def simulated_routes(p):
     p.get_by_label("AI 모드").select_option("AUTO_PAID_FIRST")
     expect(p.locator(".ai-dock .ai-disclosure")).to_have_text(paid_notice)
     expect(p.get_by_label("AI 모델")).to_have_value("gemini-4-neon")
+    expect(p.get_by_label("AI 모델").locator("option")).to_have_count(4)
     p.get_by_label("AI 모드").select_option("FREE_ONLY")
     expect(p.locator(".ai-dock .ai-disclosure")).to_contain_text(status["freeNotice"])
     expect(p.locator(".room")).to_have_count(25)

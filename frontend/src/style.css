@@ -297,6 +297,78 @@ header {
   font-size: 10px;
   padding: 1px 4px;
 }
+.bell:has(+ :popover-open) {
+  background: #e6f8f3;
+  color: var(--teal);
+}
+#alert-bubble {
+  position: absolute;
+  inset: 56px 20px auto auto;
+  margin: 0;
+  padding: 0;
+  width: min(390px, 100vw - 40px);
+  overflow: visible;
+  background: white;
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 12px 35px #10233c24, 0 2px 6px #10233c0a;
+}
+#alert-bubble::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  right: 64px;
+  width: 12px;
+  height: 12px;
+  background: white;
+  border: 1px solid var(--border);
+  border-width: 1px 0 0 1px;
+  transform: rotate(45deg);
+}
+#alert-bubble .sectionHead {
+  padding: 10px 12px 10px 18px;
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+}
+#alert-bubble ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(370px, 100dvh - 175px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#alert-bubble li {
+  padding: 13px 18px;
+}
+#alert-bubble li + li,
+.alert-all {
+  border-top: 1px solid var(--border);
+}
+#alert-bubble li p {
+  margin-top: 5px;
+  font-size: 13px;
+  color: #506078;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+#alert-bubble a {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  margin-left: auto;
+}
+#alert-bubble a:hover {
+  text-decoration: underline;
+}
+.alert-all {
+  padding: 14px;
+  gap: 4px;
+  justify-content: center;
+}
 .controls,
 .tabs {
   overflow: auto;
@@ -1259,6 +1331,13 @@ dd {
   header,
   .tabs {
     padding-inline: 12px;
+  }
+  #alert-bubble {
+    inset: 49px 10px auto auto;
+    width: min(390px, 100vw - 20px);
+  }
+  #alert-bubble::before {
+    right: 46px;
   }
   header {
     height: 52px;

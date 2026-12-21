@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlarmClock,
   Ban,
   BedDouble,
+  Bell,
   BellRing,
+  X,
   Brush,
   ChevronRight,
   LogIn,
@@ -200,7 +202,71 @@ const reasons: Record<string, string> = {
   CLEANING_DELAYED: '청소 직원 배정을 기다리고 있습니다.',
   ALTERNATIVE_ROOM_REVIEW: '시설 고장으로 대체 객실 검토가 필요합니다.',
 }
+export function AlertBell({ items, error }: { items?: Alert[]; error?: string }) {
+  return (
+    <>
+      <button
+        type="button"
+        className="icon bell"
+        aria-label="운영 경보"
+        title="운영 경보"
+        popoverTarget="alert-bubble"
+      >
+        <Bell />
+        {!!items?.length && <b>{items.length}</b>}
+      </button>
+      <div
+        id="alert-bubble"
+        popover="auto"
+        role="region"
+        aria-label="실시간 운영 경보"
+        onClick={(e) => {
+          if ((e.target as Element).closest('a')) e.currentTarget.hidePopover()
+        }}
+      >
+        <div className="sectionHead">
+          <h2>운영 경보 {items && <small>{items.length}건</small>}</h2>
+          <button
+            className="icon"
+            aria-label="운영 경보 닫기"
+            popoverTarget="alert-bubble"
+            popoverTargetAction="hide"
+          >
+            <X />
+          </button>
+        </div>
+        {!items ? (
+          <Pending error={error} />
+        ) : items.length === 0 ? (
+          <p className="empty">현재 운영 경보가 없습니다.</p>
+        ) : (
+          <ul>
+            {items.map((item) => (
+              <li key={item.roomNo + item.code + item.reservationNo}>
+                <div className="row">
+                  <strong>{item.roomNo}호</strong>
+                  <Badge code={item.code} />
+                  {item.reservationNo && (
+                    <a href={'#trace/' + item.reservationNo} title="프로세스 추적">
+                      {item.reservationNo} <ChevronRight size={14} />
+                    </a>
+                  )}
+                </div>
+                <p>{reasons[item.code]}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+        <a className="alert-all" href="#alerts">운영 경보 전체 보기 <ChevronRight size={16} /></a>
+      </div>
+    </>
+  )
+}
 function Alerts({ items, rooms }: { items: Alert[]; rooms: Room[] }) {
+  useEffect(() => {
+    // The overview may still be loading when a different tab follows the link.
+    if (location.hash === '#alerts') document.getElementById('alerts')?.scrollIntoView()
+  }, [])
   const [type, set] = useFilter('alert-type'),
     [q, find] = useFilter('alert-query'),
     [detail, open] = useState<Alert>()

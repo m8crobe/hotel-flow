@@ -575,3 +575,11 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 - `AiIntegrationTests.overLimitSelectionCannotReserveOrDispatchEvenFromSavedPreference`에서 저장된 카본을 선택 목록에서 제외하고 명시적인 설정 요청을 HTTP 400으로 거절했다. 무료 모의 요청만 1건 전송됐고 PostgreSQL의 유료 사용 행, 사용액 및 선점액은 모두 0이었다.
 - 별도 로컬 확인에서 Google 모델 목록과 공식 가격표를 조회했다. 해당 프로젝트에서 유료 9개, 무료 1개, 단가 확인 대기 7개로 분류했다. `gemini-4-carbon`은 100만 토큰당 $4/$20으로 제외됐고 `gemini-4-neon`은 $3/$15로 허용됐다. 실제 과금되는 답변 생성은 실행하지 않았다.
 - `refreshedPriceRevokesUnsentTicketButDoesNotRepriceDispatchedUsage`에서 선점 후 상한을 넘으면 송신을 중단하고 선점액이 0으로 복구됨을 확인했다. 기존 송신분은 당시 단가로 정산했다. 설정 바인딩과 이 검증을 보강한 뒤 전체 166건을 다시 통과했다.
+
+## F06·F10 운영 경보 말풍선과 모델 목록
+
+2026-12-21 · `./mvnw -o clean verify` 166건 통과(실패·오류·건너뜀 0건). `npm ci --prefer-offline --no-audit`와 `npm run build`로 TypeScript 검사와 Vite 빌드 통과.
+
+- 격리한 PostgreSQL 17과 키 없는 Spring API, Vite, Chromium으로 `frontend/tests/workspace.py` 통과. 다른 탭에서 말풍선을 열어 검색 조건 유지, SSE 시설 고장 해제 반영, Esc·외부 클릭 닫기, 전체 보기 이동, 390·1280·1440px 화면 경계를 확인했다.
+- `frontend/tests/ai.py` 통과. 모의 상태에 단가 미확정 모델을 추가하고 기존 선택으로 설정해 선택기·툴팁에서 이름이 사라지고 재선택이 가능한지 확인했다. 하단 입력 바에서 검증된 유료 4개와 무료 1개를 모드별로 확인했다. 해당 개수는 테스트 설정 기준이다.
+- 별도 Chromium 점검에서 모바일 예약번호의 프로세스 추적 이동과 같은 화면 내 전체 보기, 닫기 버튼, 경보가 없는 응답의 빈 상태를 확인했다. 유료 API와 운영 서버는 사용하지 않았다.
