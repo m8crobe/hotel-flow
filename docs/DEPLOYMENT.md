@@ -122,7 +122,7 @@ Maven 3.9.11과 JDK 21로 패키징하고 JRE 21 이미지에 JAR만 복사한�
 
 기존 서버에서는 API와 웹을 함께 다시 빌드한다. API 시작 시 Flyway가 V13까지 자동 적용한다. V12는 기존 유료 선택을 복사한다. 업데이트 전 무료 전용으로 저장된 세션은 직전 유료 선택을 복원할 수 없어 한 번 다시 선택해야 할 수 있다. 기존 세션과 원장을 보존한다. `deploy/.env`의 선택 변수 `AI_MAX_OUTPUT_TOKENS`는 Compose가 API에 전달한다. 미지정 시 1,024다. Hydrogen의 출력 선점액은 안전 여유 포함 1,024에서 $0.009216, 4,096에서 $0.036864이며 입력분은 별도다. Neon과 Hydrogen은 추론 수준 LOW를 사용한다. 실제 지출은 사용량으로 정산한다. 신규 설정은 `deploy/init.sh`가 생성한다. 기존 서버에서 초기화 스크립트를 재실행할 필요가 없다.
 
-`deploy/.env`의 키·사이트 주소·DB 비밀번호·예산은 보존한다. 모델 변수는 초기 선택용이다. 이전의 `*_USD_PER_MILLION_TOKENS` 환경변수는 더 이상 사용하지 않는다. 운영 서버는 [모델 목록과 가격표](AI_DESIGN.md#모델-허용-목록과-단가)를 자동 조회한다. API 컨테이너에서 `generativelanguage.googleapis.com` 및 `aistudio.google.com/docs/pricing.md`로 HTTPS 연결이 가능해야 한다. 운영 반영 후 AI API 현황에서 선택 모델 단가와 Google 단가 확인 시각을 점검한다. 아직 단가를 받지 못했으면 무료 또는 규칙 경로만 사용한다. 표의 형식이 변경돼 판독이 불가한 경우 파서와 검증 사례를 함께 업데이트한다.
+`deploy/.env`의 키·사이트 주소·DB 비밀번호·예산은 보존한다. 모델 변수는 초기 선택용이다. 이전의 `*_USD_PER_MILLION_TOKENS` 환경변수는 더 이상 사용하지 않는다. 유료 모델은 100만 토큰당 입력 $3.00 이하, 출력 $15.00 이하만 허용한다. 상한 적용에 추가 환경변수는 필요 없다. 운영 서버는 [모델 목록과 가격표](AI_DESIGN.md#모델-허용-목록과-단가)를 자동 조회한다. API 컨테이너에서 `generativelanguage.googleapis.com` 및 `aistudio.google.com/docs/pricing.md`로 HTTPS 연결이 가능해야 한다. 운영 반영 후 AI API 현황에서 선택 모델 단가와 Google 단가 확인 시각을 점검한다. 아직 단가를 받지 못했으면 무료 또는 규칙 경로만 사용한다. 표의 형식이 변경돼 판독이 불가한 경우 파서와 검증 사례를 함께 업데이트한다.
 
 ```sh
 cd deploy

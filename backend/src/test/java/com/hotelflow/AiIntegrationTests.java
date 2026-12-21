@@ -56,6 +56,11 @@ import java.util.concurrent.*;
             "hotel-flow.ai.model-allowlist[2].cost-level=test",
             "hotel-flow.ai.model-allowlist[2].input-usd-per-million-tokens=2",
             "hotel-flow.ai.model-allowlist[2].output-usd-per-million-tokens=4",
+            "hotel-flow.ai.model-allowlist[3].model=gemini-4-carbon",
+            "hotel-flow.ai.model-allowlist[3].route=PAID",
+            "hotel-flow.ai.model-allowlist[3].cost-level=test",
+            "hotel-flow.ai.model-allowlist[3].input-usd-per-million-tokens=4",
+            "hotel-flow.ai.model-allowlist[3].output-usd-per-million-tokens=20",
             "AI_PAID_SWITCH_THRESHOLD_USD=8.00",
             "AI_ROUTING_MODE=PAID_FIRST",
             "AI_MAX_OUTPUT_TOKENS=1024",
@@ -172,19 +177,24 @@ class AiIntegrationTests {
         var original = new AiSettings.Model(selected.model(), PAID, "저렴", "1.50", "7.50", null);
         var changed = new AiSettings.Model(selected.model(), PAID, "보통", "2", "12", null);
         org.mockito.Mockito.when(catalog.current()).thenReturn(
-                new GeminiCatalog.Snapshot(List.of(original), List.of(), null));
+                new GeminiCatalog.Snapshot(List.of(original), List.of(), Set.of(), null));
         var request = budget.admit(s, "hash", "price-change", "fp").request();
         var sentTicket = budget.reserve(s, request, selected, PAID, 1000).ticket();
         assertThat(budget.dispatch(sentTicket, s, selected, "[]")).isTrue();
         var pending = budget.reserve(s, request, selected, PAID, 1000).ticket();
         org.mockito.Mockito.when(catalog.current()).thenReturn(
-                new GeminiCatalog.Snapshot(List.of(changed), List.of(), null));
+                new GeminiCatalog.Snapshot(List.of(changed), List.of(), Set.of(), null));
         assertThat(budget.dispatch(pending, s, selected, "[]")).isFalse();
         budget.settle(sentTicket, 100, 10, 1, "OK");
         assertThat(ledger.state().reserved()).isZero();
         assertThat(ledger.state().spent()).isEqualTo(225);
         var next = budget.reserve(s, request, selected, PAID, 1000).ticket();
-        assertThat(next.estimate()).isEqualTo(AiSettings.price(changed).reserve(1000, 1024));
+        assertThat(next.estimate()).isEqualTo(settings.price(changed).reserve(1000, 1024));
+        org.mockito.Mockito.when(catalog.current()).thenReturn(
+                new GeminiCatalog.Snapshot(List.of(), List.of(), Set.of(selected.model()), null));
+        assertThat(budget.dispatch(next, s, selected, "[]")).isFalse();
+        assertThat(ledger.state().reserved()).isZero();
+        assertThat(ledger.state().spent()).isEqualTo(225);
     }
 
     @Test
@@ -1432,6 +1442,34 @@ SELECT ?, d::date,2, CASE WHEN d::date='2026-05-01' THEN 950000
         assertThat(ai.history(s, 20)).hasSize(3);
         assertThat(ledger.state().spent()).isEqualTo(8000000);
         assertThat(ledger.state().reserved()).isZero();
+    }
+
+    @Test
+    void overLimitSelectionCannotReserveOrDispatchEvenFromSavedPreference() throws Exception {
+        var carbon = new Preference(Mode.AUTO_PAID_FIRST, "gemini-4-carbon");
+        ai.prefer(s, carbon);
+        assertThat(settings.price(carbon.model(), PAID)).isNull();
+        mvc.perform(get("/api/ai/status").header("X-Sandbox-Token", session.token()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.restrictions.PAID").value("MODEL_PRICE_LIMIT"))
+                .andExpect(jsonPath("$.effectiveRoute").value("FREE"))
+                .andExpect(jsonPath("$.allowedModels[?(@.model == 'gemini-4-carbon')]").isEmpty());
+        mvc.perform(patch("/api/sandboxes/current/ai-preference")
+                        .header("X-Sandbox-Token", session.token())
+                        .contentType("application/json")
+                        .content(json.writeValueAsString(carbon)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AI_MODEL_DENIED"));
+        responses.add(answer("S1"));
+        var result = chat("cap", "운영 현황", false);
+        assertThat(result.at("/metadata/model").asText()).isEqualTo("test-free");
+        assertThat(result.at("/metadata/switchReason").asText()).isEqualTo("MODEL_PRICE_LIMIT");
+        assertThat(sent).hasSize(1);
+        assertThat(sent.getFirst()).contains("/models/test-free:");
+        assertThat(ledger.state().spent()).isZero();
+        assertThat(ledger.state().reserved()).isZero();
+        assertThat(sql.queryForObject(
+                "SELECT count(*) FROM hotel.ai_usage_log WHERE api_type='PAID'", Integer.class)).isZero();
     }
 
     @Test

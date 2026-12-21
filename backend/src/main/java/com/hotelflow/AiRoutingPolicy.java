@@ -86,7 +86,7 @@ class AiRoutingPolicy {
         String id = modelId(pref, route);
         return activeModels().stream()
                 .filter(m -> m.route() == route && m.model().equals(id))
-                .findFirst().map(AiSettings::price).orElse(null);
+                .findFirst().map(settings::price).orElse(null);
     }
 
     Preference resolve(Preference saved) {
@@ -121,6 +121,7 @@ class AiRoutingPolicy {
     String exclusion(State state, Preference pref, Route route) {
         if (state.stopped()) return "KILL_SWITCH";
         if (!candidates(pref.mode()).contains(route)) return "MODE";
+        if (route == PAID && snapshot().overLimit().contains(pref.model())) return "MODEL_PRICE_LIMIT";
         if (route == PAID && state.locked(settings.limit())) return "BUDGET_LOCK";
         Instant until = route == PAID ? state.paidUntil() : state.freeUntil();
         if (until != null && until.isAfter(state.now())) return "COOLDOWN";

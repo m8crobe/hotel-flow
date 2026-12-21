@@ -96,6 +96,7 @@ const reasons: Record<string, string> = {
   BUDGET_LOCK: '유료 예산 잠금',
   KILL_SWITCH: '운영자 일시 중단',
   MODE: '모드 설정',
+  MODEL_PRICE_LIMIT: '선택 모델 단가 상한 초과',
   UNAVAILABLE: '사용 가능한 모델 없음',
   COOLDOWN: '호출 재개 대기',
   BUDGET_INSUFFICIENT: '이번 요청의 최대 예상 비용이 남은 앱 예산을 초과함',

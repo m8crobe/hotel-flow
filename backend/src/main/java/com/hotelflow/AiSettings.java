@@ -12,6 +12,8 @@ import java.util.List;
 record AiSettings(
         ServerMode routingMode,
         String paidSwitchThresholdUsd,
+        BigDecimal maxPaidInputUsdPerMillionTokens,
+        BigDecimal maxPaidOutputUsdPerMillionTokens,
         Mode defaultUserMode,
         BigDecimal krwPerUsd,
         int sessionLimit,
@@ -22,7 +24,11 @@ record AiSettings(
         String defaultFreeModel,
         List<Model> modelAllowlist) {
     AiSettings {
-        if (krwPerUsd.signum() <= 0
+        if (maxPaidInputUsdPerMillionTokens == null
+                || maxPaidOutputUsdPerMillionTokens == null
+                || maxPaidInputUsdPerMillionTokens.signum() <= 0
+                || maxPaidOutputUsdPerMillionTokens.signum() <= 0
+                || krwPerUsd.signum() <= 0
                 || maxOutputTokens < 1
                 || maxOutputTokens > 8192
                 || modelAllowlist.isEmpty()
@@ -122,7 +128,19 @@ record AiSettings(
         return price(m);
     }
 
-    static Price price(Model m) {
+    boolean exceedsPaidCap(BigDecimal input, BigDecimal output) {
+        return input.compareTo(maxPaidInputUsdPerMillionTokens) > 0
+                || output.compareTo(maxPaidOutputUsdPerMillionTokens) > 0;
+    }
+
+    Price price(Model m) {
+        var rate = parsePrice(m);
+        if (rate != null && m.route() == Route.PAID && exceedsPaidCap(rate.input(), rate.output()))
+            return null;
+        return rate;
+    }
+
+    static Price parsePrice(Model m) {
         if (m == null) return null;
         try {
             var input = decimal(m.inputUsdPerMillionTokens()).setScale(6, RoundingMode.UP);

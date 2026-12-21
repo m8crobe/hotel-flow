@@ -408,6 +408,7 @@ class AiModelRunner {
         return switch (reason) {
             case "MODE" -> "지금은 기본 조회 모드예요. 자유롭게 질문하려면 AI 모드를 자동 또는 무료로 바꿔 주세요.";
             case "KILL_SWITCH" -> "운영자가 AI 답변을 잠시 중단했습니다. 기본 호텔 정보와 운영 수치는 계속 조회할 수 있어요.";
+            case "MODEL_PRICE_LIMIT" -> "선택한 모델이 체험 단가 상한을 초과했어요. 다른 모델을 선택해 주세요.";
             case "UNAVAILABLE" ->
                     "현재 연결된 AI 모델이 없어 이 질문을 해석하기 어려워요. 호텔 시각, 점유율, 매출 등은 바로 조회할 수 있어요.";
             case "AI_TOOL_REPEAT", "AI_TOOL_LIMIT" ->

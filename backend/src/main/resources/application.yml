@@ -34,6 +34,8 @@ hotel-flow:
   ai:
     routing-mode: ${AI_ROUTING_MODE:PAID_FIRST}
     paid-switch-threshold-usd: ${AI_PAID_SWITCH_THRESHOLD_USD:8.00}
+    max-paid-input-usd-per-million-tokens: "3.00"
+    max-paid-output-usd-per-million-tokens: "15.00"
     default-user-mode: AUTO_PAID_FIRST
     krw-per-usd: ${AI_KRW_PER_USD:1500}
     session-limit: ${AI_SESSION_LIMIT:100}

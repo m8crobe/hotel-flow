@@ -25,7 +25,11 @@ class GeminiCatalog {
     private final Clock clock;
     private volatile Snapshot snapshot;
 
-    record Snapshot(List<AiSettings.Model> models, List<String> pending, Instant verifiedAt) {}
+    record Snapshot(
+            List<AiSettings.Model> models,
+            List<String> pending,
+            Set<String> overLimit,
+            Instant verifiedAt) {}
 
     // Keep provider I/O off both the simulation scheduler and database transactions.
     private final ScheduledExecutorService worker =
@@ -44,7 +48,16 @@ class GeminiCatalog {
         this.pricing = pricing;
         this.enabled = enabled;
         this.clock = clock;
-        var initial = new Snapshot(settings.modelAllowlist(), List.of(), null);
+        var allowed = new ArrayList<AiSettings.Model>();
+        var overLimit = new HashSet<String>();
+        for (var model : settings.modelAllowlist()) {
+            var rate = AiSettings.parsePrice(model);
+            if (rate == null) continue;
+            if (model.route() == PAID && settings.exceedsPaidCap(rate.input(), rate.output()))
+                overLimit.add(model.model());
+            else allowed.add(model);
+        }
+        var initial = new Snapshot(List.copyOf(allowed), List.of(), Set.copyOf(overLimit), null);
         snapshot = enabled ? suspendPaid(initial) : initial;
     }
 
@@ -71,7 +84,7 @@ class GeminiCatalog {
         var pending = new TreeSet<>(old.pending());
         old.models().stream().filter(m -> m.route() == PAID).forEach(m -> pending.add(m.model()));
         return new Snapshot(old.models().stream().filter(m -> m.route() == FREE).toList(),
-                List.copyOf(pending), null);
+                List.copyOf(pending), old.overLimit(), null);
     }
 
     Snapshot current() {
@@ -97,6 +110,7 @@ class GeminiCatalog {
         var before = current();
         var models = new ArrayList<AiSettings.Model>();
         var pending = new TreeSet<String>();
+        var overLimit = new HashSet<String>();
         boolean ok = true;
         Instant verifiedAt = before.verifiedAt();
         if (gateway.enabled(PAID)) {
@@ -112,6 +126,8 @@ class GeminiCatalog {
             if (prices == null) {
                 // Never admit new IDs from a failed refresh or resurrect removed models.
                 ok = false;
+                overLimit.addAll(before.overLimit());
+                if (names != null) overLimit.retainAll(names);
                 if (names == null) pending.addAll(before.pending());
                 else pending.addAll(names);
                 before.models().stream().filter(m -> m.route() == PAID)
@@ -128,15 +144,19 @@ class GeminiCatalog {
                         pending.add(id);
                         continue;
                     }
+                    if (settings.exceedsPaidCap(rate.input(), rate.output())) {
+                        overLimit.add(id);
+                        continue;
+                    }
                     var base = settings.modelAllowlist().stream()
                             .filter(m -> m.model().equals(id)).findFirst().orElse(null);
                     var model = new AiSettings.Model(id, PAID, rate.level(),
                             rate.input().toPlainString(), rate.output().toPlainString(),
                             base == null ? null : base.thinkingLevel());
-                    if (AiSettings.price(model) != null) models.add(model);
+                    if (settings.price(model) != null) models.add(model);
                     else pending.add(id);
                 }
-                verifiedAt = models.isEmpty() ? null : clock.instant();
+                verifiedAt = models.isEmpty() && overLimit.isEmpty() ? null : clock.instant();
                 if (verifiedAt == null) {
                     ok = false;
                     LOG.warn("No Gemini Standard prices matched. Paid calls suspended.");
@@ -150,9 +170,11 @@ class GeminiCatalog {
             candidates.stream().filter(m -> m.route() == FREE)
                     .filter(m -> names == null || names.contains(m.model())).forEach(models::add);
         }
+        pending.removeAll(overLimit);
         pending.removeIf(id -> settings.allowed(id, FREE));
         models.forEach(m -> pending.remove(m.model()));
-        var next = new Snapshot(List.copyOf(models), List.copyOf(pending), verifiedAt);
+        var next = new Snapshot(List.copyOf(models), List.copyOf(pending),
+                Set.copyOf(overLimit), verifiedAt);
         if (!before.models().equals(next.models()))
             LOG.info("Gemini catalog updated. Active: {}, pending: {}", models.size(), pending.size());
         snapshot = next;

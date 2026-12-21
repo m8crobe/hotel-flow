@@ -29,6 +29,8 @@ class AiRoutingPolicyTests {
             env.getPropertySources().addLast(source);
         var settings = Binder.get(env).bind("hotel-flow.ai", AiSettings.class).get();
         assertThat(settings.modelAllowlist()).hasSize(5);
+        assertThat(settings.maxPaidInputUsdPerMillionTokens()).isEqualByComparingTo("3.00");
+        assertThat(settings.maxPaidOutputUsdPerMillionTokens()).isEqualByComparingTo("15.00");
         var hydrogen =
                 settings.modelAllowlist().stream()
                         .filter(m -> m.model().equals("gemini-4-hydrogen"))
@@ -58,6 +60,8 @@ class AiRoutingPolicyTests {
         return new AiSettings(
                 mode,
                 threshold,
+                BigDecimal.valueOf(3),
+                BigDecimal.valueOf(15),
                 AUTO_PAID_FIRST,
                 BigDecimal.ONE,
                 20,

@@ -566,3 +566,12 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 - PostgreSQL 및 Testcontainers로 `./mvnw -o clean verify` 164건 통과. `npm ci --prefer-offline --no-audit`와 `npm run build` 통과.
 - GeminiPricingTests는 표준 표와 Batch 분리, 중복 표·불명확한 값·화폐·단위 변경 차단, 날짜·입력 구간, 신규 선택·변경·누락 및 48시간 만료를 검사한다. AiIntegrationTests는 송신 전 가격 변경 시 선점 해제, 송신된 요청의 기존 단가 정산과 다음 선점액을 실제 DB로 검증한다.
 - 별도 로컬 실행으로 모델 목록과 공개 가격표를 조회했다. 당시 Standard 단가 11쌍을 판독했고 무료로 설정한 모델을 유료 경로에서 제외해 유료 10개·무료 1개, 대기 7개로 분류했다. `gemini-helium`은 입력 $1.50, 출력 $7.50/100만 토큰이고 `gemini-4-helium`은 정확히 일치하는 표가 없어 대기했다. 이는 해당 시점·프로젝트의 조회 결과다. 실제 유료 답변 생성, 모델별 도구 호환성 및 EC2 실행은 검증하지 않았다.
+
+## F10 유료 모델 단가 상한
+
+2026-12-21 · 백엔드 `./mvnw -o clean verify` 166건 통과, 실패·오류·건너뜀 0건. 프런트엔드 `npm ci --prefer-offline --no-audit` 및 `npm run build` 통과.
+
+- `GeminiPricingTests.bothStandardPricesMustStayWithinInclusiveLimits`에서 입력 $3.00, 출력 $15.00 경계를 허용하고 한쪽만 $0.000001 초과해도 제외했다. 인상 후 가격표 조회 실패 시 차단을 유지하고 인하 후 다시 허용했다.
+- `AiIntegrationTests.overLimitSelectionCannotReserveOrDispatchEvenFromSavedPreference`에서 저장된 카본을 선택 목록에서 제외하고 명시적인 설정 요청을 HTTP 400으로 거절했다. 무료 모의 요청만 1건 전송됐고 PostgreSQL의 유료 사용 행, 사용액 및 선점액은 모두 0이었다.
+- 별도 로컬 확인에서 Google 모델 목록과 공식 가격표를 조회했다. 해당 프로젝트에서 유료 9개, 무료 1개, 단가 확인 대기 7개로 분류했다. `gemini-4-carbon`은 100만 토큰당 $4/$20으로 제외됐고 `gemini-4-neon`은 $3/$15로 허용됐다. 실제 과금되는 답변 생성은 실행하지 않았다.
+- `refreshedPriceRevokesUnsentTicketButDoesNotRepriceDispatchedUsage`에서 선점 후 상한을 넘으면 송신을 중단하고 선점액이 0으로 복구됨을 확인했다. 기존 송신분은 당시 단가로 정산했다. 설정 바인딩과 이 검증을 보강한 뒤 전체 166건을 다시 통과했다.
