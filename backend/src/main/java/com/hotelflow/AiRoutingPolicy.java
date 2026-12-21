@@ -64,22 +64,44 @@ class AiRoutingPolicy {
     }
 
     List<AiSettings.Model> activeModels() {
-        return catalog.active();
+        return catalog.current().models();
     }
 
-    List<String> pendingModels() {
-        return catalog.pending();
+    GeminiCatalog.Snapshot snapshot() {
+        return catalog.current();
     }
 
     boolean selectable(String id, Route route) {
-        return settings.allowed(id, route) && catalog.supports(route, id);
+        return activeModels().stream().anyMatch(m -> m.route() == route && m.model().equals(id));
+    }
+
+    String modelId(Preference pref, Route route) {
+        if (route == FALLBACK) return "rules";
+        return route == FREE && pref.mode() != Mode.FREE_ONLY
+                ? settings.defaultModel(FREE)
+                : pref.model();
+    }
+
+    AiSettings.Price price(Preference pref, Route route) {
+        String id = modelId(pref, route);
+        return activeModels().stream()
+                .filter(m -> m.route() == route && m.model().equals(id))
+                .findFirst().map(AiSettings::price).orElse(null);
     }
 
     Preference resolve(Preference saved) {
+        // Retain selected dynamic IDs even if the current price or listing disappears.
+        if (saved != null && saved.mode() != Mode.FREE_ONLY
+                && GeminiGateway.chatModelId(saved.model())
+                && !settings.allowed(saved.model(), FREE)) return saved;
         var p = settings.resolve(saved);
         // Keep an explicit choice even after retirement. Never silently upgrade a paid model.
         if (saved != null && p.model().equals(saved.model())) return p;
         Route route = p.mode() == Mode.FREE_ONLY ? FREE : PAID;
+        if (route == PAID && settings.defaultPaidModel() != null) {
+            var configured = settings.defaultPaidModel().strip().toLowerCase(java.util.Locale.ROOT);
+            if (selectable(configured, PAID)) return new Preference(p.mode(), configured);
+        }
         if (selectable(p.model(), route)) return p;
         return activeModels().stream().filter(m -> m.route() == route)
                 .map(m -> new Preference(p.mode(), m.model())).findFirst().orElse(p);
@@ -102,8 +124,7 @@ class AiRoutingPolicy {
         if (route == PAID && state.locked(settings.limit())) return "BUDGET_LOCK";
         Instant until = route == PAID ? state.paidUntil() : state.freeUntil();
         if (until != null && until.isAfter(state.now())) return "COOLDOWN";
-        var price = settings.price(pref.model(), route);
-        if (!gemini.enabled(route) || price == null || !catalog.supports(route, price.model()))
+        if (!gemini.enabled(route) || price(pref, route) == null)
             return "UNAVAILABLE";
         return null;
     }

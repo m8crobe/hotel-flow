@@ -55,7 +55,7 @@ class AiModelRunner {
     }
 
     private static final int MAX_TOOLS = 4;
-    private static final int MAX_INPUT_BYTES = 32768;
+    static final int MAX_INPUT_BYTES = 32768;
 
     private static final class Usage {
         int input, output, tools, calls;
@@ -65,6 +65,7 @@ class AiModelRunner {
         String switchReason;
         String bookingRef;
         String providerModel;
+        String requestedModel;
         final Map<String, Object> selection = new LinkedHashMap<>();
     }
 
@@ -598,6 +599,7 @@ class AiModelRunner {
                 usage.reason = "REVOKED";
                 return null;
             }
+            usage.requestedModel = ticket.price().model();
             usage.calls++;
             long start = System.nanoTime();
             ChatResponse response;
@@ -771,7 +773,7 @@ class AiModelRunner {
                 Instant.now(),
                 pref.mode(),
                 route,
-                route == FALLBACK ? "rules" : settings.price(pref.model(), route).model(),
+                route == FALLBACK ? "rules" : usage.requestedModel,
                 elapsed(start),
                 usage.input,
                 usage.output,

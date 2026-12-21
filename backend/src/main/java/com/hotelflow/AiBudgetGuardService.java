@@ -74,7 +74,8 @@ class AiBudgetGuardService {
         if (reason == null && !ai.active(s, request)) reason = "SESSION_ENDED";
         if (reason == null && limited(ai.calls(request))) reason = "DAILY_LIMIT";
         if (reason != null) return skip(request, route, reason);
-        var price = settings.price(pref.model(), route);
+        var price = policy.price(pref, route);
+        if (price == null) return skip(request, route, "UNAVAILABLE");
         long estimate = price.reserve(inputBound, settings.maxOutputTokens());
         if (route == PAID && estimate > settings.limit() - state.spent() - state.reserved())
             return skip(request, route, "BUDGET_INSUFFICIENT");
@@ -127,6 +128,7 @@ class AiBudgetGuardService {
                 || (saved != null && !pref.equals(policy.resolve(saved)))
                 || !t.period().equals(now.period())
                 || policy.exclusion(other, pref, t.route()) != null
+                || !t.price().equals(policy.price(pref, t.route()))
                 || (t.route() == PAID && now.spent() + now.reserved() > settings.limit())) {
             if (ledger.finish(t.id(), "RESERVED", "VOID", 0, 0, 0L, 0, "REVOKED") == 1) {
                 ledger.hold(-t.estimate());

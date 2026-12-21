@@ -64,11 +64,16 @@ class GeminiGateway {
         for (var model : projects.get(route).sdk().models.list(config)) {
             var name = model.name().orElseThrow().replaceFirst("^models/", "");
             if (model.supportedActions().orElse(List.of()).contains("generateContent")
-                    && name.matches("gemini-[0-9]+(?:[.][0-9]+)?-[a-z0-9-]{1,80}")
-                    && !name.matches(".*-(tts|image|transcribe|robotics|computer-use|audio|live|latest|customtools)(-.*)?"))
+                    && chatModelId(name))
                 names.add(name);
         }
         return names;
+    }
+
+    static boolean chatModelId(String id) {
+        return id != null && id.length() <= 100
+                && id.matches("gemini-(?:[0-9]+(?:[.][0-9]+)?-[a-z0-9-]{1,80}|[a-z]{2,40})")
+                && !id.matches(".*-(tts|image|transcribe|robotics|computer-use|audio|live|latest|customtools)(-.*)?");
     }
 
     boolean enabled(Route route) {

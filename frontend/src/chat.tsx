@@ -505,7 +505,9 @@ function Composer({ ai, full = false }: { ai: Ai; full?: boolean }) {
           >
             {missingModel && (
               <option value="" disabled>
-                {models.length ? '기존 모델 지원 중단 · 다시 선택' : '사용 가능한 모델 없음'}
+                {s.pendingPaidModels?.includes(s.preference.model)
+                  ? '선택한 모델 단가 확인 대기'
+                  : models.length ? '기존 모델 지원 중단 · 다시 선택' : '사용 가능한 모델 없음'}
               </option>
             )}
             {!s || rules ? (

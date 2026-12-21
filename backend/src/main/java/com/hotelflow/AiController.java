@@ -47,6 +47,7 @@ class AiController {
             Preference preference,
             List<AiSettings.Model> allowedModels,
             List<String> pendingPaidModels,
+            Instant pricesVerifiedAt,
             String effectiveModel,
             ServerMode routingMode,
             Route effectiveRoute,
@@ -152,6 +153,7 @@ class AiController {
                                 ? "NEAR"
                                 : "NORMAL";
         var spent = AiBudgetGuardService.usd(state.spent());
+        var catalog = routing.snapshot();
         return new AiStatus(
                 new Budget(
                         state.period(),
@@ -164,9 +166,10 @@ class AiController {
                         state.stopped(),
                         state.month().equals(state.period())),
                 p,
-                routing.activeModels(),
-                routing.pendingModels(),
-                settings.price(p.model(), route).model(),
+                catalog.models(),
+                catalog.pending(),
+                catalog.verifiedAt(),
+                routing.modelId(p, route),
                 settings.routingMode(),
                 route,
                 reasons,

@@ -119,11 +119,15 @@ record AiSettings(
                         .filter(row -> row.route() == route && row.model().equals(id))
                         .findFirst()
                         .orElse(null);
+        return price(m);
+    }
+
+    static Price price(Model m) {
         if (m == null) return null;
         try {
             var input = decimal(m.inputUsdPerMillionTokens()).setScale(6, RoundingMode.UP);
             var output = decimal(m.outputUsdPerMillionTokens()).setScale(6, RoundingMode.UP);
-            int expected = route == Route.PAID ? 1 : 0;
+            int expected = m.route() == Route.PAID ? 1 : 0;
             if (input.signum() != expected || output.signum() != expected) return null;
             return new Price(m.model(), input, output);
         } catch (NumberFormatException invalid) {

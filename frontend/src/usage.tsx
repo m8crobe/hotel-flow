@@ -6,6 +6,7 @@ export function AiUsage({ ai }: { ai: Ai }) {
   const s = ai.status
   if (!s) return <Pending error={ai.error} />
   const { budget: b, todayUtc: t, effectiveRoute: r } = s
+  const selected = s.allowedModels.find((m) => m.route === 'PAID' && m.model === s.preference.model)
   const lastModel = ai.turns
     .slice()
     .reverse()
@@ -39,6 +40,18 @@ export function AiUsage({ ai }: { ai: Ai }) {
             <dd>
               {modes[s.preference.mode]} · {s.preference.model}
             </dd>
+            {selected && (
+              <>
+                <dt>선택 단가 · 100만 토큰</dt>
+                <dd>입력 ${selected.inputUsdPerMillionTokens} / 출력 ${selected.outputUsdPerMillionTokens}</dd>
+              </>
+            )}
+            {s.pricesVerifiedAt && (
+              <>
+                <dt>Google 단가 확인</dt>
+                <dd>{realTime(s.pricesVerifiedAt)}</dd>
+              </>
+            )}
             <dt>최근 응답 모델</dt>
             <dd>{lastModel && lastModel !== 'standard' ? lastModel : '—'}</dd>
             <dt>무료 전환</dt>

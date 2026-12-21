@@ -13,7 +13,14 @@ type Preference = { mode: Mode; model: string }
 export type Status = {
   preference: Preference
   pendingPaidModels: string[]
-  allowedModels: { model: string; route: 'PAID' | 'FREE'; costLevel: string }[]
+  pricesVerifiedAt: string | null
+  allowedModels: {
+    model: string
+    route: 'PAID' | 'FREE'
+    costLevel: string
+    inputUsdPerMillionTokens: string
+    outputUsdPerMillionTokens: string
+  }[]
   effectiveModel: string
   freeNotice: string
   effectiveRoute: Route

@@ -160,6 +160,34 @@ class AiIntegrationTests {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void refreshedPriceRevokesUnsentTicketButDoesNotRepriceDispatchedUsage() {
+        var gateway = org.mockito.Mockito.mock(GeminiGateway.class);
+        var catalog = org.mockito.Mockito.mock(GeminiCatalog.class);
+        org.mockito.Mockito.when(gateway.enabled(PAID)).thenReturn(true);
+        var policy = new AiRoutingPolicy(settings, gateway, catalog);
+        var budget = new AiBudgetGuardService(ledger, ai, settings, policy);
+        var selected = new Preference(Mode.AUTO_PAID_FIRST, "gemini-helium");
+        ai.prefer(s, selected);
+        var original = new AiSettings.Model(selected.model(), PAID, "저렴", "1.50", "7.50", null);
+        var changed = new AiSettings.Model(selected.model(), PAID, "보통", "2", "12", null);
+        org.mockito.Mockito.when(catalog.current()).thenReturn(
+                new GeminiCatalog.Snapshot(List.of(original), List.of(), null));
+        var request = budget.admit(s, "hash", "price-change", "fp").request();
+        var sentTicket = budget.reserve(s, request, selected, PAID, 1000).ticket();
+        assertThat(budget.dispatch(sentTicket, s, selected, "[]")).isTrue();
+        var pending = budget.reserve(s, request, selected, PAID, 1000).ticket();
+        org.mockito.Mockito.when(catalog.current()).thenReturn(
+                new GeminiCatalog.Snapshot(List.of(changed), List.of(), null));
+        assertThat(budget.dispatch(pending, s, selected, "[]")).isFalse();
+        budget.settle(sentTicket, 100, 10, 1, "OK");
+        assertThat(ledger.state().reserved()).isZero();
+        assertThat(ledger.state().spent()).isEqualTo(225);
+        var next = budget.reserve(s, request, selected, PAID, 1000).ticket();
+        assertThat(next.estimate()).isEqualTo(AiSettings.price(changed).reserve(1000, 1024));
+    }
+
+    @Test
     void connectionFailureReleasesOnlyUnsentRequestsOnce() {
         var dns =
                 AiModelRunner.errorCode(

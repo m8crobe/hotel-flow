@@ -560,3 +560,9 @@ CHROMIUM_PATH=/usr/bin/chromium python3 frontend/tests/workspace.py
 - 로컬 PostgreSQL과 Testcontainers에서 `./mvnw -o clean verify` 159건 통과. `npm ci --prefer-offline --no-audit`와 `npm run build` 통과.
 - GeminiCatalogTests에서 실제 SDK와 모의 HTTP 서버로 두 페이지 병합, 단가 미승인 모델 거부, 기존 선택의 지원 중단과 복구, 빈 목록 시 이전 결과 유지, 무료 경로 분리를 확인했다. AiSecurityIntegrationTest는 전환 한도 도달 시 사용 가능한 앱 예산이 0인지 확인한다.
 - 첫 실행에서 테스트 DB 종료 후 남은 예약 작업의 연결 오류가 있어 AiIntegrationTests 종료 시 Spring 컨텍스트도 정리했다. 실제 유료 답변 생성과 EC2 배포는 수행하지 않았다.
+
+## Gemini 가격 자동 확인 · 2026-12-21
+
+- PostgreSQL 및 Testcontainers로 `./mvnw -o clean verify` 164건 통과. `npm ci --prefer-offline --no-audit`와 `npm run build` 통과.
+- GeminiPricingTests는 표준 표와 Batch 분리, 중복 표·불명확한 값·화폐·단위 변경 차단, 날짜·입력 구간, 신규 선택·변경·누락 및 48시간 만료를 검사한다. AiIntegrationTests는 송신 전 가격 변경 시 선점 해제, 송신된 요청의 기존 단가 정산과 다음 선점액을 실제 DB로 검증한다.
+- 별도 로컬 실행으로 모델 목록과 공개 가격표를 조회했다. 당시 Standard 단가 11쌍을 판독했고 무료로 설정한 모델을 유료 경로에서 제외해 유료 10개·무료 1개, 대기 7개로 분류했다. `gemini-helium`은 입력 $1.50, 출력 $7.50/100만 토큰이고 `gemini-4-helium`은 정확히 일치하는 표가 없어 대기했다. 이는 해당 시점·프로젝트의 조회 결과다. 실제 유료 답변 생성, 모델별 도구 호환성 및 EC2 실행은 검증하지 않았다.
