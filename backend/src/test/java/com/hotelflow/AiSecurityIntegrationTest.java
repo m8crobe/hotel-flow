@@ -87,6 +87,8 @@ class AiSecurityIntegrationTest extends AiHttpTestSupport {
     @DynamicPropertySource
     static void keys(DynamicPropertyRegistry registry) {
         registry.add("OPS_ADMIN_KEY", () -> ADMIN);
+        registry.add("OPS_ADMIN_ENABLED", () -> "true");
+        registry.add("OPS_ADMIN_ALLOWED_IPS", () -> "");
         registry.add("GEMINI_PAID_API_KEY", () -> PAID_KEY);
         registry.add("GEMINI_FREE_API_KEY", () -> FREE_KEY);
     }

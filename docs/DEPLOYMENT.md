@@ -38,6 +38,9 @@ EC2 또는 다른 Linux VM 한 대에 배포할 때는 [첫 설치·백업·이�
 | AI_IP_DAILY_LIMIT, AI_DAILY_LIMIT | 100, 1000 | UTC 일별 IP·전체 상한. 질문과 외부 호출 수에 각각 적용 |
 | AI_MAX_OUTPUT_TOKENS | 1024 | 회차당 최대 출력, 1~8192 |
 | OPS_ADMIN_KEY | 비어 있음 | 서버 전용 고강도 비밀. 미설정 시 관리자 접근 차단 |
+| OPS_ADMIN_ENABLED | 개발 `true`, prod `false` | `hotel.ops-admin.enabled`. `prod`에서 기본 비활성(404)으로 Caddy 없는 배포의 관리자 노출 차단 |
+| OPS_ADMIN_ALLOWED_IPS | 비어 있음 | `hotel.ops-admin.allowed-ips`. `OPS_ADMIN_ENABLED=true`일 때 허용할 숫자 IP/CIDR 목록(쉼표 구분, DNS 조회 없음) |
+| TRUSTED_PROXY_REGEX | prod `(?!)` | Tomcat `internal-proxies`. 직접 연결하는 사설 리버스 프록시 IP만 일치하도록 지정(공인 IP 일치 패턴 기동 거부) |
 
 키와 허용 목록의 모델별 단가가 유효해야 해당 경로가 열리며, 기본 모델 변수가 비어 있거나 목록에 없으면 경로의 첫 항목을 선택한다. 로컬 DB가 준비되지 않으면 `docker compose ps`, 포트 충돌, 기존 볼륨과 계정 일치 여부부터 확인한다. 자동으로 볼륨을 삭제하지 않는다. 클라우드의 JRE 전용 환경은 설치 스크립트가 JDK 21과 Maven 프록시·CA 설정을 별도로 준비한다.
 
@@ -84,8 +87,9 @@ Maven 3.9.11과 JDK 21로 패키징하고 JRE 21 이미지에 JAR만 복사한�
 
 ### 공개 전 점검
 
-- prod에서 `GET /actuator/health`의 200과 UP을 확인한다. 서비스 DB 스키마 확인은 `/api/health`를 사용한다. Swagger와 Actuator 상세 응답을 닫는다. CSP에서 이미지 출처는 self와 data로 한정하고, 프런트의 연결 출처는 빌드 시 지정한 API만 추가한다.
-- Tomcat native 전달 헤더 처리는 기본적으로 어떤 프록시도 신뢰하지 않는다. 프록시가 외부에서 들어온 전달 헤더를 덮어쓰는지 확인한 뒤 `TRUSTED_PROXY_REGEX`에 직접 연결하는 프록시 IP만 일치하는 정규식을 설정한다. 예시는 `^10[.]0[.]0[.]7$`이다. 미설정 시 프록시 뒤 사용자는 같은 IP 한도를 공유한다.
+- prod에서 `GET /actuator/health`의 200과 UP을 확인한다. 서비스 DB 스키마 확인은 `/api/health`를 사용한다. Swagger와 Actuator 상세 응답을 닫고(`prod`에서는 Spring Security 허용 목록에서도 제외), Spring Boot가 직접 `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, CSP를 반환한다. CSP에서 이미지 출처는 self와 data로 한정하고, 프런트의 연결 출처는 빌드 시 지정한 API만 추가한다.
+- Caddy 없는 배포(`render.yaml` 등)에서도 `prod` 기본값은 `OPS_ADMIN_ENABLED=false`이므로 `/api/ops-admin/**`는 `OPS_ADMIN_KEY` 설정 여부와 무관하게 404로 닫힌다. 운영자 API를 원격에서 열어야 할 때만 `OPS_ADMIN_ENABLED=true`와 함께 `OPS_ADMIN_ALLOWED_IPS`(예: `203.0.113.10/32`) 및 고강도 `OPS_ADMIN_KEY`를 설정한다.
+- Tomcat native 전달 헤더 처리는 기본적으로 어떤 프록시도 신뢰하지 않는다(`TRUSTED_PROXY_REGEX=(?!)`). 프록시가 외부에서 들어온 전달 헤더를 덮어쓰는지 확인한 뒤 `TRUSTED_PROXY_REGEX`에 직접 연결하는 사설 프록시 IP만 일치하는 정규식을 설정한다. 예시는 `^10[.]0[.]0[.]7$`이다. 기동 시 `TrustedProxyValidator`가 공인 인터넷 IP에 일치하는 과도한 패턴(`.*` 등)을 거부한다. 미설정 시 프록시 뒤 사용자는 같은 IP 한도를 공유한다.
 - 샌드박스 생성과 두 초기화 경로는 IP 해시별 첫 요청부터 1분간 합산 10회(`SANDBOX_STARTS_PER_MINUTE`, 개발 60회)다. 초과 시 429와 Retry-After를 보낸다. 14일 비활성 만료와 최대 100개 LRU는 별도로 적용한다.
 - SSE는 프로세스당 100개, IP당 4개다. `X-Accel-Buffering: no` 응답과 10초 하트비트를 확인하고 중계 서버의 버퍼링을 끈다. 무료 인스턴스 재기동 후 시계·토큰 복원과 재구독을 확인한다.
 
@@ -143,7 +147,7 @@ docker compose up -d --build api web
 
 ## 운영자 중단과 수동 재개
 
-`/api/ops-admin/**`는 브라우저에 노출하지 않는다. 신뢰하는 관리 호스트에서 TLS로 호출한다. 서버의 `OPS_ADMIN_KEY`와 일치하는 `X-Ops-Admin-Key` 헤더가 필요하다. 키 미설정 시 접근할 수 없고 같은 IP에서 5회 연속 인증에 실패하면 15분간 차단된다.
+`/api/ops-admin`과 `/api/ops-admin/**`는 브라우저에 노출하지 않으며 `prod` 프로필 기본값은 비활성(`OPS_ADMIN_ENABLED=false`, 404 반환)이다. 원격 운영 제어가 필요한 경우에만 `OPS_ADMIN_ENABLED=true`와 `OPS_ADMIN_ALLOWED_IPS`(관리 호스트의 고정 IP/CIDR)를 설정한 뒤 신뢰하는 관리 호스트에서 TLS로 호출한다. 서버의 `OPS_ADMIN_KEY`와 일치하는 `X-Ops-Admin-Key` 헤더가 필요하다. 키 미설정 시 접근할 수 없고 같은 IP에서 5회 연속 인증에 실패하면 15분간 차단된다.
 
 | 순서 | HTTP 요청 | 판정 |
 |---|---|---|

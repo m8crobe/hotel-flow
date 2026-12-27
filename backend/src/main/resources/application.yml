@@ -83,4 +83,7 @@ hotel:
   sandbox:
     ttl: 14d
     max-active: ${HOTEL_MAX_ACTIVE_SANDBOXES:100}
+  ops-admin:
+    enabled: ${OPS_ADMIN_ENABLED:true}
+    allowed-ips: '${OPS_ADMIN_ALLOWED_IPS:}'
   cleanup-ms: ${HOTEL_CLEANUP_MS:600000}

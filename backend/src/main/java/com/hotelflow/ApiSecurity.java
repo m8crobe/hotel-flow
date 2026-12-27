@@ -21,12 +21,16 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.stereotype.Component;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 @Configuration
 @SecurityScheme(
@@ -50,6 +54,15 @@ class ApiSecurity {
                 h ->
                         h.contentTypeOptions(c -> {})
                                 .frameOptions(frame -> frame.deny())
+                                .referrerPolicy(
+                                        r ->
+                                                r.policy(
+                                                        ReferrerPolicyHeaderWriter.ReferrerPolicy
+                                                                .NO_REFERRER))
+                                .permissionsPolicyHeader(
+                                        p ->
+                                                p.policy(
+                                                        "camera=(), microphone=(), geolocation=()"))
                                 .contentSecurityPolicy(
                                         c ->
                                                 c.policyDirectives(
@@ -85,7 +98,9 @@ class ApiSecurity {
             HttpSecurity http,
             SandboxService sessions,
             ObjectMapper json,
-            @Value("${FRONTEND_ORIGINS:}") List<String> origins)
+            @Value("${FRONTEND_ORIGINS:}") List<String> origins,
+            @Value("${springdoc.api-docs.enabled:true}") boolean docsEnabled,
+            @Value("${springdoc.swagger-ui.enabled:true}") boolean swaggerEnabled)
             throws Exception {
         // Support old Bearer clients, but never fall back when an explicit token is invalid.
         return headers(http)
@@ -156,45 +171,76 @@ class ApiSecurity {
                                                                     : "SANDBOX_INVALID_OR_EXPIRED"));
                                         }))
                 .authorizeHttpRequests(
-                        auth ->
-                                auth.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC)
-                                        .permitAll()
-                                        .requestMatchers(
-                                                HttpMethod.GET,
-                                                "/api/health",
-                                                "/actuator/health",
-                                                "/v3/api-docs/**",
-                                                "/swagger-ui/**",
-                                                "/swagger-ui.html")
-                                        .permitAll()
-                                        .requestMatchers(HttpMethod.POST, "/api/sandboxes")
-                                        .permitAll()
-                                        .requestMatchers(
-                                                HttpMethod.PATCH,
-                                                "/api/sandboxes/current/ai-preference")
-                                        .authenticated()
-                                        .requestMatchers(
-                                                HttpMethod.GET,
-                                                "/api/ai/status",
-                                                "/api/ai/chat/history")
-                                        .authenticated()
-                                        .requestMatchers(HttpMethod.POST, "/api/ai/chat")
-                                        .authenticated()
-                                        .requestMatchers(
-                                                "/api/sandboxes/current",
-                                                "/api/sandboxes/current/reset",
-                                                "/api/sandboxes/current/events/stream",
-                                                "/api/reservations",
-                                                "/api/reservations/**",
-                                                "/api/walk-ins",
-                                                "/api/availability",
-                                                "/api/rooms/availability",
-                                                "/api/rooms/products",
-                                                "/api/operations/**",
-                                                "/api/simulation/**")
-                                        .authenticated()
-                                        .anyRequest()
-                                        .denyAll())
+                        auth -> {
+                            auth.dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC)
+                                    .permitAll()
+                                    .requestMatchers(HttpMethod.GET, "/api/health", "/actuator/health")
+                                    .permitAll();
+                            if (docsEnabled) {
+                                auth.requestMatchers(HttpMethod.GET, "/v3/api-docs/**").permitAll();
+                            }
+                            if (swaggerEnabled) {
+                                auth.requestMatchers(
+                                                HttpMethod.GET, "/swagger-ui/**", "/swagger-ui.html")
+                                        .permitAll();
+                            }
+                            auth.requestMatchers(HttpMethod.POST, "/api/sandboxes")
+                                    .permitAll()
+                                    .requestMatchers(
+                                            HttpMethod.PATCH,
+                                            "/api/sandboxes/current/ai-preference")
+                                    .authenticated()
+                                    .requestMatchers(
+                                            HttpMethod.GET,
+                                            "/api/ai/status",
+                                            "/api/ai/chat/history")
+                                    .authenticated()
+                                    .requestMatchers(HttpMethod.POST, "/api/ai/chat")
+                                    .authenticated()
+                                    .requestMatchers(
+                                            "/api/sandboxes/current",
+                                            "/api/sandboxes/current/reset",
+                                            "/api/sandboxes/current/events/stream",
+                                            "/api/reservations",
+                                            "/api/reservations/**",
+                                            "/api/walk-ins",
+                                            "/api/availability",
+                                            "/api/rooms/availability",
+                                            "/api/rooms/products",
+                                            "/api/operations/**",
+                                            "/api/simulation/**")
+                                    .authenticated()
+                                    .anyRequest()
+                                    .denyAll();
+                        })
                 .build();
+    }
+}
+
+@Component
+class TrustedProxyValidator {
+    private static final List<String> PUBLIC_PROBE_IPS =
+            List.of("8.8.8.8", "1.1.1.1", "93.184.216.34", "2001:4860:4860::8888");
+
+    TrustedProxyValidator(
+            @Value("${server.tomcat.remoteip.internal-proxies:(?!)}") String internalProxies) {
+        validate(internalProxies);
+    }
+
+    static void validate(String internalProxies) {
+        if (internalProxies == null || internalProxies.isBlank()) return;
+        final Pattern pattern;
+        try {
+            pattern = Pattern.compile(internalProxies);
+        } catch (PatternSyntaxException e) {
+            throw new IllegalArgumentException(
+                    "TRUSTED_PROXY_REGEX must be a valid regular expression", e);
+        }
+        for (String publicIp : PUBLIC_PROBE_IPS) {
+            if (pattern.matcher(publicIp).matches()) {
+                throw new IllegalStateException(
+                        "TRUSTED_PROXY_REGEX must not match public internet IP addresses");
+            }
+        }
     }
 }

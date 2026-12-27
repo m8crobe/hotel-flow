@@ -8,6 +8,8 @@ services:
     healthCheckPath: /actuator/health
     autoDeployTrigger: 'off'
     envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
       - key: SPRING_DATASOURCE_URL
         sync: false
       - key: SPRING_DATASOURCE_USERNAME
@@ -15,6 +17,18 @@ services:
       - key: SPRING_DATASOURCE_PASSWORD
         sync: false
       - key: FRONTEND_ORIGINS
+        sync: false
+      # Set to the hosting platform's verified private ingress proxy IP regex (never '.*'),
+      # e.g. Render internal RFC1918 proxy hop after verifying X-Forwarded-For overwrite behavior.
+      - key: TRUSTED_PROXY_REGEX
+        sync: false
+      - key: SANDBOX_STARTS_PER_MINUTE
+        value: '10'
+      # Fail-closed without Caddy: /api/ops-admin/** returns 404 unless explicitly enabled.
+      - key: OPS_ADMIN_ENABLED
+        value: 'false'
+      # Optional numeric IP/CIDR allowlist when OPS_ADMIN_ENABLED=true (e.g. 203.0.113.10/32).
+      - key: OPS_ADMIN_ALLOWED_IPS
         sync: false
       - key: AI_PAID_SWITCH_THRESHOLD_USD
         value: '0'

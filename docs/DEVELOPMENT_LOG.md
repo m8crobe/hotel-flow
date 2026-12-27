@@ -1,5 +1,11 @@
 # 개발 기록
 
+## 2026-12-27 · Caddy 없는 운영 배포 보안 보강
+
+- 기존 `deploy/Caddyfile`은 `/api/ops-admin/**`, `/swagger-ui/*`, `/v3/api-docs*`를 404로 차단하고 `Referrer-Policy: no-referrer`를 부여하지만, `render.yaml`처럼 Caddy 없이 Spring Boot를 직접 노출하는 배포에서는 관리자 경로가 키 설정만으로 열리고 `Referrer-Policy`·`Permissions-Policy`가 누락될 수 있었다. 또한 `TRUSTED_PROXY_REGEX`를 `.*`처럼 잘못 설정하면 `X-Forwarded-For` 위조로 IP 분당 한도와 관리자 IP 제한을 우회할 위험이 있었다.
+- `OpsAdminSecurity`에 `hotel.ops-admin.enabled`(`OPS_ADMIN_ENABLED`, `application.yml` 기본 `true` · `application-prod.yml` 기본 `false`)와 순수 Java 숫자 IP/CIDR 파서 기반 `AdminIpAllowlist`(`OPS_ADMIN_ALLOWED_IPS`, IPv4·IPv6·IPv4-mapped IPv6 지원, DNS 조회 차단)를 추가했다. `prod` 기본값으로 `/api/ops-admin`과 하위 경로를 404로 닫고, 명시적 활성화 시에도 허용 목록 밖 IP는 키 비교 전 `ADMIN_IP_DENIED` 감사 기록과 함께 403으로 차단한다. 모든 관리자 응답에 `Cache-Control: no-store`를 설정했다.
+- `ApiSecurity`에 `Referrer-Policy: no-referrer`와 `Permissions-Policy`를 추가하고, `springdoc.*` 비활성 시 Swagger/OpenAPI 경로를 `permitAll` 목록에서 제외해 Spring Security 단계에서 차단하도록 했다. `TrustedProxyValidator`가 기동 시 `server.tomcat.remoteip.internal-proxies`의 정규식 문법과 공인 IP 표본(`8.8.8.8`, `1.1.1.1`, `93.184.216.34`, `2001:4860:4860::8888`) 일치 여부를 검사해 과도한 와일드카드 설정 시 즉시 기동을 중단한다. 별도 WAF 전용 해결 대신 앱 자체 fail-closed와 `render.yaml` 명시적 설정을 함께 적용해 어떤 호스팅에서도 동일 경계를 보장한다. [검수 결과](TEST_REPORT.md#caddy-없는-운영-배포-보안-보강)를 참고한다.
+
 ## 2026-12-21 · 객실 매출과 수납 분리
 
 - 선결제 후 취소 가능한 예약이 결제일 실적을 높이던 문제를 수정했다. 숙박일별 최신 견적과 입퇴실 시각을 가상 자정 기준으로 조회한다. 별도 배치가 없어 여러 날을 건너뛰어도 중복 마감이나 누락이 없다. 추가 결제·환불·노쇼 정책은 유지했다.

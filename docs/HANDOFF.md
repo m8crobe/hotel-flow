@@ -1,5 +1,11 @@
 # 인수인계
 
+## N01·N02·N04 · Caddy 없는 운영 배포 보안 보강 · 2026-12-27
+
+- `render.yaml` 등 Caddy 없이 API 컨테이너를 직접 배포할 때 발생할 수 있는 운영 보안 공백을 애플리케이션 계층에서 닫았다. `prod` 프로필에서 `OPS_ADMIN_ENABLED` 기본값을 `false`로 두어 `OPS_ADMIN_KEY`가 존재하더라도 `/api/ops-admin` 및 `/api/ops-admin/**`가 404와 `Cache-Control: no-store`로 닫힌다. 운영자가 원격 제어를 명시적으로 열어야 할 때만 `OPS_ADMIN_ENABLED=true`와 함께 `OPS_ADMIN_ALLOWED_IPS`(숫자 IPv4/IPv6·CIDR, DNS 조회 없음)를 지정한다.
+- `ApiSecurity`에서 `Referrer-Policy: no-referrer`와 `Permissions-Policy: camera=(), microphone=(), geolocation=()`을 직접 부여하고, `springdoc.api-docs.enabled=false`·`springdoc.swagger-ui.enabled=false`인 `prod`에서는 `/v3/api-docs/**`·`/swagger-ui/**`를 Spring Security 허용 목록에서도 제외해 403으로 차단한다. `TrustedProxyValidator`가 기동 시 `TRUSTED_PROXY_REGEX` 구문과 공인 IP 일치 패턴(`.*` 등)을 거부한다.
+- DB 마이그레이션은 없으며 기존 EC2 `deploy/compose.yaml` + `deploy/Caddyfile` 구성과 호환된다. `render.yaml`로 배포할 때는 `FRONTEND_ORIGINS`에 정확한 HTTPS 출처를, `TRUSTED_PROXY_REGEX`에 호스팅 플랫폼의 검증된 사설 프록시 홉 정규식만 지정한다. 로컬 검증 범위는 [검수 기록](TEST_REPORT.md#caddy-없는-운영-배포-보안-보강)을 참고한다. 이번 작업은 기능 브랜치 PR까지만 반영하며 `main`·`production` 직접 푸시와 EC2·Render 실배포는 수행하지 않았다.
+
 ## F07·F09 · 숙박일별 객실 매출 · 2026-12-21
 
 - 기본 매출은 [숙박일별로 마감한 객실료](BUSINESS_RULES.md#숙박일-매출과-거래일-수납)다. 거래일 결제에서 환불을 뺀 값은 순수납액이다. 운영 통계에서 오늘부터 7일간 미마감 예약액과 기간별 위약금·부가요금을 확인한다. 상세에는 판매 박수와 ADR·RevPAR를 표시한다.
