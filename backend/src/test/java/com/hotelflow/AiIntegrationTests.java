@@ -88,6 +88,8 @@ class AiIntegrationTests {
         registry.add("spring.datasource.username", db::getUsername);
         registry.add("spring.datasource.password", db::getPassword);
         registry.add("OPS_ADMIN_KEY", () -> admin);
+        registry.add("OPS_ADMIN_ENABLED", () -> "true");
+        registry.add("OPS_ADMIN_ALLOWED_IPS", () -> "");
     }
 
     @TestConfiguration

@@ -1,5 +1,19 @@
 # 검수 기록
 
+## Caddy 없는 운영 배포 보안 보강
+
+2026-12-27 · N01·N02·N04. 로컬 Java 21, 격리된 PostgreSQL 17(Docker + Testcontainers), 외부 AI 키 미설정 환경에서 검증했다.
+
+| 확인 항목 | 실행 명령 및 결과 |
+|---|---|
+| 전체 백엔드 회귀 | `backend/`에서 임시 PostgreSQL 17 기동 후 `./mvnw -o -B -Dspring.test.context.cache.maxSize=1 clean verify` 실행(초회 의존성 캐시는 `MVNW_REPOURL` 및 공식 GCS Maven Central 미러 사용, 최종 실행은 완전 오프라인 `-o`). **181건 통과, 실패·오류·건너뜀 0건**(기존 176건 + 신규 보안 테스트 5건, Flyway V1~V14 적용 확인). |
+| `ProdSecurityUnitTests` (2건) | `TrustedProxyValidator`가 `(?!)`, `\Q172.30.67.2\E`, `^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$`, `^127\.0\.0\.1$`은 허용하고 `.*`, `.+`, 공인 IP 포함 패턴(`IllegalStateException`), 잘못된 정규식(`IllegalArgumentException`)을 거부함을 확인. `AdminIpAllowlist`가 IPv4/CIDR, IPv6/CIDR, IPv4-mapped IPv6(`::ffff:203.0.113.10`)를 일치 판정하고 호스트명(`example.com`)·비정상 IPv6(`dead:beef`)·범위 초과 프리픽스(`/33`)를 거부함을 확인. |
+| `ProdSecurityIntegrationTest` (2건) | 실제 `prod` 프로필 + `TRUSTED_PROXY_REGEX=^127\.0\.0\.1$` + 유효 `OPS_ADMIN_KEY` 상태에서 Caddy 없이 HTTP 호출 검증. `GET /api/ops-admin/ai/status`·`POST /api/ops-admin/ai/stop` 모두 **404** 및 `Cache-Control: no-store`; `/v3/api-docs`·`/swagger-ui/index.html`·`/swagger-ui.html`·`/actuator/env` 모두 **403**; `GET /actuator/health`(`X-Forwarded-Proto: https`) **200** `{"status":"UP"}` 및 `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `Content-Security-Policy`, `Strict-Transport-Security` 헤더 확인; `POST /api/sandboxes`에서 위조된 좌측 `X-Forwarded-For` 접두사(`1.2.3.4, 203.0.113.77` 등)를 무시하고 실제 클라이언트 IP 기준 2회 **200** 후 3회째 **429**(`Retry-After: 60`), 타 클라이언트 IP(`203.0.113.78`) **200** 확인. |
+| `ProdOpsAdminAllowlistIntegrationTest` (1건) | `prod` 프로필 + `OPS_ADMIN_ENABLED=true` + `OPS_ADMIN_ALLOWED_IPS=203.0.113.10/32`에서 허용 외 IP(`203.0.113.10, 203.0.113.99`) **403** 및 `hotel.ai_security_audit_log`에 `ADMIN_IP_DENIED` 1건 기록 확인; 허용 IP(`198.51.100.5, 203.0.113.10`) **200** + `Cache-Control: no-store` + CORS 헤더 미포함 확인. |
+| 프런트엔드 및 설정 구문 | `frontend/`에서 `npm ci`, `npm audit --omit=dev`(취약점 0건), `npm run build`(TypeScript 검사 + Vite 프로덕션 빌드) 통과. `ruby -ryaml`로 `render.yaml` 구문 검증 통과. |
+
+**미검증 범위** · 외부 Render/Neon/EC2 실제 배포, 외부 Gemini 실호출(`live-ai`), 운영 서버의 실제 리버스 프록시 IP 대역 대조는 이번 작업에서 수행하지 않았다.
+
 ## 긴 시간 이동 중 연결 유지
 
 2026-12-19 · F00·F08·N01. 데스크톱에서 가상 9월 3일 13:08 → 10일 09:00 이동은 커밋됐다. 이 트랜잭션의 업무 로그 4,539건 중 예약 12건에서 입실 미준비 거절 906건을 확인했다. 업무 로그 건수는 시뮬레이션 큐의 사건 수와 다르다.

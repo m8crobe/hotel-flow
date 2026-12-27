@@ -41,6 +41,9 @@ management:
       access: read-only
       show-details: never
 hotel:
+  ops-admin:
+    enabled: ${OPS_ADMIN_ENABLED:false}
+    allowed-ips: '${OPS_ADMIN_ALLOWED_IPS:}'
   sandbox:
     starts-per-minute: ${SANDBOX_STARTS_PER_MINUTE:10}
 hotel-flow:

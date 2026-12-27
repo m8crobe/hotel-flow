@@ -37,7 +37,7 @@
 
 ## 관리자 경계
 
-`/api/ops-admin/**`는 일반 체인보다 먼저 적용한다. 상태 조회 GET과 지정 POST에 전용 서버 헤더 `X-Ops-Admin-Key`만 허용하고 서버의 `OPS_ADMIN_KEY`와 상수 시간 비교한다. 미설정·누락·불일치는 차단한다. 사용자 쿠키, 모델, 프런트 설정으로 대체할 수 없다. 관리자 CORS 허용 금지, 시도 횟수 제한, 중단·재개 시각과 사유 감사가 필수다. 직접 접속 IP별 인증 실패를 DB 행 잠금으로 직렬화한다. 5회 연속 실패 시 15분간 올바른 키도 429로 거부한다. 성공하면 연속 실패 횟수를 초기화한다. 설정이 없으면 403으로 닫힌다. 키는 안전한 저장소에서 주입하고 노출 시 교체한다. 직원 로그인이나 역할 전환은 제공하지 않는다.
+`/api/ops-admin`과 `/api/ops-admin/**`는 일반 체인보다 먼저 적용하며 모든 응답에 `Cache-Control: no-store`를 설정한다. 운영 프로필(`prod`)은 `hotel.ops-admin.enabled`(`OPS_ADMIN_ENABLED`) 기본값이 `false`이므로 Caddy 없이 직접 배포해도 키 유무와 관계없이 404로 닫힌다. 운영자가 명시적으로 `OPS_ADMIN_ENABLED=true`로 연 경우에만 상태 조회 GET과 지정 POST에 전용 서버 헤더 `X-Ops-Admin-Key`를 허용하고 서버의 `OPS_ADMIN_KEY`와 상수 시간 비교한다. `hotel.ops-admin.allowed-ips`(`OPS_ADMIN_ALLOWED_IPS`)에 숫자 IP 또는 CIDR(IPv4/IPv6, IPv4-mapped IPv6 포함, DNS 조회 없음)을 지정하면 허용 범위 밖 IP는 키 검사 전에 `ADMIN_IP_DENIED` 감사 기록과 함께 403으로 차단한다. 미설정·누락·불일치는 차단한다. 사용자 쿠키, 모델, 프런트 설정으로 대체할 수 없다. 관리자 CORS 허용 금지, 시도 횟수 제한, 중단·재개 시각과 사유 감사가 필수다. 직접 접속 IP별 인증 실패를 DB 행 잠금으로 직렬화한다. 5회 연속 실패 시 15분간 올바른 키도 429로 거부한다. 성공하면 연속 실패 횟수를 초기화한다. 키 설정이 없으면 403으로 닫힌다. 키는 안전한 저장소에서 주입하고 노출 시 교체한다. 직원 로그인이나 역할 전환은 제공하지 않는다.
 
 ## Step 3-A 방어 범위
 
@@ -72,7 +72,7 @@
 
 ## Step 4-A 공개 실행 경계
 
-- 배포 프로필은 Spring Security에서 CSP, nosniff, 프레임 삽입 거부를 적용한다. 일반 API만 지정된 HTTPS 출처를 허용한다. 프록시 신뢰 설정과 호스트별 정적 헤더는 [배포 절차](DEPLOYMENT.md#공개-전-점검)를 따른다.
+- 배포 프로필은 Spring Security에서 CSP, nosniff, 프레임 삽입 거부(`DENY`), `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`을 직접 적용한다. `prod`에서 `springdoc.api-docs.enabled=false`, `springdoc.swagger-ui.enabled=false`이면 `/v3/api-docs/**`와 `/swagger-ui/**`를 허용 목록에서 제외해 Caddy 없이도 Spring Security 단계에서 차단한다. 일반 API만 지정된 HTTPS 출처를 허용한다. `TrustedProxyValidator`가 기동 시 `TRUSTED_PROXY_REGEX`의 정규식 구문을 검증하고 공인 인터넷 IP에 일치하는 광범위 패턴(`.*` 등)을 거부한다. 프록시 신뢰 설정과 호스트별 정적 헤더는 [배포 절차](DEPLOYMENT.md#공개-전-점검)를 따른다.
 - V10의 샌드박스 시작 카운터는 해시한 연결 IP를 키로 사용한다. 생성과 두 초기화 API가 원자적 PostgreSQL 갱신 하나로 한도를 공유한다. 만료 행은 주기적으로 정리한다.
 - 보안 감사 사유는 서버 분류 코드만 기록하며 저장할 때 CR과 LF를 제거한다. 도구 이름은 허용한 콜백과 서버가 조회한 근거에서 가져온다. 비교 버전은 일관성 확인에만 사용한다. 인증과 예약 조회 범위는 기존 샌드박스 토큰에서 구한다.
 
